@@ -18,14 +18,20 @@ export function validateLoginSetupFeasibility(fixture, workloads) {
 }
 
 const SECRET_FIELDS = new Set([
-  'password', 'cookie', 'csrftoken', 'authorization', 'accesstoken', 'refreshtoken',
-  'sessiontoken', 'secret',
+  'password',
+  'cookie',
+  'csrftoken',
+  'authorization',
+  'accesstoken',
+  'refreshtoken',
+  'sessiontoken',
+  'secret',
 ]);
 
 function containsSecretField(value) {
   if (!value || typeof value !== 'object') return false;
-  return Object.entries(value).some(([name, child]) =>
-    SECRET_FIELDS.has(name.toLowerCase()) || containsSecretField(child),
+  return Object.entries(value).some(
+    ([name, child]) => SECRET_FIELDS.has(name.toLowerCase()) || containsSecretField(child),
   );
 }
 
@@ -144,26 +150,35 @@ export function selectedWorkloads(raw, mode) {
 }
 
 export function validateSmokeTarget(fixture, workloads) {
-  if (workloads.some((name) => name !== 'read') &&
-      !['disposable', 'dedicated-load'].includes(fixture.environment.kind)) {
+  if (
+    workloads.some((name) => name !== 'read') &&
+    !['disposable', 'dedicated-load'].includes(fixture.environment.kind)
+  ) {
     throw new Error('Mutating smoke workflows require a designated disposable target.');
   }
 }
 
 export function validateApplyRehearsal(fixture, mode, workloads, targetName) {
-  if (mode !== 'smoke' || workloads.length !== WORKLOADS.length ||
-      !['disposable', 'dedicated-load'].includes(fixture.environment.kind) ||
-      targetName !== fixture.environment.name ||
-      fixture.cases.import.some((item) => item.rows > 5)) {
-    throw new Error('Import apply rehearsal requires the exact designated target and a five-flow, at-most-five-row smoke.');
+  if (
+    mode !== 'smoke' ||
+    workloads.length !== WORKLOADS.length ||
+    !['disposable', 'dedicated-load'].includes(fixture.environment.kind) ||
+    targetName !== fixture.environment.name ||
+    fixture.cases.import.some((item) => item.rows > 5)
+  ) {
+    throw new Error(
+      'Import apply rehearsal requires the exact designated target and a five-flow, at-most-five-row smoke.',
+    );
   }
 }
 
 export function importRowsReconciled(batch, expectedRows) {
-  return batch.rowCount === expectedRows &&
+  return (
+    batch.rowCount === expectedRows &&
     batch.counters?.valid === expectedRows &&
     batch.counters.invalid === 0 &&
-    batch.counters.conflict === 0;
+    batch.counters.conflict === 0
+  );
 }
 
 export function boundedRetryAfterSeconds(raw) {

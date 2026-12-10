@@ -45,13 +45,35 @@ describe('load evidence and configuration', () => {
   it('bounds import apply rehearsal to the exact disposable target and five small flows', () => {
     const f = fixture();
     f.environment.kind = 'disposable';
-    assert.doesNotThrow(() => validateApplyRehearsal(f, 'smoke',
-      ['read', 'write', 'eligibility', 'hold', 'import'], 'unit'));
-    assert.throws(() => validateApplyRehearsal(f, 'smoke',
-      ['read', 'write', 'eligibility', 'hold', 'import'], 'different'), /exact/);
+    assert.doesNotThrow(() =>
+      validateApplyRehearsal(
+        f,
+        'smoke',
+        ['read', 'write', 'eligibility', 'hold', 'import'],
+        'unit',
+      ),
+    );
+    assert.throws(
+      () =>
+        validateApplyRehearsal(
+          f,
+          'smoke',
+          ['read', 'write', 'eligibility', 'hold', 'import'],
+          'different',
+        ),
+      /exact/,
+    );
     f.cases.import[0].rows = 6;
-    assert.throws(() => validateApplyRehearsal(f, 'smoke',
-      ['read', 'write', 'eligibility', 'hold', 'import'], 'unit'), /at-most-five/);
+    assert.throws(
+      () =>
+        validateApplyRehearsal(
+          f,
+          'smoke',
+          ['read', 'write', 'eligibility', 'hold', 'import'],
+          'unit',
+        ),
+      /at-most-five/,
+    );
   });
   it('bounds the k6 process beyond setup, schedule and teardown', () => {
     assert.equal(k6TimeoutMs('smoke'), 300000);
@@ -67,9 +89,14 @@ describe('load evidence and configuration', () => {
     try {
       await mkdir(root);
       await mkdir(outside);
-      assert.equal(await validateOutputPath(join(root, 'inside', 'summary.json'), root),
-        resolve(root, 'inside', 'summary.json'));
-      await assert.rejects(validateOutputPath(join(outside, 'summary.json'), root), /under test-results/);
+      assert.equal(
+        await validateOutputPath(join(root, 'inside', 'summary.json'), root),
+        resolve(root, 'inside', 'summary.json'),
+      );
+      await assert.rejects(
+        validateOutputPath(join(outside, 'summary.json'), root),
+        /under test-results/,
+      );
       try {
         await symlink(outside, jump, process.platform === 'win32' ? 'junction' : 'dir');
         await symlink(join(outside, 'target.json'), leaf, 'file');
@@ -83,8 +110,12 @@ describe('load evidence and configuration', () => {
       await assert.rejects(validateOutputPath(join(jump, 'summary.json'), root), /physical/);
       await assert.rejects(validateOutputPath(leaf, root), /symbolic link/);
     } finally {
-      await unlink(leaf).catch((error) => { if (error.code !== 'ENOENT') throw error; });
-      await unlink(jump).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+      await unlink(leaf).catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      await unlink(jump).catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
       await rm(workspace, { recursive: true, force: true });
     }
   });
@@ -132,20 +163,30 @@ describe('load evidence and configuration', () => {
   });
   it('rejects login pacing that cannot fit the setup window', () => {
     const f = fixture();
-    const three = (n) => Array.from({ length: n }, (_, i) => ({
-      username: `synthetic-${i}`, app: 'backoffice', tenantId: 'synthetic-tenant',
-    }));
+    const three = (n) =>
+      Array.from({ length: n }, (_, i) => ({
+        username: `synthetic-${i}`,
+        app: 'backoffice',
+        tenantId: 'synthetic-tenant',
+      }));
     for (const workload of Object.keys(f.cases)) f.cases[workload] = three(3);
     assert.deepEqual(validateLoginSetupFeasibility(f, Object.keys(f.cases)), {
-      contexts: 3, minimumSeconds: 3 * LOGIN_DELAY_SECONDS,
+      contexts: 3,
+      minimumSeconds: 3 * LOGIN_DELAY_SECONDS,
     });
     const boundary = LOGIN_SETUP_BUDGET_SECONDS / LOGIN_DELAY_SECONDS;
     for (const workload of Object.keys(f.cases)) f.cases[workload] = three(boundary - 1);
     assert.equal(validateLoginSetupFeasibility(f, Object.keys(f.cases)).contexts, boundary - 1);
     for (const workload of Object.keys(f.cases)) f.cases[workload] = three(boundary);
-    assert.throws(() => validateLoginSetupFeasibility(f, Object.keys(f.cases)), /rejected before login/);
+    assert.throws(
+      () => validateLoginSetupFeasibility(f, Object.keys(f.cases)),
+      /rejected before login/,
+    );
     for (const workload of Object.keys(f.cases)) f.cases[workload] = three(5200);
-    assert.throws(() => validateLoginSetupFeasibility(f, Object.keys(f.cases)), /5200 distinct logins.*rejected before login/);
+    assert.throws(
+      () => validateLoginSetupFeasibility(f, Object.keys(f.cases)),
+      /5200 distinct logins.*rejected before login/,
+    );
 
     assert.equal(optionsFor('smoke').setupTimeout, `${LOGIN_SETUP_BUDGET_SECONDS}s`);
   });
@@ -158,13 +199,37 @@ describe('load evidence and configuration', () => {
     const original = new Error('switch failed');
     let logouts = 0;
     let cleanupFailures = 0;
-    assert.throws(() => rethrowAfterAuthCleanup(original, true,
-      () => { logouts++; throw new Error('logout failed'); },
-      () => { cleanupFailures++; }), (error) => error === original);
+    assert.throws(
+      () =>
+        rethrowAfterAuthCleanup(
+          original,
+          true,
+          () => {
+            logouts++;
+            throw new Error('logout failed');
+          },
+          () => {
+            cleanupFailures++;
+          },
+        ),
+      (error) => error === original,
+    );
     assert.equal(logouts, 1);
     assert.equal(cleanupFailures, 1);
-    assert.throws(() => rethrowAfterAuthCleanup(original, false,
-      () => { logouts++; }, () => { cleanupFailures++; }), (error) => error === original);
+    assert.throws(
+      () =>
+        rethrowAfterAuthCleanup(
+          original,
+          false,
+          () => {
+            logouts++;
+          },
+          () => {
+            cleanupFailures++;
+          },
+        ),
+      (error) => error === original,
+    );
     assert.equal(logouts, 1);
   });
   it('keeps smoke small and requires every workload to complete', () => {
@@ -235,7 +300,13 @@ describe('exact reconciliation', () => {
   it('requires every synthetic import row to appear in validation counters', () => {
     const batch = { rowCount: 5, counters: { valid: 5, invalid: 0, conflict: 0 } };
     assert.equal(importRowsReconciled(batch, 5), true);
-    assert.equal(importRowsReconciled({ ...batch, counters: { ...batch.counters, valid: 4 } }, 5), false);
-    assert.equal(importRowsReconciled({ ...batch, counters: { ...batch.counters, conflict: 1 } }, 5), false);
+    assert.equal(
+      importRowsReconciled({ ...batch, counters: { ...batch.counters, valid: 4 } }, 5),
+      false,
+    );
+    assert.equal(
+      importRowsReconciled({ ...batch, counters: { ...batch.counters, conflict: 1 } }, 5),
+      false,
+    );
   });
 });

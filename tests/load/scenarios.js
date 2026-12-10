@@ -40,7 +40,8 @@ const applyRehearsal = __ENV.KAPSORA_LOAD_IMPORT_APPLY_REHEARSAL === '1';
 if (!__ENV.KAPSORA_LOAD_PASSWORD || !__ENV.KAPSORA_LOAD_RUN_ID)
   throw new Error('Use the load runner with a password in the environment.');
 const workloads = selectedWorkloads(__ENV.KAPSORA_LOAD_WORKLOADS, mode);
-if (applyRehearsal) validateApplyRehearsal(fixture, mode, workloads, __ENV.KAPSORA_LOAD_TARGET_NAME);
+if (applyRehearsal)
+  validateApplyRehearsal(fixture, mode, workloads, __ENV.KAPSORA_LOAD_TARGET_NAME);
 if (mode === 'smoke') validateSmokeTarget(fixture, workloads);
 if (mode === 'load') validateLoginSetupFeasibility(fixture, workloads);
 export const options = optionsFor(mode, fixture.profile, workloads);
@@ -93,10 +94,16 @@ export function setup() {
     redirects: 0,
     timeout: '5s',
   });
-  assert(ready.status === 200, disposable ? 'Disposable demo API is initialized' : 'API dependencies are ready');
+  assert(
+    ready.status === 200,
+    disposable ? 'Disposable demo API is initialized' : 'API dependencies are ready',
+  );
   if (disposable) {
     const state = ready.json();
-    assert(state.enabled === true && state.loginMode === 'password', 'Disposable demo password mode is active');
+    assert(
+      state.enabled === true && state.loginMode === 'password',
+      'Disposable demo password mode is active',
+    );
   }
   cleanupFailures.add(0);
   reconciliationFailures.add(0);
@@ -314,60 +321,86 @@ export function importFlow(data) {
     const reconciled = importRowsReconciled(batch, item.rows);
     if (!check(reconciled, { 'Synthetic import rows are valid and accounted for': Boolean })) {
       // Numeric counters are safe diagnostic evidence; no row, person or file data.
-      const count = (value) => Number.isSafeInteger(value) ? value : 'invalid';
-      throw new Error(`Import counters: expected=${count(item.rows)} rowCount=${count(batch.rowCount)} valid=${count(batch.counters?.valid)} invalid=${count(batch.counters?.invalid)} conflict=${count(batch.counters?.conflict)}`);
+      const count = (value) => (Number.isSafeInteger(value) ? value : 'invalid');
+      throw new Error(
+        `Import counters: expected=${count(item.rows)} rowCount=${count(batch.rowCount)} valid=${count(batch.counters?.valid)} invalid=${count(batch.counters?.invalid)} conflict=${count(batch.counters?.conflict)}`,
+      );
     }
     if (applyRehearsal) {
       // This intentionally leaves a small synthetic import in the disposable target.
       // No individual row or person identifier enters the aggregate report.
-      response = request(fixture.baseUrl, session, 'GET',
-        `/api/v1/imports/members/${batch.id}`, undefined,
-        settings('import', 'import.get-for-apply'));
-      batch = json(request(fixture.baseUrl, session, 'POST',
-        `/api/v1/imports/members/${batch.id}/apply`, undefined,
-        settings('import', 'import.apply', {
-          headers: { 'If-Match': header(response, 'ETag') }, accepted: [202],
-        })));
-      const applyStop = Date.now() + 30000;
-      while (batch.status === 'APPLYING' && Date.now() < applyStop) {
-        sleep(0.25);
-        batch = json(request(fixture.baseUrl, session, 'GET',
-          `/api/v1/imports/members/${batch.id}`, undefined,
-          settings('import', 'import.apply-poll')));
-      }
-      assert(batch.status === 'APPLIED', 'Small synthetic import apply finishes');
-      assert(batch.counters?.created === item.rows && batch.counters?.updated === 0 &&
-        batch.counters?.skipped === 0,
-      'Small synthetic import apply reconciles exact created rows');
-    }
-  } finally {
-    if (!applyRehearsal) try {
-      // Refresh the ETag because asynchronous validation may have advanced the version.
       response = request(
         fixture.baseUrl,
         session,
         'GET',
         `/api/v1/imports/members/${batch.id}`,
         undefined,
-        settings('import', 'import.get-for-cancel'),
+        settings('import', 'import.get-for-apply'),
       );
-      const cancelled = json(
+      batch = json(
         request(
           fixture.baseUrl,
           session,
           'POST',
-          `/api/v1/imports/members/${batch.id}/cancel`,
-          { reasonCode: 'LOAD_TEST_COMPLETE' },
-          settings('import', 'import.cancel', {
+          `/api/v1/imports/members/${batch.id}/apply`,
+          undefined,
+          settings('import', 'import.apply', {
             headers: { 'If-Match': header(response, 'ETag') },
+            accepted: [202],
           }),
         ),
       );
-      assert(cancelled.status === 'CANCELLED', 'Import staging is cancelled without applying');
-    } catch {
-      cleanupFailures.add(1);
-      exec.test.abort('Cleanup failed; load generation stopped.');
+      const applyStop = Date.now() + 30000;
+      while (batch.status === 'APPLYING' && Date.now() < applyStop) {
+        sleep(0.25);
+        batch = json(
+          request(
+            fixture.baseUrl,
+            session,
+            'GET',
+            `/api/v1/imports/members/${batch.id}`,
+            undefined,
+            settings('import', 'import.apply-poll'),
+          ),
+        );
+      }
+      assert(batch.status === 'APPLIED', 'Small synthetic import apply finishes');
+      assert(
+        batch.counters?.created === item.rows &&
+          batch.counters?.updated === 0 &&
+          batch.counters?.skipped === 0,
+        'Small synthetic import apply reconciles exact created rows',
+      );
     }
+  } finally {
+    if (!applyRehearsal)
+      try {
+        // Refresh the ETag because asynchronous validation may have advanced the version.
+        response = request(
+          fixture.baseUrl,
+          session,
+          'GET',
+          `/api/v1/imports/members/${batch.id}`,
+          undefined,
+          settings('import', 'import.get-for-cancel'),
+        );
+        const cancelled = json(
+          request(
+            fixture.baseUrl,
+            session,
+            'POST',
+            `/api/v1/imports/members/${batch.id}/cancel`,
+            { reasonCode: 'LOAD_TEST_COMPLETE' },
+            settings('import', 'import.cancel', {
+              headers: { 'If-Match': header(response, 'ETag') },
+            }),
+          ),
+        );
+        assert(cancelled.status === 'CANCELLED', 'Import staging is cancelled without applying');
+      } catch {
+        cleanupFailures.add(1);
+        exec.test.abort('Cleanup failed; load generation stopped.');
+      }
   }
   completed.add(1, { workload: 'import' });
 }

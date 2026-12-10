@@ -9,17 +9,24 @@ import { classifyCapacity, fixtureDigest, validateResources } from './preflight-
 const fixturePath = resolve(process.env.KAPSORA_LOAD_FIXTURE ?? 'test-results/load/fixture.json');
 const fixtureBytes = await readFile(fixturePath);
 const fixture = validateFixture(JSON.parse(fixtureBytes), 'load');
-if (fixture.environment.kind !== 'dedicated-load' ||
-    process.env.KAPSORA_LOAD_TARGET_NAME !== fixture.environment.name) {
+if (
+  fixture.environment.kind !== 'dedicated-load' ||
+  process.env.KAPSORA_LOAD_TARGET_NAME !== fixture.environment.name
+) {
   throw new Error('Name the exact dedicated-load target with KAPSORA_LOAD_TARGET_NAME.');
 }
 const resourcePath = process.env.KAPSORA_LOAD_RESOURCE_MANIFEST;
 if (!resourcePath) throw new Error('KAPSORA_LOAD_RESOURCE_MANIFEST is required.');
 const resources = validateResources(JSON.parse(await readFile(resolve(resourcePath), 'utf8')));
 const rawURL = process.env.KAPSORA_LOAD_DATABASE_URL;
-if (!rawURL) throw new Error('KAPSORA_LOAD_DATABASE_URL is required for an actual database census.');
+if (!rawURL)
+  throw new Error('KAPSORA_LOAD_DATABASE_URL is required for an actual database census.');
 let db;
-try { db = new URL(rawURL); } catch { throw new Error('Invalid dedicated-target database URL.'); }
+try {
+  db = new URL(rawURL);
+} catch {
+  throw new Error('Invalid dedicated-target database URL.');
+}
 if (!['postgres:', 'postgresql:'].includes(db.protocol) || !db.hostname || !db.pathname.slice(1)) {
   throw new Error('A PostgreSQL database URL is required.');
 }
@@ -57,22 +64,32 @@ const sql = `SELECT json_build_object(
  'databaseMaxConnections',current_setting('max_connections')::integer,
  'databaseSharedBuffers',current_setting('shared_buffers')
 )`;
-const child = spawnSync(process.env.KAPSORA_PSQL_BIN ?? 'psql',
-  ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-c', sql], {
-    encoding: 'utf8', timeout: 90_000, maxBuffer: 20_000,
+const child = spawnSync(
+  process.env.KAPSORA_PSQL_BIN ?? 'psql',
+  ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-c', sql],
+  {
+    encoding: 'utf8',
+    timeout: 90_000,
+    maxBuffer: 20_000,
     env: {
       ...process.env,
-      PGHOST: db.hostname, PGPORT: db.port || '5432', PGDATABASE: decodeURIComponent(db.pathname.slice(1)),
-      PGUSER: decodeURIComponent(db.username), PGPASSWORD: decodeURIComponent(db.password),
+      PGHOST: db.hostname,
+      PGPORT: db.port || '5432',
+      PGDATABASE: decodeURIComponent(db.pathname.slice(1)),
+      PGUSER: decodeURIComponent(db.username),
+      PGPASSWORD: decodeURIComponent(db.password),
       PGSSLMODE: sslmode,
       PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=60000',
     },
-  });
+  },
+);
 if (child.error || child.status !== 0) {
   throw new Error('Dedicated-target read-only census failed; inspect the target privately.');
 }
 let counts;
-try { counts = JSON.parse(child.stdout.trim()); } catch {
+try {
+  counts = JSON.parse(child.stdout.trim());
+} catch {
   throw new Error('Dedicated-target census returned invalid aggregate JSON.');
 }
 if (counts.hasGlobalCensusAuthority !== true) {
@@ -80,16 +97,30 @@ if (counts.hasGlobalCensusAuthority !== true) {
 }
 const capacity = classifyCapacity(counts, fixture, resources);
 const output = await validateOutputPath(
-  process.env.KAPSORA_LOAD_PREFLIGHT_OUTPUT ?? 'test-results/load/preflight.json');
+  process.env.KAPSORA_LOAD_PREFLIGHT_OUTPUT ?? 'test-results/load/preflight.json',
+);
 const receipt = {
-  schemaVersion: 1, kind: 'dedicated_load_preflight', observedAt: new Date().toISOString(),
-  environment: fixture.environment.name, fixtureSha256: fixtureDigest(fixtureBytes),
-  databaseObserved: true, resourceObserved: true, resources, counts,
+  schemaVersion: 1,
+  kind: 'dedicated_load_preflight',
+  observedAt: new Date().toISOString(),
+  environment: fixture.environment.name,
+  fixtureSha256: fixtureDigest(fixtureBytes),
+  databaseObserved: true,
+  resourceObserved: true,
+  resources,
+  counts,
   capacityReady: capacity.capacityReady,
-  historicalCoreDefinition: ['service.service_request', 'workflow.status_event',
-    'claim.claim', 'accommodation.booking', 'billing.invoice'],
+  historicalCoreDefinition: [
+    'service.service_request',
+    'workflow.status_event',
+    'claim.claim',
+    'accommodation.booking',
+    'billing.invoice',
+  ],
   importApplyRehearsed: false,
   fullCapacityAccepted: false,
 };
 await writeFile(output, JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600 });
-console.log(`Read-only preflight recorded for ${fixture.environment.name}; capacity gate: ${capacity.capacityReady ? 'ready' : 'open'}.`);
+console.log(
+  `Read-only preflight recorded for ${fixture.environment.name}; capacity gate: ${capacity.capacityReady ? 'ready' : 'open'}.`,
+);

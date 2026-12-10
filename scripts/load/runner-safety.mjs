@@ -3,7 +3,12 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 const inside = (root, target) => {
   const path = relative(root, target);
-  return path !== '' && path !== '..' && !path.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(path);
+  return (
+    path !== '' &&
+    path !== '..' &&
+    !path.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) &&
+    !isAbsolute(path)
+  );
 };
 
 const samePath = (left, right) =>

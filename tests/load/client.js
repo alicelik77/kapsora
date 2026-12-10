@@ -112,12 +112,13 @@ export function authenticate(baseUrl, account, password) {
     if (response.status !== 429) break;
     if (response.json().code !== 'RATE_LIMITED') throw new Error('Unexpected login refusal.');
     preflightRateLimits.add(1);
-    if (attempt === 2) throw new Error('Login remains rate limited after bounded preflight retries.');
+    if (attempt === 2)
+      throw new Error('Login remains rate limited after bounded preflight retries.');
     sleep(boundedRetryAfterSeconds(header(response, 'Retry-After')));
   }
   const cookies = Object.entries(response.cookies);
-  const sessionCookie = cookies.find(([name]) =>
-    name === 'kapsora_session' || name === '__Host-kapsora_session',
+  const sessionCookie = cookies.find(
+    ([name]) => name === 'kapsora_session' || name === '__Host-kapsora_session',
   );
   if (sessionCookie?.[1][0]?.value)
     session.cookie = `${sessionCookie[0]}=${sessionCookie[1][0].value}`;
@@ -126,8 +127,7 @@ export function authenticate(baseUrl, account, password) {
     session.csrf = state.csrfToken;
     if (state.mustChangePassword || !session.csrf)
       throw new Error('The load account is not ready.');
-    if (cookies.length !== 1 || !session.cookie)
-      throw new Error('Expected one session cookie.');
+    if (cookies.length !== 1 || !session.cookie) throw new Error('Expected one session cookie.');
     session.tenantId = account.tenantId;
     const context = json(
       request(
@@ -142,11 +142,17 @@ export function authenticate(baseUrl, account, password) {
     session.permissions = context.permissions;
     return session;
   } catch (error) {
-    rethrowAfterAuthCleanup(error, Boolean(session.cookie), () => {
+    rethrowAfterAuthCleanup(
+      error,
+      Boolean(session.cookie),
+      () => {
         request(baseUrl, session, 'POST', '/api/v1/session/logout', undefined, {
-          name: 'session.logout-after-auth-failure', accepted: [204],
+          name: 'session.logout-after-auth-failure',
+          accepted: [204],
         });
-      }, () => cleanupFailures.add(1));
+      },
+      () => cleanupFailures.add(1),
+    );
   }
 }
 

@@ -2,7 +2,13 @@ import { readFile, writeFile, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { validateFixture, selectedWorkloads, validateSmokeTarget, validateApplyRehearsal, validateLoginSetupFeasibility } from '../../tests/load/model.mjs';
+import {
+  validateFixture,
+  selectedWorkloads,
+  validateSmokeTarget,
+  validateApplyRehearsal,
+  validateLoginSetupFeasibility,
+} from '../../tests/load/model.mjs';
 import { validateOutputPath, k6TimeoutMs } from './runner-safety.mjs';
 import { fixtureDigest, validatePreflight } from './preflight-model.mjs';
 
@@ -10,7 +16,9 @@ const mode = process.argv[2] ?? 'smoke';
 const fixturePath = resolve(process.env.KAPSORA_LOAD_FIXTURE ?? 'test-results/load/fixture.json');
 const fixture = validateFixture(JSON.parse(await readFile(fixturePath, 'utf8')), mode);
 if (mode === 'load') {
-  const receiptPath = resolve(process.env.KAPSORA_LOAD_PREFLIGHT ?? 'test-results/load/preflight.json');
+  const receiptPath = resolve(
+    process.env.KAPSORA_LOAD_PREFLIGHT ?? 'test-results/load/preflight.json',
+  );
   const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
   validatePreflight(receipt, fixture, fixtureDigest(await readFile(fixturePath)));
 }
@@ -61,7 +69,9 @@ for (const path of [
 }
 const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim() !== '';
 const runId = randomUUID();
-const fixtureSha256 = createHash('sha256').update(await readFile(fixturePath)).digest('hex');
+const fixtureSha256 = createHash('sha256')
+  .update(await readFile(fixturePath))
+  .digest('hex');
 const workloadSha256 = workloadHash.digest('hex');
 console.log(`KAPSORA ${mode}: ${fixture.environment.name}. Results: ${output}`);
 await rm(output, { force: true });
@@ -81,7 +91,7 @@ const result = spawnSync(executable, ['run', '--quiet', 'tests/load/scenarios.js
   },
 });
 const timedOut = result.error?.code === 'ETIMEDOUT';
-const exitCode = timedOut ? 124 : result.status ?? 1;
+const exitCode = timedOut ? 124 : (result.status ?? 1);
 try {
   const report = JSON.parse(await readFile(output, 'utf8'));
   report.processExitCode = exitCode;
@@ -93,17 +103,32 @@ try {
   if (exitCode === 0) throw error;
   // A timed-out or failed process may not call handleSummary. Keep a small,
   // credential-free failure receipt with exact input identity and exit status.
-  await writeFile(output, JSON.stringify({
-    schemaVersion: 1, mode, runId, environment: fixture.environment.name,
-    coveredWorkloads: workloads,
-    omittedWorkloads: ['read', 'write', 'eligibility', 'hold', 'import'].filter(
-      (name) => !workloads.includes(name),
-    ),
-    revision, workingTreeDirty: dirty, fixtureSha256, workloadSha256,
-    processExitCode: exitCode, processTimedOut: timedOut,
-    runCompletedSuccessfully: false, fullCapacityAccepted: false,
-    failure: timedOut ? 'process_timeout' : 'process_failed_without_summary',
-  }, null, 2) + '\n');
+  await writeFile(
+    output,
+    JSON.stringify(
+      {
+        schemaVersion: 1,
+        mode,
+        runId,
+        environment: fixture.environment.name,
+        coveredWorkloads: workloads,
+        omittedWorkloads: ['read', 'write', 'eligibility', 'hold', 'import'].filter(
+          (name) => !workloads.includes(name),
+        ),
+        revision,
+        workingTreeDirty: dirty,
+        fixtureSha256,
+        workloadSha256,
+        processExitCode: exitCode,
+        processTimedOut: timedOut,
+        runCompletedSuccessfully: false,
+        fullCapacityAccepted: false,
+        failure: timedOut ? 'process_timeout' : 'process_failed_without_summary',
+      },
+      null,
+      2,
+    ) + '\n',
+  );
   console.error('The failed run produced a minimal aggregate failure report.');
 }
 process.exitCode = exitCode;
