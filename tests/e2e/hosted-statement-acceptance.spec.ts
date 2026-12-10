@@ -28,19 +28,30 @@ export interface StatementAcceptance {
 // Uses an existing paid chain; only the requested statement export is created.
 export function registerStatementAcceptance(config: StatementAcceptance) {
   const base = origin;
-  const receipt = JSON.parse(
-    readFileSync(
-      join(process.env['KAPSORA_ACCEPTANCE_OUTPUT']!, 'hosted-health-billing-acceptance.json'),
-      'utf8',
-    ),
-  );
-  const invoiceId: string = receipt.ids.invoiceId;
-  const settlementId: string = receipt.ids.settlementId;
-  const otherProviderId = readCohort().lodging.providerOrganizationId;
+  // Playwright loads this file for every run, including the mock smoke run, where there is
+  // no operator receipt or cohort to read. Read them only for the run that uses them; the
+  // skip below covers every other run.
+  const operatorRun = process.env['KAPSORA_HOSTED_WRITE'] === '1';
+  const receipt = (
+    operatorRun
+      ? JSON.parse(
+          readFileSync(
+            join(
+              process.env['KAPSORA_ACCEPTANCE_OUTPUT']!,
+              'hosted-health-billing-acceptance.json',
+            ),
+            'utf8',
+          ),
+        )
+      : { ids: {} }
+  ) as { ids: { invoiceId?: string; settlementId?: string } };
+  const invoiceId = receipt.ids.invoiceId ?? '';
+  const settlementId = receipt.ids.settlementId ?? '';
+  const otherProviderId = operatorRun ? readCohort().lodging.providerOrganizationId : '';
 
   test.use({ trace: 'off' });
   test.skip(
-    process.env['KAPSORA_HOSTED_WRITE'] !== '1' || !invoiceId || !settlementId,
+    !operatorRun || !invoiceId || !settlementId,
     'requires the operator-run local demo and explicit paid invoice/settlement IDs',
   );
 

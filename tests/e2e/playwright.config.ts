@@ -19,6 +19,9 @@ const APP_URLS = {
 
 export default defineConfig({
   testDir: '.',
+  // Only *.spec.ts are browser tests. The *.test.ts files in this folder are Vitest unit
+  // tests of the helpers and fail if Playwright loads them.
+  testMatch: /\.spec\.ts$/,
   timeout: 60_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
