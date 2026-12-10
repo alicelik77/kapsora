@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,6 +42,73 @@ func (s *documentAuthorityReviewStore) PresignGet(ctx context.Context, bucket, k
 func (s *documentAuthorityReviewStore) Exists(ctx context.Context, bucket, key string) (bool, error) {
 	s.exists++
 	return s.Memory.Exists(ctx, bucket, key)
+}
+
+// documentBytesRoute is the authenticated logical byte route of one document.
+// Download no longer presigns the physical object: an authorized download answers
+// with exactly this route, and every GET on it re-runs the download authority.
+// The presign counter above can therefore never move on a download, so download
+// assertions must look at the response itself.
+func documentBytesRoute(documentID string) string {
+	return "/api/v1/documents/" + documentID + "/bytes"
+}
+
+// assertDocumentDownloadGranted: the download succeeded, named exactly this
+// document's byte route, and did not ask the store to presign.
+func assertDocumentDownloadGranted(t *testing.T, label string, store *documentAuthorityReviewStore,
+	beforeSign, status int, body map[string]any, documentID string,
+) {
+	t.Helper()
+	if status != http.StatusOK || body["url"] != documentBytesRoute(documentID) || body["method"] != http.MethodGet {
+		t.Errorf("%s: status=%d body=%v, want 200 with GET %s", label, status, body, documentBytesRoute(documentID))
+	}
+	if store.presignGet != beforeSign {
+		t.Errorf("%s: download presigned the physical object %d times", label, store.presignGet-beforeSign)
+	}
+}
+
+// assertDocumentDownloadRefused: the download was refused with one of the wanted
+// statuses and its body carries no download URL and no byte route.
+func assertDocumentDownloadRefused(t *testing.T, label string, store *documentAuthorityReviewStore,
+	beforeSign, status int, body map[string]any, want ...int,
+) {
+	t.Helper()
+	if !slices.Contains(want, status) {
+		t.Errorf("%s: download status=%d body=%v, want one of %v", label, status, body, want)
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, hasURL := body["url"]; hasURL || strings.Contains(string(raw), "/bytes") {
+		t.Errorf("%s: refused download disclosed a byte route: body=%s", label, raw)
+	}
+	if store.presignGet != beforeSign {
+		t.Errorf("%s: refused download presigned the physical object %d times", label, store.presignGet-beforeSign)
+	}
+}
+
+// assertDocumentBytesRefused: GET on the byte route itself is refused with one of
+// the wanted statuses and does not stream the stored content.
+func assertDocumentBytesRefused(t *testing.T, label string, p *hf013nPilot, actor, documentID string,
+	headers map[string]string, content []byte, want ...int,
+) {
+	t.Helper()
+	w := documentAuthorityReviewRaw(p, actor, http.MethodGet, documentBytesRoute(documentID), nil, headers)
+	if !slices.Contains(want, w.Code) || (len(content) > 0 && bytes.Contains(w.Body.Bytes(), content)) {
+		t.Errorf("%s: byte route status=%d body=%q, want refusal %v", label, w.Code, w.Body.String(), want)
+	}
+}
+
+// assertDocumentBytesServed: GET on the byte route streams exactly the stored content.
+func assertDocumentBytesServed(t *testing.T, label string, p *hf013nPilot, actor, documentID string,
+	headers map[string]string, content []byte,
+) {
+	t.Helper()
+	w := documentAuthorityReviewRaw(p, actor, http.MethodGet, documentBytesRoute(documentID), nil, headers)
+	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), content) {
+		t.Errorf("%s: byte route status=%d body=%q, want 200 with the stored bytes", label, w.Code, w.Body.String())
+	}
 }
 
 func documentAuthorityReviewRaw(p *hf013nPilot, actor, method, path string, body any, headers map[string]string) *httptest.ResponseRecorder {
@@ -151,9 +220,10 @@ func TestDocumentAuthorityReviewOperationScopeIsIndependent(t *testing.T) {
 	beforeSign := store.presignGet
 	status, body, _ := p.request("documentreviewread", http.MethodPost, "/api/v1/documents/"+idB+"/download", nil,
 		map[string]string{"X-Kapsora-App": "provider"})
-	if status != http.StatusNotFound || store.presignGet != beforeSign {
-		t.Errorf("unrelated upload B widened download B or signed storage URL: status=%d body=%v signs=%d", status, body, store.presignGet-beforeSign)
-	}
+	assertDocumentDownloadRefused(t, "unrelated upload B widened download B", store, beforeSign, status, body,
+		http.StatusNotFound)
+	assertDocumentBytesRefused(t, "unrelated upload B widened byte route B", p, "documentreviewread", idB,
+		map[string]string{"X-Kapsora-App": "provider"}, nil, http.StatusNotFound)
 	var keyB string
 	if err := p.h.Admin.QueryRow(context.Background(), `SELECT object_key FROM document.object WHERE tenant_id=$1 AND id=$2`, p.tenant, uuid.MustParse(idB)).Scan(&keyB); err != nil {
 		t.Fatal(err)

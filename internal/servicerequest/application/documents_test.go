@@ -48,14 +48,33 @@ func (f *fixture) attachGateDocument(t *testing.T, in gateDocument) uuid.UUID {
 	copy(digest, id[:])
 	f.h.AdminExec(`INSERT INTO document.object
         (id, tenant_id, object_key, bucket, original_filename, content_type,
-         scan_status, byte_size, sha256, owner_tenant_organization_id, purged_at, duplicate_of_object_id)
-        VALUES ($1,$2,$3,$4,'request-test.pdf','application/pdf',$5,10,$6,$7,
-                CASE WHEN $8::boolean THEN clock_timestamp() ELSE NULL END,$9)`,
-		id, in.tenant, id.String(), in.bucket, in.scan, digest, owner, in.purged, in.canonical)
+         scan_status, byte_size, sha256, owner_tenant_organization_id, duplicate_of_object_id)
+        VALUES ($1,$2,$3,$4,'request-test.pdf','application/pdf',$5,10,$6,$7,$8)`,
+		id, in.tenant, id.String(), in.bucket, in.scan, digest, owner, in.canonical)
+	// Since migration 000087 a purged document cannot gain a new reference, so a purged
+	// attachment is reached the way production reaches it: linked while referenceable,
+	// then purged by retention (which does not skip linked documents).
 	f.h.AdminExec(`INSERT INTO document.link
         (tenant_id, object_id, aggregate_type, aggregate_id, document_type_code)
         VALUES ($1,$2,$3,$4,$5)`, in.tenant, id, in.aggregate, in.request, in.code)
+	if in.purged {
+		f.purgeGateDocument(t, in.tenant, id)
+	}
 	return id
+}
+
+// purgeGateDocument applies the retention sweep's write (MarkDocumentObjectPurged) to a
+// document that is already linked, and proves that it took effect.
+func (f *fixture) purgeGateDocument(t *testing.T, tenant, id uuid.UUID) {
+	t.Helper()
+	tag, err := f.h.Admin.Exec(context.Background(), `UPDATE document.object SET purged_at = clock_timestamp()
+        WHERE tenant_id = $1 AND id = $2 AND purged_at IS NULL`, tenant, id)
+	if err != nil {
+		t.Fatalf("purge linked document: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("purge linked document: %d rows", tag.RowsAffected())
+	}
 }
 
 func TestDocumentGateCountsOnlyCleanRetainedAttachmentsOfThisRequest(t *testing.T) {
@@ -100,13 +119,18 @@ func TestDocumentGateCountsOnlyCleanRetainedAttachmentsOfThisRequest(t *testing.
 			if tc.otherRequest {
 				doc.request = f.create(t).Request.ID
 			}
+			var canonical uuid.UUID
 			if tc.duplicate {
-				canonical := f.attachGateDocument(t, gateDocument{
-					request: uuid.New(), code: "OTHER", purged: tc.canonicalPurged,
-				})
+				canonical = f.attachGateDocument(t, gateDocument{request: uuid.New(), code: "OTHER"})
 				doc.canonical = &canonical
 			}
 			invoice := f.attachGateDocument(t, doc)
+			if tc.canonicalPurged {
+				// The alias is linked while its canonical bytes are live; retention later
+				// purges the canonical object (a committed purge intent lets the sweep
+				// select a canonical that still has live aliases).
+				f.purgeGateDocument(t, f.tenant, canonical)
+			}
 			report := f.attachGateDocument(t, gateDocument{
 				request: draft.Request.ID, code: "REPORT", provider: f.providerOr,
 			})

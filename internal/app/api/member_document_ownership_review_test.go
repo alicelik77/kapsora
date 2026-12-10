@@ -140,8 +140,11 @@ func TestMemberDocumentOwnershipReviewForeignPendingObject(t *testing.T) {
 		t.Fatalf("A read B's pending document: status=%d body=%v", status, body)
 	}
 	beforeSign := store.presignGet
-	if status, body, _ := p.request("reader", http.MethodPost, "/api/v1/documents/"+idB+"/download", nil, member); status != http.StatusNotFound || store.presignGet != beforeSign {
-		t.Fatalf("A downloaded B's document: status=%d body=%v signs=%d", status, body, store.presignGet-beforeSign)
+	status, body, _ := p.request("reader", http.MethodPost, "/api/v1/documents/"+idB+"/download", nil, member)
+	assertDocumentDownloadRefused(t, "A downloaded B's document", store, beforeSign, status, body, http.StatusNotFound)
+	assertDocumentBytesRefused(t, "A streamed B's document", p, "reader", idB, member, nil, http.StatusNotFound)
+	if t.Failed() {
+		t.FailNow()
 	}
 	if status, body, _ := p.request("reader", http.MethodPost, "/api/v1/documents/"+idB+"/complete",
 		map[string]any{"sha256": "e7a1ab2253a8b7df4e69e741c12518ce1043a5198df8b90275bda58ba7c6a5a0", "byteSize": 6},
@@ -571,8 +574,10 @@ func TestMemberDocumentOwnershipReviewObjectStateAndUnboundMatrix(t *testing.T) 
 		}
 		beforeSign, beforeProbe := store.presignGet, store.exists
 		status, body, _ = p.request("reader", http.MethodPost, "/api/v1/documents/"+id+"/download", nil, member)
-		if status != http.StatusNotFound || store.presignGet != beforeSign {
-			t.Fatalf("foreign/unbound download %s exposed: status=%d body=%v signs=%d", id, status, body, store.presignGet-beforeSign)
+		assertDocumentDownloadRefused(t, "foreign/unbound download "+id, store, beforeSign, status, body, http.StatusNotFound)
+		assertDocumentBytesRefused(t, "foreign/unbound byte route "+id, p, "reader", id, member, nil, http.StatusNotFound)
+		if t.Failed() {
+			t.FailNow()
 		}
 		status, body, _ = p.request("reader", http.MethodPost, "/api/v1/documents/"+id+"/complete",
 			map[string]any{"sha256": "e7a1ab2253a8b7df4e69e741c12518ce1043a5198df8b90275bda58ba7c6a5a0", "byteSize": 6},
@@ -931,8 +936,12 @@ func TestMemberDocumentOwnershipReviewLinkTargetAndProjection(t *testing.T) {
 	beforeSign := store.presignGet
 	status, denied, _ := p.request("reader", http.MethodPost, "/api/v1/documents/"+id+"/download", nil,
 		map[string]string{"X-Kapsora-App": "member"})
-	if status != http.StatusForbidden || store.presignGet != beforeSign {
-		t.Fatalf("hidden restrictive link did not block download: status=%d body=%v signs=%d", status, denied, store.presignGet-beforeSign)
+	assertDocumentDownloadRefused(t, "hidden restrictive link did not block download", store, beforeSign,
+		status, denied, http.StatusForbidden)
+	assertDocumentBytesRefused(t, "hidden restrictive link did not block byte route", p, "reader", id,
+		map[string]string{"X-Kapsora-App": "member"}, []byte("review"), http.StatusForbidden)
+	if t.Failed() {
+		t.FailNow()
 	}
 	status, denied, _ = p.request("reader", http.MethodDelete,
 		"/api/v1/documents/"+id+"/links/"+hiddenID.String(), nil,

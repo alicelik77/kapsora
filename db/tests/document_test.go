@@ -2,10 +2,12 @@ package dbtests
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	identityapp "github.com/celikbros/kapsora/internal/identity/application"
 	"github.com/celikbros/kapsora/internal/platform/dbtest"
@@ -438,36 +440,72 @@ func TestDocumentRowsAreTenantIsolated(t *testing.T) {
 // document.
 func TestDocumentCompositeKeysStayInsideTheTenant(t *testing.T) {
 	h := dbtest.New(t)
+	ctx, cancel := h.Ctx()
+	defer cancel()
 	first := seedDocument(h, "DOC_FK_A")
 	second := seedDocument(h, "DOC_FK_B")
 
 	for _, c := range []struct {
-		what string
-		sql  string
-		args []any
+		what       string
+		sql        string
+		args       []any
+		state      string
+		constraint string // when set, the violated constraint the error must name
 	}{
-		{"a version pointing at another tenant's document", `
+		{what: "a version pointing at another tenant's document", sql: `
 			INSERT INTO document.version (tenant_id, object_id, version_no, byte_size, content_type)
-			VALUES ($1, $2, 1, 10, 'application/pdf')`, []any{first.tenant, second.object}},
-		{"a link pointing at another tenant's document", `
+			VALUES ($1, $2, 1, 10, 'application/pdf')`, args: []any{first.tenant, second.object},
+			state: dbtest.SQLStateForeignKeyViolation},
+		// Since migration 000087 the BEFORE INSERT trigger tg_document_reference_link
+		// (document.tg_reference_link -> document.assert_referenceable) looks the document up
+		// inside the link's own tenant, finds nothing and raises check_violation
+		// "document reference is unavailable" before the composite foreign key is evaluated.
+		// The key is still the second line of defence; its presence is asserted below.
+		{what: "a link pointing at another tenant's document", sql: `
 			INSERT INTO document.link (tenant_id, object_id, aggregate_type, aggregate_id, document_type_code)
 			VALUES ($1, $2, 'SERVICE_REQUEST', gen_random_uuid(), 'INVOICE')`,
-			[]any{first.tenant, second.object}},
-		{"a verdict pointing at another tenant's version", `
+			args:  []any{first.tenant, second.object},
+			state: dbtest.SQLStateCheckViolation, constraint: "document_reference_unavailable"},
+		{what: "a verdict pointing at another tenant's version", sql: `
 			INSERT INTO document.scan_result (tenant_id, object_id, version_id, engine, outcome)
 			VALUES ($1, $2, $3, 'clamav', 'CLEAN')`,
-			[]any{first.tenant, first.object, second.version}},
-		{"a hold pointing at another tenant's document", `
+			args:  []any{first.tenant, first.object, second.version},
+			state: dbtest.SQLStateForeignKeyViolation},
+		{what: "a hold pointing at another tenant's document", sql: `
 			INSERT INTO document.legal_hold (tenant_id, object_id, reason)
-			VALUES ($1, $2, 'dava')`, []any{first.tenant, second.object}},
-		{"a document owned by another tenant's organization", `
+			VALUES ($1, $2, 'dava')`, args: []any{first.tenant, second.object},
+			state: dbtest.SQLStateForeignKeyViolation},
+		{what: "a document owned by another tenant's organization", sql: `
 			INSERT INTO document.object (tenant_id, object_key, classification, original_filename,
 			                             content_type, owner_tenant_organization_id)
 			VALUES ($1, 'fk/' || gen_random_uuid(), 'INTERNAL', 'x.pdf', 'application/pdf', $2)`,
-			[]any{first.tenant, second.orgA}},
+			args:  []any{first.tenant, second.orgA},
+			state: dbtest.SQLStateForeignKeyViolation},
 	} {
-		dbtest.ExpectSQLState(t, h.AdminExecErr(c.sql, c.args...),
-			dbtest.SQLStateForeignKeyViolation, c.what)
+		err := h.AdminExecErr(c.sql, c.args...)
+		dbtest.ExpectSQLState(t, err, c.state, c.what)
+		if c.constraint != "" {
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.ConstraintName != c.constraint {
+				t.Fatalf("%s: expected the violation to name %s, got %v", c.what, c.constraint, err)
+			}
+		}
+	}
+
+	// The trigger answers first, so the composite foreign key on document.link is no longer
+	// exercised by the insert above. Pin it here so it cannot disappear unnoticed.
+	var linkKey string
+	if err := h.Admin.QueryRow(ctx, `
+		SELECT pg_get_constraintdef(c.oid)
+		  FROM pg_constraint c
+		  JOIN pg_class t ON t.oid = c.conrelid
+		  JOIN pg_namespace n ON n.oid = t.relnamespace
+		 WHERE n.nspname = 'document' AND t.relname = 'link'
+		   AND c.conname = 'fk_document_link_object' AND c.contype = 'f'`).Scan(&linkKey); err != nil {
+		t.Fatalf("read fk_document_link_object on document.link: %v", err)
+	}
+	if want := "FOREIGN KEY (tenant_id, object_id) REFERENCES document.object(tenant_id, id) ON DELETE RESTRICT"; linkKey != want {
+		t.Fatalf("fk_document_link_object = %q, want %q", linkKey, want)
 	}
 }
 

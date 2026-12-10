@@ -119,10 +119,14 @@ func TestInvoiceDisclosureAuthorityReviewSourceVisibleTargetUnreadable(t *testin
 		beforeSigns := f.store.presignGet
 		status, body, _ := f.p.request("invoicetarget", http.MethodPost, path+"/download", nil,
 			map[string]string{"X-Kapsora-App": "provider"})
-		if status != http.StatusNotFound || body["code"] != "DOCUMENT_NOT_FOUND" ||
-			f.store.presignGet != beforeSigns {
-			t.Errorf("invoice B bytes presigned to source reader: status=%d body=%v", status, body)
+		if body["code"] != "DOCUMENT_NOT_FOUND" {
+			t.Errorf("invoice B download to source reader: status=%d body=%v", status, body)
 		}
+		assertDocumentDownloadRefused(t, "invoice B download to source reader", f.store, beforeSigns,
+			status, body, http.StatusNotFound)
+		assertDocumentBytesRefused(t, "invoice B byte route to source reader", f.p, "invoicetarget",
+			f.source.String(), map[string]string{"X-Kapsora-App": "provider"}, []byte("review"),
+			http.StatusNotFound)
 	})
 	t.Run("invoice-read-scoped-only-to-source-A", func(t *testing.T) {
 		grantA := f.p.grant(f.p.tenant, f.p.actors["invoicetarget"].member,
@@ -408,8 +412,7 @@ func TestInvoiceDisclosureAuthorityReviewInvoiceDenialPrecedesReportPurpose(t *t
 		(tenant_id,object_id,aggregate_type,aggregate_id,document_type_code,required_permission)
 		VALUES($1,$2,'MEDICAL_REPORT',$3,'MEDICAL_REPORT','health.clinical.read')`,
 		f.p.tenant, f.source, report)
-	f.p.h.AdminExec(`INSERT INTO document.medical_report_protection(tenant_id,object_id,report_id)
-		VALUES($1,$2,$3)`, f.p.tenant, f.source, report)
+	assertLinkCreatedReportProtection(t, f.p, f.source, report)
 	status, body, _ := f.p.request("invoicetarget", http.MethodGet,
 		"/api/v1/documents/"+f.source.String(), nil,
 		map[string]string{"X-Kapsora-App": "provider"})

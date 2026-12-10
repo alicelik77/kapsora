@@ -51,6 +51,11 @@ func TestPublishedHistoricalEligibilityPolicy(t *testing.T) {
 	h := dbtest.New(t)
 	tenant := h.CreateTenant("HF_ELIG_HISTORY")
 	payer := h.CreateTenantOrganization(tenant, "Historical payer", "PAYER")
+	// The relationship's valid_period defaults to daterange(CURRENT_DATE, NULL), which
+	// would not cover the fixed command day below on any later wall-clock day. Pin it so
+	// the payer-scope check is evaluated against a validity the fixture controls.
+	h.AdminExec(`UPDATE directory.tenant_organization SET valid_period = daterange('2026-01-01', NULL, '[)')
+		WHERE tenant_id = $1 AND id = $2`, tenant, payer)
 	maker := policyCaller(h, tenant, "historical_eligibility_maker")
 	checker := policyCaller(h, tenant, "historical_eligibility_checker")
 	pub := application.NewService(NewPublicationRepository(h.App, allowPolicy{}))

@@ -114,6 +114,12 @@ func TestEveryTenantTableHasRLSAndTenantColumn(t *testing.T) {
 		"system.outbox_event": true, // worker processes all tenants
 		"audit.event":         true, // platform-written, permission-filtered reads
 		"audit.access_event":  true,
+		// Migration 000095: a platform-scoped installation registry, not tenant business
+		// data. It is empty on normal installations, written only by the explicit
+		// panel-demo startup (internal/demo/panelfiscal.go), append-only, holds
+		// identifiers but no business data, and is read before any tenant context exists
+		// (the row tells startup which tenant the extension belongs to).
+		"platform.panel_demo_extension": true,
 	}
 
 	rows, err := h.Admin.Query(ctx, `

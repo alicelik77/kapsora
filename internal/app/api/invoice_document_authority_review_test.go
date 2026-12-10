@@ -650,8 +650,7 @@ func TestInvoiceDocumentAuthorityReviewProtectedReportSourceRetainsDisclosureGua
 		(tenant_id,object_id,aggregate_type,aggregate_id,document_type_code,required_permission)
 		VALUES($1,$2,'MEDICAL_REPORT',$3,'MEDICAL_REPORT','health.clinical.read')`,
 		p.tenant, documentID, reportID)
-	p.h.AdminExec(`INSERT INTO document.medical_report_protection(tenant_id,object_id,report_id)
-		VALUES($1,$2,$3)`, p.tenant, documentID, reportID)
+	assertLinkCreatedReportProtection(t, p, documentID, reportID)
 	checkGuard := func(label string) {
 		t.Helper()
 		var protections int
@@ -679,11 +678,14 @@ func TestInvoiceDocumentAuthorityReviewProtectedReportSourceRetainsDisclosureGua
 			t.Fatalf("%s listed protected document: items=%v", label, listed["items"])
 		}
 		beforeSign := store.presignGet
-		status, _, _ = p.request("invoiceprotected", http.MethodPost,
+		status, downloaded, _ := p.request("invoiceprotected", http.MethodPost,
 			"/api/v1/documents/"+documentID.String()+"/download", nil, headers)
-		if (status != http.StatusNotFound && status != http.StatusForbidden) || store.presignGet != beforeSign {
-			t.Fatalf("%s downloaded protected document: status=%d newSigns=%d",
-				label, status, store.presignGet-beforeSign)
+		assertDocumentDownloadRefused(t, label+" downloaded protected document", store, beforeSign,
+			status, downloaded, http.StatusNotFound, http.StatusForbidden)
+		assertDocumentBytesRefused(t, label+" streamed protected document", p, "invoiceprotected",
+			documentID.String(), headers, nil, http.StatusNotFound, http.StatusForbidden)
+		if t.Failed() {
+			t.FailNow()
 		}
 	}
 	checkGuard("before invoice")

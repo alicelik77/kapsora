@@ -122,14 +122,12 @@ func TestReportAttachmentAuthorityLegacyLinkDisclosure(t *testing.T) {
 		t.Errorf("document page did not skip restricted newer attachment before pagination: %v", page)
 	}
 	beforeSign := store.presignGet
-	status, _, _ = p.request("attachmentreader", http.MethodPost,
+	status, downloaded, _ := p.request("attachmentreader", http.MethodPost,
 		"/api/v1/documents/"+documentID+"/download", nil, providerHeaders)
-	if status != http.StatusNotFound && status != http.StatusForbidden {
-		t.Errorf("document download status=%d, want refusal", status)
-	}
-	if store.presignGet != beforeSign {
-		t.Errorf("document download signed a URL without target clinical grant")
-	}
+	assertDocumentDownloadRefused(t, "document download without target clinical grant", store, beforeSign,
+		status, downloaded, http.StatusNotFound, http.StatusForbidden)
+	assertDocumentBytesRefused(t, "byte route without target clinical grant", p, "attachmentreader",
+		documentID, providerHeaders, []byte("review"), http.StatusNotFound, http.StatusForbidden)
 	status, _, _ = p.request("attachmentreader", http.MethodDelete,
 		"/api/v1/documents/"+documentID+"/links/"+linkID.String(), nil, providerHeaders)
 	if status != http.StatusNotFound && status != http.StatusForbidden {
@@ -151,12 +149,12 @@ func TestReportAttachmentAuthorityLegacyLinkDisclosure(t *testing.T) {
 		t.Errorf("authorized clinical attachment get status=%d body=%v", status, detail)
 	}
 	beforeSign = store.presignGet
-	status, _, _ = p.request("attachmentreader", http.MethodPost,
+	status, downloaded, _ = p.request("attachmentreader", http.MethodPost,
 		"/api/v1/documents/"+documentID+"/download", nil, providerHeaders)
-	if status != http.StatusOK || store.presignGet != beforeSign+1 {
-		t.Errorf("authorized clinical attachment download status=%d signs=%d", status,
-			store.presignGet-beforeSign)
-	}
+	assertDocumentDownloadGranted(t, "authorized clinical attachment download", store, beforeSign,
+		status, downloaded, documentID)
+	assertDocumentBytesServed(t, "authorized clinical attachment byte route", p, "attachmentreader",
+		documentID, providerHeaders, []byte("review"))
 	otherReportID := uuid.New()
 	reportTypeReviewInsert(p, otherReportID, seed.person, &providerB, nil, "ONCOLOGY",
 		time.Date(2026, 3, 15, 12, 1, 0, 0, time.UTC))
@@ -178,12 +176,12 @@ func TestReportAttachmentAuthorityLegacyLinkDisclosure(t *testing.T) {
 		t.Errorf("aggregate A filter bypassed second report B relation: status=%d page=%v", status, page)
 	}
 	beforeSign = store.presignGet
-	status, _, _ = p.request("attachmentreader", http.MethodPost,
+	status, downloaded, _ = p.request("attachmentreader", http.MethodPost,
 		"/api/v1/documents/"+documentID+"/download", nil, providerHeaders)
-	if status != http.StatusNotFound || store.presignGet != beforeSign {
-		t.Errorf("second report B relation allowed download: status=%d signs=%d",
-			status, store.presignGet-beforeSign)
-	}
+	assertDocumentDownloadRefused(t, "second report B relation allowed download", store, beforeSign,
+		status, downloaded, http.StatusNotFound)
+	assertDocumentBytesRefused(t, "second report B relation allowed byte route", p, "attachmentreader",
+		documentID, providerHeaders, []byte("review"), http.StatusNotFound)
 }
 
 // The source document's link permission does not authorize a different report
@@ -398,20 +396,24 @@ func TestReportAttachmentAuthoritySensitivePurposeAndProjection(t *testing.T) {
 	beforeSign := store.presignGet
 	status, body, _ = p.request("attachmentsensitive", http.MethodPost, path+"/download",
 		map[string]any{}, map[string]string{"X-Kapsora-App": "provider"})
-	if status != http.StatusPreconditionRequired || body["code"] != "ACCESS_PURPOSE_REQUIRED" ||
-		store.presignGet != beforeSign {
-		t.Errorf("sensitive attachment download without purpose status=%d signs=%d body=%v",
-			status, store.presignGet-beforeSign, body)
+	if body["code"] != "ACCESS_PURPOSE_REQUIRED" {
+		t.Errorf("sensitive attachment download without purpose status=%d body=%v", status, body)
 	}
+	assertDocumentDownloadRefused(t, "sensitive attachment download without purpose", store, beforeSign,
+		status, body, http.StatusPreconditionRequired)
 	if got := deniedCount(); got != beforeDenied+2 {
 		t.Errorf("missing-purpose download denial audit count=%d, want=%d", got, beforeDenied+2)
 	}
-	status, _, _ = p.request("attachmentsensitive", http.MethodPost, path+"/download",
+	// After the audit count above: a refused byte request is itself an audited denial.
+	assertDocumentBytesRefused(t, "sensitive attachment byte route without purpose", p, "attachmentsensitive",
+		documentID, map[string]string{"X-Kapsora-App": "provider"}, []byte("review"),
+		http.StatusPreconditionRequired)
+	status, body, _ = p.request("attachmentsensitive", http.MethodPost, path+"/download",
 		map[string]any{"purposeCode": "TREATMENT"}, map[string]string{"X-Kapsora-App": "provider"})
-	if status != http.StatusOK || store.presignGet != beforeSign+1 {
-		t.Errorf("sensitive attachment download with purpose status=%d signs=%d",
-			status, store.presignGet-beforeSign)
-	}
+	assertDocumentDownloadGranted(t, "sensitive attachment download with purpose", store, beforeSign,
+		status, body, documentID)
+	assertDocumentBytesServed(t, "sensitive attachment byte route with purpose", p, "attachmentsensitive",
+		documentID, withPurpose, []byte("review"))
 	otherReportID := uuid.New()
 	reportTypeReviewInsert(p, otherReportID, seed.person, &providerB, nil, "ONCOLOGY",
 		time.Date(2026, 3, 15, 12, 1, 0, 0, time.UTC))
@@ -425,12 +427,12 @@ func TestReportAttachmentAuthoritySensitivePurposeAndProjection(t *testing.T) {
 		t.Errorf("sensitive A missing purpose exposed second report B via 428: status=%d", status)
 	}
 	beforeSign = store.presignGet
-	status, _, _ = p.request("attachmentsensitive", http.MethodPost, path+"/download",
+	status, body, _ = p.request("attachmentsensitive", http.MethodPost, path+"/download",
 		map[string]any{}, map[string]string{"X-Kapsora-App": "provider"})
-	if status != http.StatusNotFound || store.presignGet != beforeSign {
-		t.Errorf("sensitive A download exposed second report B: status=%d signs=%d",
-			status, store.presignGet-beforeSign)
-	}
+	assertDocumentDownloadRefused(t, "sensitive A download exposed second report B", store, beforeSign,
+		status, body, http.StatusNotFound)
+	assertDocumentBytesRefused(t, "sensitive A byte route exposed second report B", p, "attachmentsensitive",
+		documentID, map[string]string{"X-Kapsora-App": "provider"}, []byte("review"), http.StatusNotFound)
 }
 
 func TestReportAttachmentAuthorityReceiptRefreshesTargetGrantAfterLockWait(t *testing.T) {

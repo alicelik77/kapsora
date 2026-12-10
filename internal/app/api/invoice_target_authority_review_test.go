@@ -23,6 +23,38 @@ import (
 	"github.com/celikbros/kapsora/internal/platform/ratelimit"
 )
 
+// assertLinkCreatedReportProtection proves that inserting the MEDICAL_REPORT link
+// was enough to create the durable report protection: since migration 000087 the
+// trigger tg_document_reference_link writes document.medical_report_protection for
+// every MEDICAL_REPORT link, so the fixture must not (and cannot) insert it by hand.
+// The object must carry exactly one protection, for exactly this tenant and report.
+func assertLinkCreatedReportProtection(t *testing.T, p *hf013nPilot, object, report uuid.UUID) {
+	t.Helper()
+	rows, err := p.h.Admin.Query(context.Background(), `SELECT tenant_id, report_id
+		FROM document.medical_report_protection WHERE object_id=$1`, object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var found []string
+	matched := false
+	for rows.Next() {
+		var tenant, reportID uuid.UUID
+		if err := rows.Scan(&tenant, &reportID); err != nil {
+			t.Fatal(err)
+		}
+		found = append(found, tenant.String()+"/"+reportID.String())
+		matched = matched || (tenant == p.tenant && reportID == report)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || !matched {
+		t.Fatalf("link trigger report protection for object %s: want exactly %s/%s, got %v",
+			object, p.tenant, report, found)
+	}
+}
+
 // These requests exercise the production router, current grants, and persisted
 // invoice provider. A source-authorized linker must not mutate an invoice whose
 // provider lies outside that linker's independent invoice.manage scope.
@@ -456,8 +488,7 @@ func TestInvoiceTargetAuthorityReviewPreservesProtectedReportSource(t *testing.T
 		(tenant_id,object_id,aggregate_type,aggregate_id,document_type_code,required_permission)
 		VALUES($1,$2,'MEDICAL_REPORT',$3,'MEDICAL_REPORT','health.clinical.read')`,
 		f.p.tenant, f.source, report)
-	f.p.h.AdminExec(`INSERT INTO document.medical_report_protection(tenant_id,object_id,report_id)
-		VALUES($1,$2,$3)`, f.p.tenant, f.source, report)
+	assertLinkCreatedReportProtection(t, f.p, f.source, report)
 	check := func(stage string) {
 		t.Helper()
 		var n int

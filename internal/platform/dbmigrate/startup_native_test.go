@@ -148,21 +148,15 @@ func TestStartupNativeOneOwner(t *testing.T) {
 
 func testAdminURL(t *testing.T) string {
 	t.Helper()
-	if value := os.Getenv("KAPSORA_TEST_ADMIN_DATABASE_URL"); value != "" {
-		return value
+	// Like every other database test, this reads only the explicit environment
+	// variable. It must never fall back to .env, which points at the durable
+	// development cluster.
+	const adminURLEnv = "KAPSORA_TEST_ADMIN_DATABASE_URL"
+	value := os.Getenv(adminURLEnv)
+	if value == "" {
+		t.Skipf("%s not set; skipping native PostgreSQL startup test", adminURLEnv)
 	}
-	// Local test runs use .env. Never print its contents or the resulting URL.
-	data, err := os.ReadFile("../../../.env")
-	if err == nil {
-		for _, line := range strings.Split(string(data), "\n") {
-			key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-			if ok && key == "KAPSORA_TEST_ADMIN_DATABASE_URL" {
-				return strings.Trim(strings.TrimSpace(value), "\"'\r")
-			}
-		}
-	}
-	t.Skip("native PostgreSQL test administrator URL unavailable")
-	return ""
+	return value
 }
 
 func randomHex(t *testing.T, n int) string {
