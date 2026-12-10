@@ -1,5 +1,5 @@
 import { createMockServer } from '@kapsora/api-client/mocks/node';
-import { formatMoney, initI18n } from '@kapsora/i18n';
+import { formatMoney, initI18n, localToday } from '@kapsora/i18n';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { http, HttpResponse } from 'msw';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -102,7 +102,7 @@ describe('uncertain reimbursement request creation', () => {
       const provider = api.world.providers.find((p) => p.status === 'ACTIVE')!;
       await user.selectOptions(await screen.findByLabelText(/^Hizmet\*/), definition.id);
       fireEvent.change(screen.getByLabelText(/^Hizmet tarihi/), {
-        target: { value: new Date().toISOString().slice(0, 10) },
+        target: { value: localToday() },
       });
       const picker = screen.getByLabelText(/^Sağlayıcı/);
       await waitFor(() => expect(within(picker).getAllByRole('option').length).toBeGreaterThan(1));
@@ -155,7 +155,7 @@ describe('uncertain service-request gate reply', () => {
       const provider = api.world.providers.find((p) => p.status === 'ACTIVE')!;
       await user.selectOptions(await screen.findByLabelText(/^Hizmet\*/), definition.id);
       fireEvent.change(screen.getByLabelText(/^Hizmet tarihi/), {
-        target: { value: new Date().toISOString().slice(0, 10) },
+        target: { value: localToday() },
       });
       const picker = screen.getByLabelText(/^Sağlayıcı/);
       await waitFor(() => expect(within(picker).getAllByRole('option').length).toBeGreaterThan(1));
@@ -206,7 +206,7 @@ describe('a blocked reimbursement request', () => {
       const provider = api.world.providers.find((p) => p.status === 'ACTIVE')!;
       await user.selectOptions(await screen.findByLabelText(/^Hizmet\*/), definition.id);
       fireEvent.change(screen.getByLabelText(/^Hizmet tarihi/), {
-        target: { value: new Date().toISOString().slice(0, 10) },
+        target: { value: localToday() },
       });
       const picker = screen.getByLabelText(/^Sağlayıcı/);
       await waitFor(() => expect(within(picker).getAllByRole('option').length).toBeGreaterThan(1));
@@ -263,7 +263,7 @@ describe('a new reimbursement', () => {
       // 1. The request.
       await user.selectOptions(await screen.findByLabelText(/^Hizmet\*/), definition.id);
       fireEvent.change(screen.getByLabelText(/^Hizmet tarihi/), {
-        target: { value: new Date().toISOString().slice(0, 10) },
+        target: { value: localToday() },
       });
       const picker = screen.getByLabelText(/^Sağlayıcı/);
       await waitFor(() => expect(within(picker).getAllByRole('option').length).toBeGreaterThan(1));

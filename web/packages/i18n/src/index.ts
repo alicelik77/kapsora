@@ -15,6 +15,7 @@ import tr from './locales/tr.json';
 import tourTr from './locales/tour/tr.json';
 
 export { Trans, useTranslation } from 'react-i18next';
+export * from './calendar';
 export * from './format';
 
 /**

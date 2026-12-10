@@ -1,6 +1,6 @@
 import { ApiError, randomId, type EntitlementAccount } from '@kapsora/api-client';
 import { usePermission } from '@kapsora/auth';
-import { formatDate, formatDateTime, useTranslation } from '@kapsora/i18n';
+import { formatDate, formatDateTime, localToday, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Button,
@@ -39,7 +39,7 @@ export function EntitlementsTab({ personId }: { personId: string }) {
   const { t } = useTranslation();
   const toast = useToast();
   const canAdjust = usePermission('entitlement.adjust');
-  const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10));
+  const [asOf, setAsOf] = useState(() => localToday());
   const accounts = usePersonEntitlements(personId, asOf);
   const [ledgerFor, setLedgerFor] = useState<EntitlementAccount | null>(null);
   const [adjusting, setAdjusting] = useState<EntitlementAccount | null>(null);

@@ -1,5 +1,5 @@
 import type { Problem } from '@kapsora/api-client';
-import { fieldErrorMessage, useTranslation } from '@kapsora/i18n';
+import { fieldErrorMessage, localToday, useTranslation } from '@kapsora/i18n';
 import { useEffect } from 'react';
 import type { FieldValues, Path, UseFormReturn } from 'react-hook-form';
 
@@ -38,7 +38,7 @@ export function useFieldMessage(): (error: { message?: string } | undefined) => 
   };
 }
 
-/** Today as an ISO calendar date; the default `asOf` and the default period start. */
+/** Today as a local ISO calendar date; the default `asOf` and the default period start. */
 export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return localToday();
 }

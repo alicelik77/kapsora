@@ -1,5 +1,5 @@
 import type { EligibilityCheckRequest, HealthCaseType } from '@kapsora/api-client';
-import { formatDate, useTranslation } from '@kapsora/i18n';
+import { formatDate, localToday, useTranslation } from '@kapsora/i18n';
 import {
   Breadcrumb,
   Button,
@@ -27,7 +27,7 @@ import {
   useServiceDefinitions,
 } from '../queries';
 import { useOpenCase } from './queries';
-import { today } from './words';
+import { toInstant } from './words';
 
 const CASE_TYPES: HealthCaseType[] = ['OUTPATIENT', 'INPATIENT', 'CHRONIC', 'MATERNITY', 'OTHER'];
 
@@ -108,7 +108,7 @@ function CaseOpenForm({
   const [selection, setSelection] = useState({ scope: '', id: '' });
   const [draftChanged, setDraftChanged] = useState(false);
   const [caseType, setCaseType] = useState<HealthCaseType>('OUTPATIENT');
-  const [openedAt, setOpenedAt] = useState(draft?.serviceDate ?? today());
+  const [openedAt, setOpenedAt] = useState(() => draft?.serviceDate ?? localToday());
 
   // A request already names the person and the enrollment; the form takes them as read.
   const linked = requestId !== '';
@@ -248,7 +248,9 @@ function CaseOpenForm({
         personId: member.id,
         enrollmentId,
         caseType,
-        openedAt: new Date(openedAt).toISOString(),
+        // The start of the chosen local day. `new Date('YYYY-MM-DD')` would be UTC midnight,
+        // which until 03:00 in Türkiye is still in the future and refused as such.
+        openedAt: toInstant(`${openedAt}T00:00`),
         ...(providerOrganizationId ? { providerOrganizationId } : {}),
         ...(fromRequest
           ? { serviceRequestId: fromRequest.id, programId: fromRequest.programId }

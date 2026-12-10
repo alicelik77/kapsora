@@ -1,5 +1,5 @@
 import type { ApiError, EligibilityCheckResult } from '@kapsora/api-client';
-import { i18next, useTranslation } from '@kapsora/i18n';
+import { i18next, localToday, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Button,
@@ -50,7 +50,7 @@ function outcomeTone(outcome: EligibilityCheckResult['outcome']) {
 export function EligibilityTab({ personId }: { personId: string }) {
   const { t } = useTranslation();
   const check = useEligibilityCheck();
-  const [serviceDate, setServiceDate] = useState(new Date().toISOString().slice(0, 10));
+  const [serviceDate, setServiceDate] = useState(() => localToday());
   const [programId, setProgramId] = useState('');
   const [lines, setLines] = useState<Line[]>([{ entitlementCode: '', quantity: '1' }]);
   const [result, setResult] = useState<EligibilityCheckResult | null>(null);

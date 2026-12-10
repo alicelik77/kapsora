@@ -3,7 +3,7 @@ import type {
   ServiceRequestType,
   ServiceUnitType,
 } from '@kapsora/api-client';
-import { useTranslation } from '@kapsora/i18n';
+import { localToday, useTranslation } from '@kapsora/i18n';
 import {
   Breadcrumb,
   Button,
@@ -47,7 +47,7 @@ export function RequestCreatePage() {
   const [personId, setPersonId] = useState('');
   const [enrollmentId, setEnrollmentId] = useState('');
   const [requestType, setRequestType] = useState<ServiceRequestType>('DIRECT_SERVICE');
-  const [serviceDate, setServiceDate] = useState(new Date().toISOString().slice(0, 10));
+  const [serviceDate, setServiceDate] = useState(() => localToday());
   const [definitionId, setDefinitionId] = useState('');
   const [unitType, setUnitType] = useState<ServiceUnitType>('SESSION');
   const [quantity, setQuantity] = useState('1');

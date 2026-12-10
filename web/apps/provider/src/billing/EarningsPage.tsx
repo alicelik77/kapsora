@@ -1,5 +1,11 @@
 import { usePermission } from '@kapsora/auth';
-import { formatDate, formatMoney, useTranslation } from '@kapsora/i18n';
+import {
+  formatDate,
+  formatMoney,
+  localMonthStart,
+  localToday,
+  useTranslation,
+} from '@kapsora/i18n';
 import {
   Button,
   Card,
@@ -25,7 +31,6 @@ import { problemOf } from '../problems';
 import { useProviderOrganizationId } from '../queries';
 import { useEarnings } from './queries';
 import { earningsCopy } from './earningsCopy';
-import { monthStart, today } from './earningsDates';
 
 /**
  * Hakediş: what the provider earned in a period, per currency, and the invoiceable part —
@@ -40,8 +45,8 @@ export function EarningsPage() {
   const canReadStatement = usePermission('report.read');
   const canManageInvoice = usePermission('invoice.manage');
   const providerId = useProviderOrganizationId();
-  const [from, setFrom] = useState(() => monthStart(new Date()));
-  const [to, setTo] = useState(() => today(new Date()));
+  const [from, setFrom] = useState(() => localMonthStart());
+  const [to, setTo] = useState(() => localToday());
   const [currency, setCurrency] = useState('');
   const sourceClaim = useClaim(claimId ?? '', Boolean(claimId));
   const earnings = useEarnings(providerId, {

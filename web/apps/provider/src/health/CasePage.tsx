@@ -7,7 +7,13 @@ import type {
   MedicalReport,
 } from '@kapsora/api-client';
 import { usePermission } from '@kapsora/auth';
-import { formatDate, formatDateTime, useTranslation } from '@kapsora/i18n';
+import {
+  formatDate,
+  formatDateTime,
+  localDayOffset,
+  localToday,
+  useTranslation,
+} from '@kapsora/i18n';
 import {
   Badge,
   Breadcrumb,
@@ -50,17 +56,7 @@ import {
   useReportsOfCase,
   useStaysOfCase,
 } from './queries';
-import {
-  caseTone,
-  claimTone,
-  daysFromToday,
-  nowLocal,
-  qty,
-  reportTone,
-  stayTone,
-  toInstant,
-  today,
-} from './words';
+import { caseTone, claimTone, nowLocal, qty, reportTone, stayTone, toInstant } from './words';
 
 const ENCOUNTER_TYPES: EncounterType[] = ['OUTPATIENT', 'INPATIENT', 'EMERGENCY', 'TELEHEALTH'];
 const OPEN_STAY = new Set<InpatientStay['status']>(['REQUESTED', 'AUTHORIZED', 'ADMITTED']);
@@ -243,9 +239,9 @@ function ReportCreateForm({
   const create = useCreateReport();
   const providerOrganizationId = useProviderOrganizationId();
   const [type, setType] = useState('');
-  const [issuedAt, setIssuedAt] = useState(today());
-  const [validFrom, setValidFrom] = useState(today());
-  const [validTo, setValidTo] = useState(daysFromToday(30));
+  const [issuedAt, setIssuedAt] = useState(() => localToday());
+  const [validFrom, setValidFrom] = useState(() => localToday());
+  const [validTo, setValidTo] = useState(() => localDayOffset(30));
   const ok = type.trim() !== '' && issuedAt !== '' && validFrom !== '' && validTo !== '';
 
   async function submit(event: FormEvent) {

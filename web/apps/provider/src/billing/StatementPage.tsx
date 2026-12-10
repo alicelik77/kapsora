@@ -1,6 +1,13 @@
 import { ApiError, type BatchDecision, type BatchStatus, type Export } from '@kapsora/api-client';
 import { usePermission, useSession, useTenantId } from '@kapsora/auth';
-import { formatDate, formatDateTime, formatMoney, useTranslation } from '@kapsora/i18n';
+import {
+  formatDate,
+  formatDateTime,
+  formatMoney,
+  localMonthStart,
+  localToday,
+  useTranslation,
+} from '@kapsora/i18n';
 import {
   Badge,
   Button,
@@ -34,14 +41,6 @@ import {
 } from './queries';
 import { batchTone, decisionTone, invoiceTone, settlementTone } from './status';
 
-function monthStart(): string {
-  const d = new Date();
-  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), 1)).toISOString().slice(0, 10);
-}
-function today(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
 /**
  * Cari ekstre: what the provider invoiced in a period, what was decided on it, what was
  * settled and what was paid — the figures a provider disputes from, so every one is the
@@ -56,8 +55,8 @@ export function StatementPage() {
   const canExport = usePermission('report.export');
   const providerId = useProviderOrganizationId();
   const contextKey = useSession(sessionFingerprint);
-  const [periodFrom, setFrom] = useState(monthStart);
-  const [periodTo, setTo] = useState(today);
+  const [periodFrom, setFrom] = useState(() => localMonthStart());
+  const [periodTo, setTo] = useState(() => localToday());
   const statement = useStatement(providerId, { periodFrom, periodTo });
   const data = statement.data;
 

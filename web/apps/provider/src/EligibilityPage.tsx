@@ -3,7 +3,7 @@ import { useTranslation } from '@kapsora/i18n';
 import { Button, FormField, Input, PageHeader, ProblemAlert, Select } from '@kapsora/ui';
 import { useSession } from '@kapsora/auth';
 import { useNavigate } from '@tanstack/react-router';
-import { formatDate } from '@kapsora/i18n';
+import { formatDate, localToday } from '@kapsora/i18n';
 import { useState } from 'react';
 
 import { EligibilityPane } from './EligibilityPane';
@@ -30,7 +30,7 @@ export function EligibilityPage() {
   const navigate = useNavigate();
   const [member, setMember] = useState<PickedMember | null>(null);
   const [definitionId, setDefinitionId] = useState('');
-  const [serviceDate, setServiceDate] = useState(new Date().toISOString().slice(0, 10));
+  const [serviceDate, setServiceDate] = useState(() => localToday());
   const [quantity, setQuantity] = useState('1');
   const [selection, setSelection] = useState({ scope: '', id: '' });
 

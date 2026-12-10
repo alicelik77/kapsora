@@ -1,6 +1,6 @@
 import { ApiError, randomId } from '@kapsora/api-client';
 import { usePermission } from '@kapsora/auth';
-import { fieldErrorMessage, formatDate, useTranslation } from '@kapsora/i18n';
+import { fieldErrorMessage, formatDate, localToday, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Button,
@@ -57,7 +57,7 @@ export function FamilyTab({ personId }: { personId: string }) {
     mode: 'onBlur',
   });
   const endForm = useForm<{ endsOn: string; reasonCode: string }>({
-    defaultValues: { endsOn: new Date().toISOString().slice(0, 10), reasonCode: 'ENDED' },
+    defaultValues: { endsOn: localToday(), reasonCode: 'ENDED' },
   });
 
   function message(error: { message?: string } | undefined): string | undefined {

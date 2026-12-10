@@ -39,7 +39,7 @@ import {
   useReportCommands,
   useReportDetailSchemas,
 } from './queries';
-import { qty, reportTone, today } from './words';
+import { qty, reportTone } from './words';
 
 type ReportCommands = ReturnType<typeof useReportCommands>;
 
@@ -1025,5 +1025,3 @@ function ReportDetail({ reportId }: { reportId: string }) {
     </>
   );
 }
-
-export { today };

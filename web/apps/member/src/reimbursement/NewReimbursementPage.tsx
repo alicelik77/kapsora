@@ -1,5 +1,5 @@
 import type { CreateServiceRequest, ServiceRequestStatus } from '@kapsora/api-client';
-import { formatDate, useTranslation } from '@kapsora/i18n';
+import { formatDate, localToday, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Button,
@@ -271,7 +271,7 @@ export function NewReimbursementPage() {
                 name="serviceDate"
                 data-tour="reimbursement-date"
                 value={serviceDate}
-                max={new Date().toISOString().slice(0, 10)}
+                max={localToday()}
                 onChange={(e) => setDate(e.target.value)}
                 disabled={requestLocked || requestId !== null}
                 required

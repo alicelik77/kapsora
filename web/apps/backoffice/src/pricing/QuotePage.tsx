@@ -5,7 +5,7 @@ import {
   type PriceQuoteItem,
 } from '@kapsora/api-client';
 import { usePermission, useSession } from '@kapsora/auth';
-import { formatDate, useTranslation } from '@kapsora/i18n';
+import { formatDate, localToday, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Button,
@@ -40,11 +40,6 @@ interface RequestLine {
 
 function emptyLine(): RequestLine {
   return { key: randomId(), serviceDefinitionId: '', quantity: '1' };
-}
-
-function localDate(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
 function validDate(value: string): boolean {
@@ -108,7 +103,7 @@ function QuoteWorkbench() {
   const [providerQuery, setProviderQuery] = useState('');
   const [serviceQuery, setServiceQuery] = useState('');
   const [providerProfileId, setProviderProfileId] = useState('');
-  const [serviceDate, setServiceDate] = useState(localDate);
+  const [serviceDate, setServiceDate] = useState(() => localToday());
   const [lines, setLines] = useState<RequestLine[]>([emptyLine()]);
   const [problem, setProblem] = useState<ReturnType<typeof problemOf> | null>(null);
   const [result, setResult] = useState<PriceQuote | null>(null);

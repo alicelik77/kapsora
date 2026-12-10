@@ -1,6 +1,6 @@
 import { ApiError } from '@kapsora/api-client';
 import { createMockServer } from '@kapsora/api-client/mocks/node';
-import { formatMoney, initI18n } from '@kapsora/i18n';
+import { formatMoney, initI18n, localToday } from '@kapsora/i18n';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -59,7 +59,7 @@ describe('earnings', () => {
     const tenantId = services.store.getState().activeTenant!.tenant.id;
     const earnings = await services.ops.billing.earnings(tenantId, providerId(), {
       from: '2026-01-01',
-      to: new Date().toISOString().slice(0, 10),
+      to: localToday(),
     });
     const currency = earnings.currencies.find((c) => c.currencyCode === 'TRY')!;
     expect(within(card).getByTestId('invoiceable-total')).toHaveTextContent(
@@ -593,7 +593,7 @@ describe('cari ekstre', () => {
     const tenantId = services.store.getState().activeTenant!.tenant.id;
     const statement = await services.ops.report.statement(tenantId, providerId(), {
       periodFrom: '2026-01-01',
-      periodTo: new Date().toISOString().slice(0, 10),
+      periodTo: localToday(),
     });
     expect(within(totals).getByTestId('total-invoiced')).toHaveTextContent(
       formatMoney(statement.totals.invoicedTotal, statement.currencyCode),

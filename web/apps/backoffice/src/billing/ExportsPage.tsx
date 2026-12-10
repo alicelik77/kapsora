@@ -1,6 +1,12 @@
 import { ApiError, type Export, type ExportKind } from '@kapsora/api-client';
 import { usePermission, useSession, useSessionStore, useTenantId } from '@kapsora/auth';
-import { formatDate, formatDateTime, useTranslation } from '@kapsora/i18n';
+import {
+  formatDate,
+  formatDateTime,
+  localMonthStart,
+  localToday,
+  useTranslation,
+} from '@kapsora/i18n';
 import {
   Badge,
   Button,
@@ -56,14 +62,6 @@ type ExportPurpose = (typeof EXPORT_PURPOSES)[number];
 /** The kinds whose file is bounded by a period; the others carry every row in scope. */
 const PERIOD_KINDS: ExportKind[] = ['PROVIDER_STATEMENT', 'BATCH', 'RECONCILIATION'];
 
-function monthStart(): string {
-  const d = new Date();
-  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), 1)).toISOString().slice(0, 10);
-}
-function today(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
 /**
  * Exports: asked for here, rendered by the worker, listed with their state and what they
  * cover, and opened through a link minted per download. The download is the access that is
@@ -90,8 +88,8 @@ export function ExportsPage() {
   );
   const [kind, setKind] = useState<ExportKind>('SETTLEMENTS');
   const [providerId, setProviderId] = useState('');
-  const [periodFrom, setFrom] = useState(monthStart);
-  const [periodTo, setTo] = useState(today);
+  const [periodFrom, setFrom] = useState(() => localMonthStart());
+  const [periodTo, setTo] = useState(() => localToday());
   const [providerMissing, setProviderMissing] = useState(false);
   const rows = exports.data?.items ?? [];
   const hasPeriod = PERIOD_KINDS.includes(kind);

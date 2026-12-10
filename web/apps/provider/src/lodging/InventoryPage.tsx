@@ -1,4 +1,4 @@
-import { formatDate, useTranslation } from '@kapsora/i18n';
+import { formatDate, localMonthStart, useTranslation } from '@kapsora/i18n';
 import {
   Button,
   Card,
@@ -33,8 +33,9 @@ function monthRange(month: string): { from: string; to: string } {
   return { from: first.toISOString().slice(0, 10), to: next.toISOString().slice(0, 10) };
 }
 
+/** The current local month as `YYYY-MM`; the UTC month lags it on the 1st until 03:00. */
 function thisMonth(): string {
-  return new Date().toISOString().slice(0, 7);
+  return localMonthStart().slice(0, 7);
 }
 
 /**
