@@ -168,6 +168,65 @@ func TestReplacingTheMembershipMovesTheETag(t *testing.T) {
 	}
 }
 
+// TestADraftBatchCountsWhatItCarries pins the stored invoice count of a DRAFT icmal to its
+// current membership. The provider's icmal list reads that column, and a draft carrying two
+// invoices that said 0 was a list that contradicted the detail screen one click away.
+func TestADraftBatchCountsWhatItCarries(t *testing.T) {
+	f := newFixture(t)
+	rc := f.providerBatchRC()
+	rc.StepUpValid = true
+	first := f.submittedInvoice(t, "ICM0161", map[uuid.UUID]string{
+		f.approvedClaim(t, "CLM-COUNT-0001", "100"): "100",
+	})
+	second := f.submittedInvoice(t, "ICM0162", map[uuid.UUID]string{
+		f.approvedClaim(t, "CLM-COUNT-0002", "200"): "200",
+	})
+	batch := f.draftBatch(t)
+	listed := func(want int) {
+		t.Helper()
+		provider := f.provider
+		page, err := f.invoices.ListBatches(context.Background(), rc, application.BatchFilter{
+			ProviderOrganizationID: &provider, Limit: 50,
+		})
+		if err != nil {
+			t.Fatalf("list batches: %v", err)
+		}
+		for _, item := range page.Items {
+			if item.ID == batch.Batch.ID {
+				if item.InvoiceCount != want {
+					t.Fatalf("the draft icmal lists %d invoices, want %d", item.InvoiceCount, want)
+				}
+				return
+			}
+		}
+		t.Fatal("the draft icmal is not listed")
+	}
+	listed(0)
+	filled, err := f.invoices.PutBatchInvoices(context.Background(), rc, batch.Batch.ID,
+		[]uuid.UUID{first.Invoice.ID, second.Invoice.ID}, batch.Batch.RowVersion)
+	if err != nil {
+		t.Fatalf("put two invoices: %v", err)
+	}
+	if filled.Batch.InvoiceCount != 2 {
+		t.Fatalf("the draft icmal reads %d invoices after two were put", filled.Batch.InvoiceCount)
+	}
+	listed(2)
+	shrunk, err := f.invoices.PutBatchInvoices(context.Background(), rc, batch.Batch.ID,
+		[]uuid.UUID{second.Invoice.ID}, filled.Batch.RowVersion)
+	if err != nil {
+		t.Fatalf("put one invoice: %v", err)
+	}
+	listed(1)
+	submitted, err := f.invoices.SubmitBatch(context.Background(), rc, batch.Batch.ID,
+		shrunk.Batch.RowVersion)
+	if err != nil {
+		t.Fatalf("submit the icmal: %v", err)
+	}
+	if submitted.Batch.InvoiceCount != 1 {
+		t.Fatalf("the submitted icmal reads %d invoices, want 1", submitted.Batch.InvoiceCount)
+	}
+}
+
 // TestOneLiveBatchPerInvoice is section 3's third requirement, at the level the service sees it:
 // an invoice already in a live icmal is refused by name, and the refusal says which icmal.
 func TestOneLiveBatchPerInvoice(t *testing.T) {

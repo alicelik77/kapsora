@@ -682,9 +682,18 @@ UPDATE billing.batch_invoice_adjustment
 -- holds is a statement about the batch *and what it covers*, and a membership replaced under a
 -- stale If-Match is exactly the race this guards. It is the same move `putInvoiceAllocations`
 -- makes on the invoice, for the same reason.
-UPDATE billing.batch
-   SET updated_by = sqlc.narg('actor_id')
- WHERE tenant_id = sqlc.arg('tenant_id')
-   AND id = sqlc.arg('id')
-   AND status = 'DRAFT'
-   AND row_version = sqlc.arg('expected_row_version');
+--
+-- The stored count follows the membership it just replaced. `invoice_count` is what every list
+-- and export reads, and a draft that said 0 while it carried invoices was a list nobody could
+-- trust; SubmitBatch still writes the frozen count, so a submitted batch is unaffected.
+UPDATE billing.batch b
+   SET updated_by    = sqlc.narg('actor_id'),
+       invoice_count = (SELECT count(*)::int
+                          FROM billing.batch_invoice bi
+                         WHERE bi.tenant_id = b.tenant_id
+                           AND bi.batch_id = b.id
+                           AND bi.active)
+ WHERE b.tenant_id = sqlc.arg('tenant_id')
+   AND b.id = sqlc.arg('id')
+   AND b.status = 'DRAFT'
+   AND b.row_version = sqlc.arg('expected_row_version');

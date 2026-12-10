@@ -2159,12 +2159,17 @@ func (q *Queries) SubmitBatch(ctx context.Context, arg SubmitBatchParams) (int64
 }
 
 const touchDraftBatch = `-- name: TouchDraftBatch :execrows
-UPDATE billing.batch
-   SET updated_by = $1
- WHERE tenant_id = $2
-   AND id = $3
-   AND status = 'DRAFT'
-   AND row_version = $4
+UPDATE billing.batch b
+   SET updated_by    = $1,
+       invoice_count = (SELECT count(*)::int
+                          FROM billing.batch_invoice bi
+                         WHERE bi.tenant_id = b.tenant_id
+                           AND bi.batch_id = b.id
+                           AND bi.active)
+ WHERE b.tenant_id = $2
+   AND b.id = $3
+   AND b.status = 'DRAFT'
+   AND b.row_version = $4
 `
 
 type TouchDraftBatchParams struct {
@@ -2178,6 +2183,10 @@ type TouchDraftBatchParams struct {
 // holds is a statement about the batch *and what it covers*, and a membership replaced under a
 // stale If-Match is exactly the race this guards. It is the same move `putInvoiceAllocations`
 // makes on the invoice, for the same reason.
+//
+// The stored count follows the membership it just replaced. `invoice_count` is what every list
+// and export reads, and a draft that said 0 while it carried invoices was a list nobody could
+// trust; SubmitBatch still writes the frozen count, so a submitted batch is unaffected.
 func (q *Queries) TouchDraftBatch(ctx context.Context, arg TouchDraftBatchParams) (int64, error) {
 	result, err := q.db.Exec(ctx, touchDraftBatch,
 		arg.ActorID,
