@@ -284,6 +284,10 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	case errors.Is(err, application.ErrInpatientAllocationMissing):
 		problem(w, r, http.StatusConflict, "claims/inpatient-allocation-missing",
 			"CLAIM_INPATIENT_ALLOCATION_MISSING", "Yat\u0131\u015f g\u00fcnleri provizyondan kar\u015f\u0131lanmad\u0131", "Provizyon da\u011f\u0131l\u0131m\u0131 tamamlanmadan dosya onaylanamaz.")
+	case errors.Is(err, application.ErrAuthorizationExceeded):
+		problem(w, r, http.StatusConflict, "claims/authorization-exceeded",
+			"CLAIM_AUTHORIZATION_EXCEEDED", "Onaylanan miktar provizyonda kalan haktan fazla",
+			"Satırın onaylanan miktarını provizyonda kalan miktara indirin.")
 	case errors.Is(err, application.ErrRequiredTreatmentReport):
 		problem(w, r, http.StatusUnprocessableEntity, "claims/required-treatment-report",
 			"REQUIRED_TREATMENT_REPORT", "Onaylı tedavi raporu gerekli", "Klinik ekipten uygun rapor seçimi veya onayı isteyin.")

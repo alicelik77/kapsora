@@ -311,6 +311,12 @@ func (s *Service) Approve(ctx context.Context, rc identity.RequestContext, id uu
 				return err
 			}
 		}
+		// The draw becomes the approved quantity, line by line, before the unused rest of
+		// the hold is given back: a cut line keeps only what was approved and a rejected line
+		// keeps nothing.
+		if err := s.settleApproved(ctx, tx, rc, current, lines, decisions); err != nil {
+			return err
+		}
 		// A claim approved for less than it reserved gives the difference back. The member
 		// was promised the entitlement and did not use all of it.
 		if err := s.releaseHold(ctx, tx, rc, current, "CLAIM_APPROVED"); err != nil {
@@ -424,7 +430,11 @@ func (s *Service) Reject(ctx context.Context, rc identity.RequestContext, id uui
 				return err
 			}
 		}
-		// A refused claim must not keep a member's entitlement reserved.
+		// A refused claim consumes nothing (WP-I7-04) and must not keep a member's
+		// entitlement reserved.
+		if err := s.settleNothing(ctx, tx, rc, current, lines, "CLAIM_REJECTED"); err != nil {
+			return err
+		}
 		if err := s.releaseHold(ctx, tx, rc, current, "CLAIM_REJECTED"); err != nil {
 			return err
 		}

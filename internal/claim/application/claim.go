@@ -653,6 +653,22 @@ func (s *Service) Cancel(ctx context.Context, rc identity.RequestContext, id uui
 		if !moved {
 			return ErrVersionMismatch
 		}
+		// A withdrawn claim was never paid, so whatever its submit drew is given back.
+		// A draft or a returned claim has drawn nothing on its current version.
+		if current.Status != domain.StatusDraft && current.Status != domain.StatusReturned &&
+			settlesOnDecision(current) {
+			version, err := s.repo.GetVersion(ctx, tx, rc.TenantID, id, current.CurrentVersionNo)
+			if err != nil {
+				return err
+			}
+			lines, err := s.repo.ListLines(ctx, tx, rc.TenantID, version.ID)
+			if err != nil {
+				return err
+			}
+			if err := s.settleNothing(ctx, tx, rc, current, lines, "CLAIM_CANCELLED"); err != nil {
+				return err
+			}
+		}
 		// Whatever the claim was holding goes back. A withdrawn claim that kept a member's
 		// entitlement reserved would be a benefit the member paid for and cannot use.
 		if err := s.releaseHold(ctx, tx, rc, current, "CLAIM_CANCELLED"); err != nil {

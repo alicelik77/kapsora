@@ -714,6 +714,8 @@ func (NoRules) EvaluateClaimLine(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, 
 // would let a claim decide anything about entitlement.
 type AuthorizationPort interface {
 	UndoConsumption(ctx context.Context, tx pgx.Tx, in ConsumeRequest) error
+	// SettleConsumption makes one line's draw equal the quantity the final decision approved.
+	SettleConsumption(ctx context.Context, tx pgx.Tx, in SettleRequest) (SettleAnswer, error)
 	Consume(ctx context.Context, tx pgx.Tx, in ConsumeRequest) (ConsumeAnswer, error)
 	ConsumeAllocations(ctx context.Context, tx pgx.Tx, in ConsumeAllocationsRequest) (ConsumeAllocationsAnswer, error)
 	ReleaseUnused(ctx context.Context, tx pgx.Tx, in ReleaseRequest) (benefitdomain.Quantity, error)
@@ -787,6 +789,27 @@ type ConsumeAnswer struct {
 	Remaining    benefitdomain.Quantity
 	Consumed     benefitdomain.Quantity
 	OverConsumed bool
+}
+
+// SettleRequest asks that one outpatient claim line's draw end at the approved quantity.
+type SettleRequest struct {
+	TenantID            uuid.UUID
+	ActorID             uuid.UUID
+	AuthorizationID     uuid.UUID
+	ServiceDefinitionID uuid.UUID
+	// Key is the key the submit drew the line under.
+	Key string
+	// Drawn is the quantity the submit asked to draw; Target is the quantity finally approved.
+	Drawn, Target benefitdomain.Quantity
+	// ReasonCode is the decision's reason (CLAIM_APPROVED, CLAIM_REJECTED, CLAIM_CANCELLED).
+	ReasonCode string
+}
+
+// SettleAnswer is what the hold said. OverConsumed means nothing moved and the decision must
+// be refused; Kept means a closed promise kept the submit's larger draw.
+type SettleAnswer struct {
+	Matched, Changed, OverConsumed, Kept bool
+	Remaining                            benefitdomain.Quantity
 }
 
 // ReleaseRequest gives back what a refused claim was holding.
@@ -900,3 +923,8 @@ func (NoWorkItems) Raise(context.Context, pgx.Tx, uuid.UUID, RaiseWorkItem) erro
 
 // UndoConsumption implements AuthorizationPort when no authorization module is configured.
 func (NoAuthorizations) UndoConsumption(context.Context, pgx.Tx, ConsumeRequest) error { return nil }
+
+// SettleConsumption implements AuthorizationPort when no authorization module is configured.
+func (NoAuthorizations) SettleConsumption(context.Context, pgx.Tx, SettleRequest) (SettleAnswer, error) {
+	return SettleAnswer{Remaining: benefitdomain.ZeroQuantity()}, nil
+}

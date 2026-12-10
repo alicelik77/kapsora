@@ -39,6 +39,9 @@ const (
 	// ReasonAuthorizationExceeded is the over-consumption exception: the line billed more
 	// than the hold still had, and **nothing was consumed**.
 	ReasonAuthorizationExceeded = "AUTHORIZATION_EXCEEDED"
+	// ReasonAuthorizationServiceNotCovered is a line for a service the claim's authorization
+	// approved nothing for. Nothing is drawn for it and a financial reviewer decides it.
+	ReasonAuthorizationServiceNotCovered = "AUTHORIZATION_SERVICE_NOT_COVERED"
 	// ReasonStayOverAuthorization is WP-I5-03's reconciliation flag.
 	ReasonStayOverAuthorization = "STAY_OVER_AUTHORIZATION"
 	// ReasonDuplicateSuspected names another live claim for the same person, service and day.
@@ -602,15 +605,27 @@ func (s *Service) crossCheck(ctx context.Context, tx pgx.Tx, rc identity.Request
 	}
 	for i := range outcomes {
 		outcome := &outcomes[i]
-		if outcome.decided() {
-			// A line the rules already rejected or cut consumes nothing and is checked
-			// against nothing: there is no point drawing on a hold for a line nobody will
-			// pay for, and an over-consumption exception on a rejected line would send a
-			// reviewer a question with no consequence.
+		if outcome.decision == domain.DecisionRejected {
+			// A line the rules rejected consumes nothing and is checked against nothing:
+			// there is no point drawing on a hold for a line nobody will pay for, and an
+			// over-consumption exception on a rejected line would send a reviewer a question
+			// with no consequence.
 			continue
 		}
+		// A line the rules cut is still paid, so it draws its approved quantity like any
+		// other line; the final decision settles the draw to whatever is finally approved.
+		cut := outcome.decided()
+		before := len(outcome.exceptions)
 		if err := s.checkAuthorization(ctx, tx, rc, record, outcome); err != nil {
 			return err
+		}
+		if cut {
+			if len(outcome.exceptions) == before {
+				continue
+			}
+			// The hold could not carry the cut line, or never covered its service. That is a
+			// question for a person, so the rule's cut is not the last word on it.
+			outcome.decision, outcome.reasonCode = "", ""
 		}
 		if err := s.checkReport(ctx, tx, rc, record, outcome); err != nil {
 			return err
@@ -647,6 +662,16 @@ func (s *Service) checkAuthorization(ctx context.Context, tx pgx.Tx, rc identity
 	})
 	if err != nil {
 		return err
+	}
+	if !answer.Matched {
+		// The authorization approved nothing for this service. Nothing was drawn; a person
+		// decides whether the payer pays for it anyway.
+		outcome.needsFinancial = true
+		outcome.exceptions = append(outcome.exceptions, ClaimException{
+			LineNo: outcome.line.LineNo, Code: ReasonAuthorizationServiceNotCovered,
+			Stage: domain.StageFinancial,
+		})
+		return nil
 	}
 	if answer.OverConsumed {
 		outcome.needsMedical = true

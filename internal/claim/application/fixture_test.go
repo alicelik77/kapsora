@@ -521,6 +521,23 @@ func (f *fixture) authorizeSessions(t *testing.T, sessions string) uuid.UUID {
 
 func (f *fixture) authorizeService(t *testing.T, serviceID uuid.UUID, unitType, quantity string) uuid.UUID {
 	t.Helper()
+	return f.authorizeItems(t, servicerequestdomain.ItemInput{
+		ServiceDefinitionID: serviceID.String(), RequestedQuantity: quantity, UnitType: unitType,
+	})
+}
+
+// authorizeConsultAndSessions is one authorization covering the consultation and the given
+// number of physiotherapy sessions: the shape of a claim whose every line is on its hold.
+func (f *fixture) authorizeConsultAndSessions(t *testing.T, sessions string) uuid.UUID {
+	t.Helper()
+	return f.authorizeItems(t,
+		servicerequestdomain.ItemInput{ServiceDefinitionID: f.consult.String(), RequestedQuantity: "1", UnitType: "COUNT"},
+		servicerequestdomain.ItemInput{ServiceDefinitionID: f.physio.String(), RequestedQuantity: sessions, UnitType: "SESSION"},
+	)
+}
+
+func (f *fixture) authorizeItems(t *testing.T, items ...servicerequestdomain.ItemInput) uuid.UUID {
+	t.Helper()
 	ctx := context.Background()
 	rc := f.requestRC()
 	provider := f.provider
@@ -528,10 +545,7 @@ func (f *fixture) authorizeService(t *testing.T, serviceID uuid.UUID, unitType, 
 		RequestType: "PREAUTHORIZATION", PersonID: f.person, ProgramID: f.program,
 		EnrollmentID: f.enrollment, ProviderOrganizationID: &provider,
 		ServiceDate: serviceDay, Channel: "PROVIDER_PORTAL",
-		Items: []servicerequestdomain.ItemInput{{
-			ServiceDefinitionID: serviceID.String(), RequestedQuantity: quantity,
-			UnitType: unitType,
-		}},
+		Items: items,
 	})
 	if err != nil {
 		t.Fatalf("create preauthorization: %v", err)

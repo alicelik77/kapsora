@@ -27,7 +27,8 @@ func approvedClaim(t *testing.T, f *fixture) application.ClaimView {
 	t.Helper()
 	f.publishAdjudicationRule(t, "PHYSIO_FINANCIAL_ADJ",
 		`serviceCode == "PHYSIO_SESSION"`, actionFinancialReview)
-	authorization := f.authorizeSessions(t, "4")
+	// Both lines are on the hold, so the consultation is still decided by the ladder alone.
+	authorization := f.authorizeConsultAndSessions(t, "4")
 	draft := f.newClaim(t, []application.NewLineInput{
 		f.consultLine(1),
 		f.physioLine(2, "2", physioTwoContract),

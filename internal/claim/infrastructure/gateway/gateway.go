@@ -418,6 +418,23 @@ func dateParam(t time.Time) pgtype.Date {
 	return pgtype.Date{Time: t, Valid: true}
 }
 
+// SettleConsumption implements claimapp.AuthorizationPort.
+func (a *Authorizations) SettleConsumption(ctx context.Context, tx pgx.Tx, in claimapp.SettleRequest,
+) (claimapp.SettleAnswer, error) {
+	answer, err := a.svc.SettleConsumption(ctx, tx, authorizationapp.SettleConsumptionInput{
+		TenantID: in.TenantID, ActorID: in.ActorID, AuthorizationID: in.AuthorizationID,
+		ServiceDefinitionID: in.ServiceDefinitionID, Key: in.Key, Drawn: in.Drawn,
+		Target: in.Target, ReasonCode: in.ReasonCode,
+	})
+	if err != nil {
+		return claimapp.SettleAnswer{}, fmt.Errorf("claim: settle authorization: %w", err)
+	}
+	return claimapp.SettleAnswer{
+		Matched: answer.Matched, Changed: answer.Changed, OverConsumed: answer.OverConsumed,
+		Kept: answer.Kept, Remaining: answer.Remaining,
+	}, nil
+}
+
 // UndoConsumption restores this frozen claim line's actual draw before a correction.
 func (a *Authorizations) UndoConsumption(ctx context.Context, tx pgx.Tx, in claimapp.ConsumeRequest) error {
 	return a.svc.UndoConsumption(ctx, tx, authorizationapp.ConsumeInput{TenantID: in.TenantID, ActorID: in.ActorID, AuthorizationID: in.AuthorizationID, ServiceDefinitionID: in.ServiceDefinitionID, Quantity: in.Quantity, Key: in.Key, ReasonCode: in.ReasonCode})

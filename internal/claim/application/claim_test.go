@@ -78,7 +78,9 @@ func TestOutpatientClaimGoesFromDraftToInvoiceReady(t *testing.T) {
 	f := newFixture(t)
 	f.publishAdjudicationRule(t, "PHYSIO_FINANCIAL",
 		`serviceCode == "PHYSIO_SESSION"`, actionFinancialReview)
-	authorization := f.authorizeSessions(t, "4")
+	// One authorization for both lines: a line for a service the hold does not cover is a
+	// review question of its own (AUTHORIZATION_SERVICE_NOT_COVERED), not an auto-approval.
+	authorization := f.authorizeConsultAndSessions(t, "4")
 
 	draft := f.newClaim(t, []application.NewLineInput{
 		f.consultLine(1),
@@ -110,9 +112,10 @@ func TestOutpatientClaimGoesFromDraftToInvoiceReady(t *testing.T) {
 		t.Errorf("line 2 was decided at %s before anybody reviewed it", review.Decision.Stage)
 	}
 
-	// The hold moved by the claimed quantity and by nothing else.
-	if got := f.consumedTotal(t, authorization); got != "2" {
-		t.Errorf("authorization consumed total = %s, want 2", got)
+	// The hold moved by the claimed quantities and by nothing else: one consultation and two
+	// sessions.
+	if got := f.consumedTotal(t, authorization); got != "3" {
+		t.Errorf("authorization consumed total = %s, want 3", got)
 	}
 
 	// The financial reviewer decides the line the rule sent them.
@@ -181,8 +184,8 @@ func TestOutpatientClaimGoesFromDraftToInvoiceReady(t *testing.T) {
 
 	// The hold has not moved again: an approval consumes nothing, it only settles what the
 	// submit already drew down.
-	if got := f.consumedTotal(t, authorization); got != "2" {
-		t.Errorf("authorization consumed total after approval = %s, want 2", got)
+	if got := f.consumedTotal(t, authorization); got != "3" {
+		t.Errorf("authorization consumed total after approval = %s, want 3", got)
 	}
 	f.ledgerConserved(t)
 }

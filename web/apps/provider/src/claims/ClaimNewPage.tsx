@@ -22,7 +22,7 @@ import { useOps } from '../services';
 import { PurposeDialog } from '../../../backoffice/src/health/PurposeDialog';
 import { accessFor, needsPurpose, useAccessState } from '../../../backoffice/src/health/access';
 import { ReportCandidateSelect } from './ReportCandidateSelect';
-import { claimDecimal, validClaimDecimal } from './numbers';
+import { claimConsequence, claimDecimal, validClaimDecimal } from './numbers';
 import { useCaseSource, useCaseSources, useClaim, useCreateFromCase } from './queries';
 
 type Detail = components['schemas']['ClaimCaseSourceDetail'];
@@ -164,6 +164,26 @@ export function ClaimNewPage() {
         ) : null}
       </div>
     </>
+  );
+}
+
+/** One plain sentence: what this charge takes from the authorization and what it leaves. */
+function ChargeConsequence({
+  reserved,
+  used,
+  unitType,
+}: {
+  reserved: string;
+  used: string;
+  unitType: string;
+}) {
+  const { t, i18n } = useTranslation();
+  const figures = claimConsequence(reserved, used, i18n.language.startsWith('tr') ? ',' : '.');
+  if (!figures) return null;
+  return (
+    <p className="mt-1 text-sm" data-testid="claim-charge-consequence">
+      {t('claims.handoff.consequence', { ...figures, unit: t(`units.${unitType}`) })}
+    </p>
   );
 }
 
@@ -345,6 +365,14 @@ function Charges({
                     unit: t(`units.${line.unitType}`),
                   })}
                 </p>
+                {/* A stay line counts nights of the stay, not what an authorization still holds. */}
+                {lines[index]!.selected && !line.stayBillingEvidence ? (
+                  <ChargeConsequence
+                    reserved={line.quantity}
+                    used={lines[index]!.quantity}
+                    unitType={line.unitType}
+                  />
+                ) : null}
               </div>
               <FormField
                 label={t('claims.lines.quantity')}
