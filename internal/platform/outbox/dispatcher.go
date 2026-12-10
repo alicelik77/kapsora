@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"os"
-	"runtime/debug"
 	"sync"
 	"time"
 
@@ -39,16 +39,17 @@ type HandlerFunc func(ctx context.Context, d Delivery) error
 
 // Options tunes the dispatcher; zero values take the defaults documented on each field.
 type Options struct {
-	InstanceID      string        // locked_by value; default hostname+pid
-	BatchSize       int32         // default 100
-	PollInterval    time.Duration // idle sleep when nothing was claimed; default 1s
-	MaxPollInterval time.Duration // idle sleep cap after repeated empty polls; default 5s
-	HandlerTimeout  time.Duration // per delivery; default 60s
-	MaxAttempts     int           // dead-letter after this many attempts; default 10
-	BaseBackoff     time.Duration // first retry delay; default 5s
-	MaxBackoff      time.Duration // retry delay cap; default 1h
-	StaleAfter      time.Duration // PROCESSING older than this is recovered; default 10m
-	Logger          *slog.Logger
+	InstanceID        string          // locked_by value; default hostname+pid
+	BatchSize         int32           // default 100
+	PollInterval      time.Duration   // idle sleep when nothing was claimed; default 1s
+	MaxPollInterval   time.Duration   // idle sleep cap after repeated empty polls; default 5s
+	HandlerTimeout    time.Duration   // per delivery; default 60s
+	MaxAttempts       int             // dead-letter after this many attempts; default 10
+	RetryUntilSuccess map[string]bool // event types whose transient failures keep backing off
+	BaseBackoff       time.Duration   // first retry delay; default 5s
+	MaxBackoff        time.Duration   // retry delay cap; default 1h
+	StaleAfter        time.Duration   // PROCESSING older than this is recovered; default 10m
+	Logger            *slog.Logger
 }
 
 func (o Options) withDefaults() Options {
@@ -126,7 +127,8 @@ func (d *Dispatcher) Run(ctx context.Context) error {
 	for {
 		n, err := d.RunOnce(ctx)
 		if err != nil && ctx.Err() == nil {
-			d.opts.Logger.Warn("outbox poll failed", "error", err)
+			// A driver error can include SQL values or connection details.
+			d.opts.Logger.Warn("outbox poll failed", "error_type", fmt.Sprintf("%T", err))
 		}
 		if n > 0 {
 			sleep = d.opts.PollInterval
@@ -211,7 +213,7 @@ func (d *Dispatcher) process(ctx context.Context, row sqlcgen.ClaimOutboxEventsR
 	err := d.callHandler(ctx, h, delivery)
 	if err == nil {
 		if err := q.MarkOutboxSucceeded(ctx, row.ID); err != nil {
-			logger.Error("outbox: mark succeeded failed", "error", err)
+			logger.Error("outbox: mark succeeded failed", "error_type", fmt.Sprintf("%T", err))
 		}
 		logger.Debug("outbox event processed", "duration_ms", time.Since(start).Milliseconds())
 		return
@@ -221,12 +223,16 @@ func (d *Dispatcher) process(ctx context.Context, row sqlcgen.ClaimOutboxEventsR
 	attempt := int(row.AttemptCount)
 	status := "FAILED"
 	availableAt := time.Now().Add(Backoff(attempt, kind, d.opts.BaseBackoff, d.opts.MaxBackoff, rand.Float64))
-	if kind == KindPermanent || kind == KindSecurity || attempt >= d.opts.MaxAttempts {
+	if kind == KindPermanent || kind == KindSecurity ||
+		(attempt >= d.opts.MaxAttempts && !d.opts.RetryUntilSuccess[row.EventType]) ||
+		attempt >= math.MaxInt32-1 {
 		status = "DEAD_LETTER"
 		availableAt = time.Now()
 	}
 	code := kind.String()
-	message := truncate(err.Error(), 500)
+	// Handler errors can include imported fields, rendered text or provider replies.
+	// The stable code, event identity, attempt and state provide the durable diagnosis.
+	message := "handler failed (" + code + ")"
 	if mErr := q.MarkOutboxFailed(ctx, sqlcgen.MarkOutboxFailedParams{
 		ID:               row.ID,
 		Status:           status,
@@ -234,7 +240,7 @@ func (d *Dispatcher) process(ctx context.Context, row sqlcgen.ClaimOutboxEventsR
 		LastErrorCode:    &code,
 		LastErrorMessage: &message,
 	}); mErr != nil {
-		logger.Error("outbox: mark failed failed", "error", mErr)
+		logger.Error("outbox: mark failed failed", "error_type", fmt.Sprintf("%T", mErr))
 	}
 	level := slog.LevelWarn
 	if kind == KindSecurity || status == "DEAD_LETTER" {
@@ -248,8 +254,14 @@ func (d *Dispatcher) callHandler(ctx context.Context, h HandlerFunc, delivery De
 	defer cancel()
 	defer func() {
 		if rec := recover(); rec != nil {
-			d.opts.Logger.Error("outbox handler panicked", "event_id", delivery.ID, "panic", fmt.Sprint(rec), "stack", string(debug.Stack()))
-			err = Permanent(fmt.Errorf("handler panic: %v", rec))
+			// A handler panic may contain a rendered message or imported identifier.
+			// Preserve the event and failure class without recording the panic data.
+			d.opts.Logger.Error("outbox handler panicked",
+				"event_id", delivery.ID,
+				"event_type", delivery.Type,
+				"panic_type", fmt.Sprintf("%T", rec),
+			)
+			err = Permanent(errors.New("outbox handler panicked"))
 		}
 	}()
 	return h(hctx, delivery)
@@ -263,7 +275,7 @@ func (d *Dispatcher) deferUnknown(ctx context.Context, q *sqlcgen.Queries, row s
 		AvailableAt:   time.Now().Add(time.Hour),
 		LastErrorCode: &code,
 	}); err != nil {
-		logger.Error("outbox: defer unknown event failed", "error", err)
+		logger.Error("outbox: defer unknown event failed", "error_type", fmt.Sprintf("%T", err))
 	}
 	d.mu.Lock()
 	last, seen := d.unknownLogged[row.EventType]
@@ -294,13 +306,6 @@ func Backoff(attempt int, kind Kind, base, maxDelay time.Duration, random func()
 	}
 	jitter := 1 + (random()*0.4 - 0.2)
 	return time.Duration(float64(delay) * jitter)
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }
 
 // ErrNoHandler is returned by helpers when a type has no handler; exported for tests.

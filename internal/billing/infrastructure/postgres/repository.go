@@ -111,7 +111,8 @@ func (Repository) ListInvoices(ctx context.Context, tx pgx.Tx, tenantID uuid.UUI
 		ProviderOrganizationID: optUUID(q.ProviderOrganizationID),
 		Status:                 q.Status, FiscalYear: optInt32(q.FiscalYear),
 		DateFrom: optDate(q.DateFrom), DateTo: optDate(q.DateTo),
-		BatchID:  optUUID(q.BatchID),
+		BatchID:         optUUID(q.BatchID),
+		CreatedDateFrom: optDate(q.CreatedDateFrom), CreatedDateTo: optDate(q.CreatedDateTo), CreatorID: optUUID(q.CreatorID),
 		PageSize: int32(q.PageSize), //nolint:gosec // the page size is clamped before it reaches here
 	}
 	if q.After != nil {
@@ -331,6 +332,16 @@ func (Repository) LinkDocument(ctx context.Context, tx pgx.Tx, tenantID, invoice
 		ActorID: optUUID(actorID),
 	}); err != nil {
 		return fmt.Errorf("billing: link invoice document: %w", err)
+	}
+	return Repository{}.ProtectDocumentInvoice(ctx, tx, tenantID, documentID, invoiceID)
+}
+
+func (Repository) ProtectDocumentInvoice(ctx context.Context, tx pgx.Tx, tenantID,
+	documentID, invoiceID uuid.UUID,
+) error {
+	if err := sqlcgen.New(tx).ProtectDocumentInvoice(ctx,
+		sqlcgen.ProtectDocumentInvoiceParams{TenantID: tenantID, ObjectID: documentID, InvoiceID: invoiceID}); err != nil {
+		return fmt.Errorf("billing: protect invoice document: %w", err)
 	}
 	return nil
 }

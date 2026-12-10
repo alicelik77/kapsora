@@ -16,6 +16,7 @@ import (
 	auditpg "github.com/celikbros/kapsora/internal/audit/postgres"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/identity/application"
+	"github.com/celikbros/kapsora/internal/identity/domain"
 	"github.com/celikbros/kapsora/internal/platform/crypto"
 	"github.com/celikbros/kapsora/internal/platform/db"
 	"github.com/celikbros/kapsora/internal/platform/mail"
@@ -29,6 +30,8 @@ type InvitationRepository struct {
 	index           crypto.BlindIndexer
 	audit           audit.Recorder
 	deliveryEnabled bool
+	manualEnabled   bool
+	idleTimeout     time.Duration
 }
 
 func NewInvitationRepository(pool *pgxpool.Pool, cipher crypto.FieldCipher, index crypto.BlindIndexer, recorder ...audit.Recorder) *InvitationRepository {
@@ -36,11 +39,23 @@ func NewInvitationRepository(pool *pgxpool.Pool, cipher crypto.FieldCipher, inde
 	if len(recorder) > 0 && recorder[0] != nil {
 		selected = recorder[0]
 	}
-	return &InvitationRepository{pool: pool, cipher: cipher, index: index, audit: selected}
+	return &InvitationRepository{pool: pool, cipher: cipher, index: index, audit: selected, idleTimeout: domain.DefaultPolicy().IdleTimeout}
 }
 
 func (r *InvitationRepository) WithDeliveryEnabled(enabled bool) *InvitationRepository {
 	r.deliveryEnabled = enabled
+	return r
+}
+
+func (r *InvitationRepository) WithManualEnabled(enabled bool) *InvitationRepository {
+	r.manualEnabled = enabled
+	return r
+}
+
+func (r *InvitationRepository) WithIdleTimeout(timeout time.Duration) *InvitationRepository {
+	if timeout > 0 {
+		r.idleTimeout = timeout
+	}
 	return r
 }
 
@@ -113,7 +128,7 @@ func (r *InvitationRepository) AuthorizeInvitationManage(ctx context.Context, rc
 }
 
 func (r *InvitationRepository) CreateInvitation(ctx context.Context, rc identity.RequestContext, email, key string) (application.TenantInvitation, error) {
-	if !r.deliveryEnabled {
+	if !r.deliveryEnabled && !r.manualEnabled {
 		return application.TenantInvitation{}, application.ErrInvitationDeliveryDisabled
 	}
 	var out application.TenantInvitation
@@ -197,6 +212,13 @@ func (r *InvitationRepository) CreateInvitation(ctx context.Context, rc identity
 		if err != nil {
 			return err
 		}
+		if r.manualEnabled && !r.deliveryEnabled {
+			err = tx.QueryRow(ctx, `UPDATE iam.tenant_invitation SET delivery_channel='MANUAL',delivery_status='READY_FOR_HANDOFF',delivery_cipher=NULL WHERE tenant_id=$1 AND id=$2 RETURNING row_version`, rc.TenantID, id).Scan(&inserted.RowVersion)
+			if err != nil {
+				return err
+			}
+			inserted.DeliveryStatus = "READY_FOR_HANDOFF"
+		}
 		out = invitationSummary(inserted.ID, inserted.MaskedRecipient, inserted.Status, inserted.CreatedAt, inserted.ExpiresAt, inserted.RowVersion, inserted.DeliveryStatus)
 		responseJSON, err := json.Marshal(out)
 		if err != nil {
@@ -208,15 +230,17 @@ func (r *InvitationRepository) CreateInvitation(ctx context.Context, rc identity
 		if err != nil {
 			return err
 		}
-		_, _, err = outbox.Publish(ctx, tx, outbox.Event{TenantID: uuid.NullUUID{UUID: rc.TenantID, Valid: true},
-			AggregateType: "tenant_invitation", AggregateID: id, Type: application.InvitationDeliveryEvent,
-			Payload: struct {
-				InvitationID uuid.UUID `json:"invitationId"`
-				Generation   int       `json:"generation"`
-			}{id, 1},
-			DeduplicationKey: id.String() + ":1"})
-		if err != nil {
-			return err
+		if !r.manualEnabled || r.deliveryEnabled {
+			_, _, err = outbox.Publish(ctx, tx, outbox.Event{TenantID: uuid.NullUUID{UUID: rc.TenantID, Valid: true},
+				AggregateType: "tenant_invitation", AggregateID: id, Type: application.InvitationDeliveryEvent,
+				Payload: struct {
+					InvitationID uuid.UUID `json:"invitationId"`
+					Generation   int       `json:"generation"`
+				}{id, 1},
+				DeduplicationKey: id.String() + ":1"})
+			if err != nil {
+				return err
+			}
 		}
 		return r.audit.Record(ctx, tx, audit.Event{TenantID: uuid.NullUUID{UUID: rc.TenantID, Valid: true},
 			ActorID: uuid.NullUUID{UUID: rc.Principal.ActorID, Valid: true}, MembershipID: uuid.NullUUID{UUID: rc.MembershipID, Valid: true},
@@ -291,6 +315,9 @@ func (r *InvitationRepository) InspectInvitation(ctx context.Context, actorID uu
 		if !application.VerifyInvitationProof(proof.Code, row.ProofDigest) {
 			return application.ErrInvitationUnavailable
 		}
+		if row.Purpose == "MEMBER" {
+			return application.ErrInvitationUnavailable
+		}
 		out.TenantDisplayName = row.DisplayName
 		out.ExpiresAt = row.ExpiresAt
 		if row.Status == "ACCEPTED" && row.AcceptedMode != nil && *row.AcceptedMode == "EXISTING" && row.AcceptedActorID.Valid && row.AcceptedActorID.UUID == actorID && row.TerminalAt != nil && time.Now().Before(row.TerminalAt.Add(24*time.Hour)) {
@@ -340,6 +367,9 @@ func (r *InvitationRepository) AcceptExistingInvitation(ctx context.Context, act
 			return err
 		}
 		if !application.VerifyInvitationProof(proof.Code, row.ProofDigest) {
+			return application.ErrInvitationUnavailable
+		}
+		if row.Purpose == "MEMBER" {
 			return application.ErrInvitationUnavailable
 		}
 		out.TenantDisplayName = row.DisplayName

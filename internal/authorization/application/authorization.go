@@ -78,7 +78,7 @@ func (s *Service) List(ctx context.Context, rc identity.RequestContext, f Author
 	var out AuthorizationPage
 	err = s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := s.repo.ListAuthorizations(ctx, tx, rc.TenantID, AuthorizationQuery{
-			Scope: scopeOf(rc), Status: f.Status, RequestID: f.RequestID, PersonID: f.PersonID,
+			Scope: scopeOf(rc, PermissionManage, PermissionRecord, PermissionRequestRead), Status: f.Status, RequestID: f.RequestID, PersonID: f.PersonID,
 			ProviderOrganizationID: f.ProviderOrganizationID,
 			ValidFrom:              f.ValidFrom, ValidTo: f.ValidTo,
 			After: after, PageSize: pageSize + 1,
@@ -110,7 +110,7 @@ func (s *Service) List(ctx context.Context, rc identity.RequestContext, f Author
 func (s *Service) Get(ctx context.Context, rc identity.RequestContext, id uuid.UUID) (AuthorizationView, error) {
 	var out AuthorizationView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		view, err := s.reloadAuthorization(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		view, err := s.reloadAuthorization(ctx, tx, rc.TenantID, id, scopeOf(rc, PermissionManage, PermissionRecord, PermissionRequestRead))
 		out = view
 		return err
 	})
@@ -127,6 +127,21 @@ func (s *Service) Get(ctx context.Context, rc identity.RequestContext, id uuid.U
 // answers the ordinary replay, and once by the unique index, which answers the two
 // requests that arrived at the same moment and both found nothing.
 func (s *Service) Create(ctx context.Context, rc identity.RequestContext, in NewAuthorizationInput) (AuthorizationView, error) {
+	return s.createCommand(ctx, rc, in, scopeOf(rc, PermissionManage))
+}
+
+// CreateDelegated is for a health or accommodation workflow that already checked its
+// own operation permission and owns the parent request. The gateway supplies that
+// permission explicitly; the public authorization route always calls Create instead.
+func (s *Service) CreateDelegated(ctx context.Context, rc identity.RequestContext,
+	in NewAuthorizationInput, outerPermissions ...string,
+) (AuthorizationView, error) {
+	return s.createCommand(ctx, rc, in, delegatedScope(rc, PermissionManage, outerPermissions))
+}
+
+func (s *Service) createCommand(ctx context.Context, rc identity.RequestContext,
+	in NewAuthorizationInput, scope Scope,
+) (AuthorizationView, error) {
 	if in.IdempotencyKey == "" {
 		return AuthorizationView{}, ErrIdempotencyKeyRequired
 	}
@@ -142,24 +157,26 @@ func (s *Service) Create(ctx context.Context, rc identity.RequestContext, in New
 
 	var out AuthorizationView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		view, err := s.create(ctx, tx, rc, in, validFrom)
+		view, err := s.create(ctx, tx, rc, in, validFrom, scope)
 		out = view
 		return err
 	})
 	// A key that was used a moment ago aborted the transaction above with a unique
 	// violation, so the replay is answered from a fresh one.
 	if errors.Is(err, ErrKeyReplay) {
-		return s.replay(ctx, rc, in.IdempotencyKey)
+		return s.replay(ctx, rc, in.IdempotencyKey, in.RequestID, scope)
 	}
 	return out, err
 }
 
 // create is the body of Create inside the caller's transaction.
 func (s *Service) create(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	in NewAuthorizationInput, validFrom time.Time,
+	in NewAuthorizationInput, validFrom time.Time, scope Scope,
 ) (AuthorizationView, error) {
-	scope := scopeOf(rc)
 	if existing, err := s.repo.GetAuthorizationByKey(ctx, tx, rc.TenantID, in.IdempotencyKey); err == nil {
+		if existing.RequestID != in.RequestID {
+			return AuthorizationView{}, ErrRequestNotFound
+		}
 		return s.reloadAuthorization(ctx, tx, rc.TenantID, existing.ID, scope)
 	} else if !errors.Is(err, ErrAuthorizationNotFound) {
 		return AuthorizationView{}, err
@@ -321,14 +338,19 @@ func (s *Service) holdFor(ctx context.Context, tx pgx.Tx, rc identity.RequestCon
 }
 
 // replay answers a key that was already used, in its own transaction.
-func (s *Service) replay(ctx context.Context, rc identity.RequestContext, key string) (AuthorizationView, error) {
+func (s *Service) replay(ctx context.Context, rc identity.RequestContext, key string,
+	expectedRequestID uuid.UUID, scope Scope,
+) (AuthorizationView, error) {
 	var out AuthorizationView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		record, err := s.repo.GetAuthorizationByKey(ctx, tx, rc.TenantID, key)
 		if err != nil {
 			return err
 		}
-		view, err := s.reloadAuthorization(ctx, tx, rc.TenantID, record.ID, scopeOf(rc))
+		if record.RequestID != expectedRequestID {
+			return ErrRequestNotFound
+		}
+		view, err := s.reloadAuthorization(ctx, tx, rc.TenantID, record.ID, scope)
 		out = view
 		return err
 	})
@@ -456,7 +478,7 @@ func (s *Service) Extend(ctx context.Context, rc identity.RequestContext, id uui
 ) (AuthorizationView, error) {
 	var out AuthorizationView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		scope := scopeOf(rc)
+		scope := scopeOf(rc, PermissionManage)
 		current, err := s.repo.LockAuthorization(ctx, tx, rc.TenantID, id, scope)
 		if err != nil {
 			return err
@@ -502,7 +524,7 @@ func (s *Service) Cancel(ctx context.Context, rc identity.RequestContext, id uui
 
 	var out AuthorizationView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		scope := scopeOf(rc)
+		scope := scopeOf(rc, PermissionManage)
 		current, err := s.repo.LockAuthorization(ctx, tx, rc.TenantID, id, scope)
 		if err != nil {
 			return err
@@ -630,7 +652,7 @@ func memberAmountOf(amounts map[int]string, lineNo int) benefitdomain.Quantity {
 // CreateInTx reserves a hold in the caller's tenant transaction. The caller must roll
 // back its transaction if this fails, including on a unique-key collision.
 func (s *Service) CreateInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	in NewAuthorizationInput,
+	in NewAuthorizationInput, outerPermissions ...string,
 ) (AuthorizationView, error) {
 	if in.IdempotencyKey == "" {
 		return AuthorizationView{}, ErrIdempotencyKeyRequired
@@ -644,15 +666,21 @@ func (s *Service) CreateInTx(ctx context.Context, tx pgx.Tx, rc identity.Request
 	}); err != nil {
 		return AuthorizationView{}, err
 	}
-	return s.create(ctx, tx, rc, in, validFrom)
+	return s.create(ctx, tx, rc, in, validFrom, delegatedScope(rc, PermissionManage, outerPermissions))
 }
 
 // ExtendValidityInTx advances an active authorization in the caller's transaction.
 // A repeated end date is accepted only while the authorization remains active.
 func (s *Service) ExtendValidityInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	id uuid.UUID, validTo time.Time, reasonCode string,
+	id uuid.UUID, validTo time.Time, reasonCode string, outerPermissions ...string,
 ) error {
-	scope := scopeOf(rc)
+	return s.extendValidityInTxWithScope(ctx, tx, rc, id, validTo, reasonCode,
+		delegatedScope(rc, PermissionManage, outerPermissions))
+}
+
+func (s *Service) extendValidityInTxWithScope(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	id uuid.UUID, validTo time.Time, reasonCode string, scope Scope,
+) error {
 	current, err := s.repo.LockAuthorization(ctx, tx, rc.TenantID, id, scope)
 	if err != nil {
 		return err

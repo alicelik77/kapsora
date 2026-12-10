@@ -49,7 +49,8 @@ func (s *Service) Reconcile(ctx context.Context, day time.Time) (ReconcileReport
 		report.WorkItems += tenantReport.WorkItems
 		if err != nil {
 			s.logger.Error("report: reconciliation failed for a tenant",
-				"tenant_id", tenantID, "period", period.Format(time.DateOnly), "error", err)
+				"operation", "report.reconcile", "tenant_id", tenantID,
+				"period", period.Format(time.DateOnly), "error_type", fmt.Sprintf("%T", err))
 		}
 	}
 	return report, nil
@@ -209,7 +210,7 @@ func (s *Service) GetReconciliationRun(ctx context.Context, rc identity.RequestC
 	var out ReconciliationRun
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		out, err = s.repo.GetRun(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		out, err = s.repo.GetRun(ctx, tx, rc.TenantID, id, readScope(rc))
 		return err
 	})
 	if err != nil {
@@ -232,7 +233,7 @@ func (s *Service) ListReconciliationRuns(ctx context.Context, rc identity.Reques
 	if f.Status != "" && !domain.ValidRunStatus(f.Status) {
 		return RunPage{}, fieldError("status", "ENUM", "geçerli bir mutabakat durumu olmalı")
 	}
-	scope := scopeOf(rc)
+	scope := readScope(rc)
 	if f.ProviderOrganizationID != nil && !scope.Allows(*f.ProviderOrganizationID) {
 		return RunPage{}, ErrProviderScope
 	}

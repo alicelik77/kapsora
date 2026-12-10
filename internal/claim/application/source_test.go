@@ -112,6 +112,7 @@ func TestCaseSourceScopeAndIncompleteRefusal(t *testing.T) {
 	rc := f.providerRC()
 	other := rc
 	other.Scopes = []identity.Scope{{Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.otherOrg, Valid: true}}}
+	other.PermissionScopes = map[string][]identity.Scope{application.PermissionCreate: other.Scopes}
 	rows, _, err := f.claims.ListCaseSources(ctx, other, "", 20)
 	if err != nil || len(rows) != 0 {
 		t.Fatal("other provider listed case")

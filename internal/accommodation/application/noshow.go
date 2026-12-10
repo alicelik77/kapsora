@@ -14,6 +14,7 @@ import (
 	"github.com/celikbros/kapsora/internal/accommodation/settings"
 	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/identity"
+	"github.com/celikbros/kapsora/internal/platform/documentgraph"
 )
 
 // The no-show, which is a claim before it is a fact.
@@ -69,6 +70,19 @@ func (s *Service) ReportNoShow(ctx context.Context, rc identity.RequestContext, 
 	}
 	var out NoShowView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
+		if err := documentgraph.Lock(ctx, tx, rc.TenantID); err != nil {
+			return err
+		}
+		if s.refreshContextTx != nil {
+			current, err := s.refreshContextTx(ctx, tx, rc)
+			if err != nil {
+				return err
+			}
+			if current.TenantID != rc.TenantID || current.Principal.ActorID != rc.Principal.ActorID {
+				return identity.ErrPermissionDenied
+			}
+			rc = current
+		}
 		view, err := s.reportNoShow(ctx, tx, rc, id, in)
 		out = view
 		return err

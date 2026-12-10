@@ -879,9 +879,8 @@ type GetReimbursementRow struct {
 	DuplicateOfReference   *string
 }
 
-// One reimbursement. `person_id` narrows the read for the member's own screens: the PERSON
-// scope passes it and another member's row is simply not found, which is the same answer as
-// a row that does not exist -- and it is the same answer on purpose.
+// One reimbursement. person_id may narrow the read; application authority
+// verifies the stored person/provider before returning the row.
 func (q *Queries) GetReimbursement(ctx context.Context, arg GetReimbursementParams) (GetReimbursementRow, error) {
 	row := q.db.QueryRow(ctx, getReimbursement, arg.TenantID, arg.ID, arg.PersonID)
 	var i GetReimbursementRow
@@ -972,7 +971,7 @@ const getReimbursementRequest = `-- name: GetReimbursementRequest :one
 SELECT sr.id AS service_request_id, sr.person_id, sr.enrollment_id, sr.program_id,
        sr.service_date, sr.provider_tenant_organization_id, sr.request_type, sr.status,
        sr.request_reference,
-       o.id AS document_id, o.scan_status, o.sha256, o.purged_at,
+       o.id AS document_id, o.owner_person_id, o.scan_status, o.sha256, o.purged_at,
        -- The service the request's newest version names on its first line. It is COALESCEd
        -- to the nil uuid rather than left null so the column is not nullable in one shape
        -- and present in every other: a request carrying no item at all is a request nobody
@@ -1007,6 +1006,7 @@ type GetReimbursementRequestRow struct {
 	Status                       string
 	RequestReference             string
 	DocumentID                   uuid.UUID
+	OwnerPersonID                uuid.NullUUID
 	ScanStatus                   string
 	Sha256                       []byte
 	PurgedAt                     *time.Time
@@ -1034,12 +1034,32 @@ func (q *Queries) GetReimbursementRequest(ctx context.Context, arg GetReimbursem
 		&i.Status,
 		&i.RequestReference,
 		&i.DocumentID,
+		&i.OwnerPersonID,
 		&i.ScanStatus,
 		&i.Sha256,
 		&i.PurgedAt,
 		&i.ServiceDefinitionID,
 	)
 	return i, err
+}
+
+const getReimbursementRequestPerson = `-- name: GetReimbursementRequestPerson :one
+SELECT sr.person_id
+  FROM service.service_request sr
+ WHERE sr.tenant_id = $1 AND sr.id = $2
+`
+
+type GetReimbursementRequestPersonParams struct {
+	TenantID         uuid.UUID
+	ServiceRequestID uuid.UUID
+}
+
+// Stable create-receipt authority binding. No document, status or eligibility rule is rerun.
+func (q *Queries) GetReimbursementRequestPerson(ctx context.Context, arg GetReimbursementRequestPersonParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getReimbursementRequestPerson, arg.TenantID, arg.ServiceRequestID)
+	var person_id uuid.UUID
+	err := row.Scan(&person_id)
+	return person_id, err
 }
 
 const getSettlement = `-- name: GetSettlement :one
@@ -1279,26 +1299,32 @@ SELECT r.id, r.reference, r.person_id, r.enrollment_id, r.service_request_id, r.
   LEFT JOIN billing.reimbursement d
     ON d.tenant_id = r.tenant_id AND d.id = r.duplicate_of_id
  WHERE r.tenant_id = $1
-   AND ($2::uuid IS NULL OR r.person_id = $2::uuid)
-   AND ($3::text IS NULL OR r.status = $3::text)
-   AND ($4::date IS NULL OR r.service_date >= $4::date)
-   AND ($5::date IS NULL OR r.service_date <= $5::date)
-   AND ($6::timestamptz IS NULL
-        OR (r.created_at, r.id) < ($6::timestamptz,
-                                   $7::uuid))
+   AND ((cardinality($2::uuid[]) = 0
+         OR r.provider_organization_id = ANY($2::uuid[]))
+        OR ($3::uuid IS NOT NULL
+            AND r.person_id = $3::uuid))
+   AND ($4::uuid IS NULL OR r.person_id = $4::uuid)
+   AND ($5::text IS NULL OR r.status = $5::text)
+   AND ($6::date IS NULL OR r.service_date >= $6::date)
+   AND ($7::date IS NULL OR r.service_date <= $7::date)
+   AND ($8::timestamptz IS NULL
+        OR (r.created_at, r.id) < ($8::timestamptz,
+                                   $9::uuid))
  ORDER BY r.created_at DESC, r.id DESC
- LIMIT $8
+ LIMIT $10
 `
 
 type ListReimbursementsParams struct {
-	TenantID       uuid.UUID
-	PersonID       uuid.NullUUID
-	Status         *string
-	DateFrom       pgtype.Date
-	DateTo         pgtype.Date
-	AfterCreatedAt *time.Time
-	AfterID        uuid.NullUUID
-	PageSize       int32
+	TenantID        uuid.UUID
+	FinanceScopeIds []uuid.UUID
+	OwnPersonID     uuid.NullUUID
+	PersonID        uuid.NullUUID
+	Status          *string
+	DateFrom        pgtype.Date
+	DateTo          pgtype.Date
+	AfterCreatedAt  *time.Time
+	AfterID         uuid.NullUUID
+	PageSize        int32
 }
 
 type ListReimbursementsRow struct {
@@ -1329,11 +1355,13 @@ type ListReimbursementsRow struct {
 	DuplicateOfReference   *string
 }
 
-// One page of the keyset on (created_at DESC, id DESC). `person_id` is the member's own list
-// and the back-office list is the same statement without it.
+// Permission-linked member and provider boundaries are applied before keyset pagination.
+// `person_id` is only a caller filter and cannot widen either boundary.
 func (q *Queries) ListReimbursements(ctx context.Context, arg ListReimbursementsParams) ([]ListReimbursementsRow, error) {
 	rows, err := q.db.Query(ctx, listReimbursements,
 		arg.TenantID,
+		arg.FinanceScopeIds,
+		arg.OwnPersonID,
 		arg.PersonID,
 		arg.Status,
 		arg.DateFrom,

@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,6 +37,7 @@ const (
 	varContractAmount      = "contractAmount"
 	varFormulaKey          = "formulaKey"
 	varEligible            = "eligible"
+	varSurgicalCriteria    = "surgicalCriteria"
 )
 
 // Action payload fields this package reads, all validated as exact decimal strings or
@@ -106,9 +108,10 @@ type lineFacts struct {
 	// why the calculation is run once without adjustments before the rules are evaluated.
 	// It is already rounded to the currency, because that is the figure an author means
 	// when they write a threshold.
-	Contract   benefitdomain.Quantity
-	FormulaKey string
-	Eligible   bool
+	Contract         benefitdomain.Quantity
+	FormulaKey       string
+	Eligible         bool
+	SurgicalCriteria []string
 }
 
 // ruleInput builds the one input document every PRICE rule set version of this quote sees.
@@ -128,6 +131,7 @@ func ruleInput(in QuoteInput, f lineFacts) map[string]any {
 		varContractAmount:      f.Contract.String(),
 		varFormulaKey:          f.FormulaKey,
 		varEligible:            f.Eligible,
+		varSurgicalCriteria:    f.SurgicalCriteria,
 	}
 	if in.ProgramID != nil {
 		doc[varProgramID] = in.ProgramID.String()
@@ -156,9 +160,19 @@ func (s *Service) lineAdjustments(ctx context.Context, programs []priceProgram, 
 	f lineFacts, formulaWanted bool,
 ) (adjustments []pricing.Adjustment, formula *pricing.Money) {
 	input := ruleInput(in, f)
+	criteria := make(map[string]bool, len(f.SurgicalCriteria))
+	for _, code := range f.SurgicalCriteria {
+		criteria[code] = true
+	}
+	appliedCriterion := make(map[string]bool, len(criteria))
 	for _, p := range programs {
 		for _, result := range p.program.Evaluate(ctx, input).Results {
 			if !result.Matched || result.ActionType == "" {
+				continue
+			}
+			if strings.HasPrefix(result.RuleCode, "SC_") && !criteria[result.RuleCode] {
+				// A specialty rule cannot adjust a different line even when its
+				// authored condition is broader than the criterion membership.
 				continue
 			}
 			if formulaWanted && formula == nil && result.ActionType == engine.ActionAdjustPrice &&
@@ -169,6 +183,17 @@ func (s *Service) lineAdjustments(ctx context.Context, programs []priceProgram, 
 				}
 			}
 			if adj, ok := adjustmentOf(result); ok {
+				if criteria[result.RuleCode] && (adj.Kind == pricing.AdjustmentAmount || adj.Kind == pricing.AdjustmentPercent) {
+					if appliedCriterion[result.RuleCode] {
+						continue
+					}
+					appliedCriterion[result.RuleCode] = true
+					if adj.Kind == pricing.AdjustmentAmount {
+						adj.Kind = pricing.AdjustmentContractAmount
+					} else {
+						adj.Kind = pricing.AdjustmentContractPercent
+					}
+				}
 				adjustments = append(adjustments, adj)
 			}
 		}

@@ -8,6 +8,7 @@ import (
 
 	kapsorav1 "github.com/celikbros/kapsora/api/generated/kapsorav1"
 	"github.com/celikbros/kapsora/internal/identity"
+	"github.com/celikbros/kapsora/internal/platform/idempotency"
 	"github.com/celikbros/kapsora/internal/servicerequest/application"
 	"github.com/celikbros/kapsora/internal/servicerequest/domain"
 )
@@ -31,12 +32,12 @@ func (h *Handler) SubmitServiceRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.svc.Submit(r.Context(), rc, id, body.Comment, expected)
-	h.answer(w, r, view, err)
+	h.answer(w, r, view, err, "service_request.submit")
 }
 
 // ReturnServiceRequest implements returnServiceRequest.
 func (h *Handler) ReturnServiceRequest(w http.ResponseWriter, r *http.Request) {
-	h.reasonCommand(w, r, PermissionReview, func(rc identity.RequestContext, id uuid.UUID,
+	h.reasonCommand(w, r, PermissionReview, "service_request.return", func(rc identity.RequestContext, id uuid.UUID,
 		in application.ReasonInput,
 	) (application.RequestView, error) {
 		return h.svc.Return(r.Context(), rc, id, in)
@@ -45,7 +46,7 @@ func (h *Handler) ReturnServiceRequest(w http.ResponseWriter, r *http.Request) {
 
 // RejectServiceRequest implements rejectServiceRequest.
 func (h *Handler) RejectServiceRequest(w http.ResponseWriter, r *http.Request) {
-	h.reasonCommand(w, r, PermissionReview, func(rc identity.RequestContext, id uuid.UUID,
+	h.reasonCommand(w, r, PermissionReview, "service_request.reject", func(rc identity.RequestContext, id uuid.UUID,
 		in application.ReasonInput,
 	) (application.RequestView, error) {
 		return h.svc.Reject(r.Context(), rc, id, in)
@@ -54,7 +55,7 @@ func (h *Handler) RejectServiceRequest(w http.ResponseWriter, r *http.Request) {
 
 // CancelServiceRequest implements cancelServiceRequest.
 func (h *Handler) CancelServiceRequest(w http.ResponseWriter, r *http.Request) {
-	h.reasonCommand(w, r, PermissionCancel, func(rc identity.RequestContext, id uuid.UUID,
+	h.reasonCommand(w, r, PermissionCancel, "service_request.cancel", func(rc identity.RequestContext, id uuid.UUID,
 		in application.ReasonInput,
 	) (application.RequestView, error) {
 		return h.svc.Cancel(r.Context(), rc, id, in)
@@ -63,7 +64,7 @@ func (h *Handler) CancelServiceRequest(w http.ResponseWriter, r *http.Request) {
 
 // ApproveServiceRequest implements approveServiceRequest.
 func (h *Handler) ApproveServiceRequest(w http.ResponseWriter, r *http.Request) {
-	h.decisionCommand(w, r, func(rc identity.RequestContext, id uuid.UUID,
+	h.decisionCommand(w, r, "service_request.approve", func(rc identity.RequestContext, id uuid.UUID,
 		in application.DecisionInput,
 	) (application.RequestView, error) {
 		return h.svc.Approve(r.Context(), rc, id, in)
@@ -72,7 +73,7 @@ func (h *Handler) ApproveServiceRequest(w http.ResponseWriter, r *http.Request) 
 
 // PartiallyApproveServiceRequest implements partiallyApproveServiceRequest.
 func (h *Handler) PartiallyApproveServiceRequest(w http.ResponseWriter, r *http.Request) {
-	h.decisionCommand(w, r, func(rc identity.RequestContext, id uuid.UUID,
+	h.decisionCommand(w, r, "service_request.partially_approve", func(rc identity.RequestContext, id uuid.UUID,
 		in application.DecisionInput,
 	) (application.RequestView, error) {
 		return h.svc.PartiallyApprove(r.Context(), rc, id, in)
@@ -82,7 +83,7 @@ func (h *Handler) PartiallyApproveServiceRequest(w http.ResponseWriter, r *http.
 // reasonCommand is the shape return, reject and cancel share: an id, an If-Match and a
 // reason. They are separate routes with separate permissions and this only spares the
 // plumbing, never the distinction between them.
-func (h *Handler) reasonCommand(w http.ResponseWriter, r *http.Request, permission string,
+func (h *Handler) reasonCommand(w http.ResponseWriter, r *http.Request, permission, command string,
 	run func(identity.RequestContext, uuid.UUID, application.ReasonInput) (application.RequestView, error),
 ) {
 	rc, ok := h.require(w, r, permission)
@@ -104,11 +105,11 @@ func (h *Handler) reasonCommand(w http.ResponseWriter, r *http.Request, permissi
 	view, err := run(rc, id, application.ReasonInput{
 		ReasonCode: body.ReasonCode, ReasonText: body.ReasonText, ExpectedVersion: expected,
 	})
-	h.answer(w, r, view, err)
+	h.answer(w, r, view, err, command)
 }
 
 // decisionCommand is the shape approve and partiallyApprove share.
-func (h *Handler) decisionCommand(w http.ResponseWriter, r *http.Request,
+func (h *Handler) decisionCommand(w http.ResponseWriter, r *http.Request, command string,
 	run func(identity.RequestContext, uuid.UUID, application.DecisionInput) (application.RequestView, error),
 ) {
 	rc, ok := h.require(w, r, PermissionReview)
@@ -134,17 +135,26 @@ func (h *Handler) decisionCommand(w http.ResponseWriter, r *http.Request,
 		in.Items = decisionItems(*body.Items)
 	}
 	view, err := run(rc, id, in)
-	h.answer(w, r, view, err)
+	h.answer(w, r, view, err, command)
 }
 
 // answer writes the request with its new ETag, or the problem the command produced.
-func (h *Handler) answer(w http.ResponseWriter, r *http.Request, view application.RequestView, err error) {
+func (h *Handler) answer(w http.ResponseWriter, r *http.Request, view application.RequestView, err error, command string) {
 	if err != nil {
 		h.writeError(w, r, err)
 		return
 	}
+	recordRequestReceipt(r, view, command)
 	w.Header().Set("ETag", etag(view.Request.RowVersion))
 	writeJSON(w, http.StatusOK, requestView(view))
+}
+
+func recordRequestReceipt(r *http.Request, view application.RequestView, command string) {
+	idempotency.RecordRequestAuthorizationAuthority(r.Context(), idempotency.RequestAuthorizationAuthority{
+		Command: command, Kind: "REQUEST", ResourceID: view.Request.ID,
+		SourceRequestID: view.Request.ID, PersonID: view.Request.PersonID,
+		ProviderKnown: true, ProviderOrganizationID: view.Request.ProviderOrganizationID,
+	})
 }
 
 func decisionItems(in []kapsorav1.ServiceRequestDecisionItem) []domain.DecisionItem {

@@ -10,8 +10,10 @@ import (
 
 	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/claim/domain"
+	healthapp "github.com/celikbros/kapsora/internal/health/application"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
+	"github.com/celikbros/kapsora/internal/platform/idempotency"
 )
 
 // Source errors deliberately disclose no clinical reason to financial callers.
@@ -32,6 +34,7 @@ type CaseSourceSummary struct {
 // CaseSource stays inside the application boundary. Transport uses an explicit allowlist.
 type CaseSource struct {
 	CaseSourceSummary
+	CheckedAt                                     time.Time
 	StayID                                        *uuid.UUID
 	DischargeAt                                   *time.Time
 	PersonID, ProgramID, EnrollmentID, ProviderID uuid.UUID
@@ -44,10 +47,19 @@ type CaseSource struct {
 type CaseSourceLine struct {
 	ServiceID                      uuid.UUID
 	Code, Name, UnitType, Quantity string
+	StayBillingEvidence            *StayBillingEvidence
 	ReportIDs                      []uuid.UUID
 	// A report already associated with this case/service must resolve to exactly one usable version.
 	// This is source ambiguity evidence, not a catalog-level requirement for a report.
 	HasReportCandidate bool
+}
+
+type StayBillingEvidence struct {
+	StayBillableServiceID, ProfileID, AuthorizationID                   uuid.UUID
+	ProfileVersionNo                                                    int
+	Basis, TenantZone, BillingQuantity, EntitlementQuantity, SourceHash string
+	StartDate, EndDate                                                  *time.Time
+	SourceRevision                                                      int64
 }
 
 // CaseSourceQuery pages within the caller's provider boundary.
@@ -62,6 +74,7 @@ type CaseSourceQuery struct {
 type CaseCharge struct {
 	ServiceID            uuid.UUID
 	Quantity, LineAmount string
+	MedicalReportID      *uuid.UUID
 }
 
 // ListCaseSources returns candidates. Detail/create recheck the full handoff.
@@ -76,7 +89,7 @@ func (s *Service) ListCaseSources(ctx context.Context, rc identity.RequestContex
 	var rows []CaseSourceSummary
 	var next string
 	err = s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err = s.repo.ListCaseSources(ctx, tx, rc.TenantID, CaseSourceQuery{Scope: scopeOf(rc), After: after, Now: s.now(), PageSize: size + 1})
+		rows, err = s.repo.ListCaseSources(ctx, tx, rc.TenantID, CaseSourceQuery{Scope: scopeForPermission(rc, PermissionCreate), After: after, Now: s.now(), PageSize: size + 1})
 		if err != nil {
 			return err
 		}
@@ -105,7 +118,7 @@ func (s *Service) GetCaseSource(ctx context.Context, rc identity.RequestContext,
 }
 
 func (s *Service) readySource(ctx context.Context, tx pgx.Tx, rc identity.RequestContext, id uuid.UUID) (CaseSource, error) {
-	source, err := s.repo.LockCaseSource(ctx, tx, rc.TenantID, id, scopeOf(rc), s.now())
+	source, err := s.repo.LockCaseSource(ctx, tx, rc.TenantID, id, scopeForPermission(rc, PermissionCreate), s.now())
 	if err != nil {
 		return CaseSource{}, err
 	}
@@ -124,8 +137,20 @@ func (s *Service) readySource(ctx context.Context, tx pgx.Tx, rc identity.Reques
 	}
 	seen := map[uuid.UUID]bool{}
 	for _, line := range source.Lines {
-		if len(line.ReportIDs) > 1 || (len(line.ReportIDs) == 0 && line.HasReportCandidate) || seen[line.ServiceID] {
+		if seen[line.ServiceID] {
 			return CaseSource{}, ErrSourceNotReady
+		}
+		if len(line.ReportIDs) > 1 || (len(line.ReportIDs) == 0 && line.HasReportCandidate) {
+			resolution, err := s.reports.ResolveRequiredReport(ctx, tx, healthapp.RequiredReportRequest{
+				TenantID: rc.TenantID, ProgramID: source.ProgramID, PersonID: source.PersonID,
+				ServiceDefinitionID: line.ServiceID, ServiceDate: source.ServiceDate,
+				CaseID: &source.ID, ProviderOrganizationID: &source.ProviderID})
+			if err != nil {
+				return CaseSource{}, err
+			}
+			if !resolution.Required {
+				return CaseSource{}, ErrSourceNotReady
+			}
 		}
 		seen[line.ServiceID] = true
 	}
@@ -181,12 +206,31 @@ func (s *Service) CreateFromCase(ctx context.Context, rc identity.RequestContext
 			}
 			currency := "TRY"
 			var reportID *uuid.UUID
-			if len(line.ReportIDs) == 1 {
+			if charge.MedicalReportID != nil {
+				if !healthapp.ClinicalGrantFor(rc, PermissionClinicalRead, healthapp.ClinicalResource{
+					PersonID: source.PersonID, ProviderOrganizationID: &source.ProviderID}) {
+					return fieldError("lines.medicalReportId", "CLINICAL_GRANT", "Rapor seçimi için klinik yetki gerekli")
+				}
+				matched := false
+				for _, candidate := range line.ReportIDs {
+					if candidate == *charge.MedicalReportID {
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					return ErrSourceNotReady
+				}
+				reportID = charge.MedicalReportID
+			} else if len(line.ReportIDs) == 1 {
 				reportID = &line.ReportIDs[0]
 			}
 			in.Lines = append(in.Lines, NewLineInput{LineNo: i + 1, ServiceDefinitionID: line.ServiceID, UnitType: line.UnitType,
 				Quantity: charge.Quantity, LineAmount: charge.LineAmount, CurrencyCode: &currency,
 				DiagnosisID: &source.DiagnosisIDs[0], MedicalReportID: reportID})
+		}
+		if source.StayID != nil && len(source.Lines) > 0 && source.Lines[0].StayBillingEvidence != nil && len(available) != 0 {
+			return ErrSourceNotReady
 		}
 		if err := validateLineInputs(in.Lines); err != nil {
 			return err
@@ -197,12 +241,34 @@ func (s *Service) CreateFromCase(ctx context.Context, rc identity.RequestContext
 		if err := s.checkEnrollment(ctx, tx, rc.TenantID, in); err != nil {
 			return err
 		}
+		sourceType, sourceID := in.SourceType, in.SourceID
+		if sourceType == nil {
+			sourceType, sourceID = caseSource(in.CaseID), in.CaseID
+		}
+		if err := s.checkAuthorizationLineage(ctx, tx, rc.TenantID, AuthorizationLineage{
+			AuthorizationID: uuidValue(in.AuthorizationID), PersonID: in.PersonID,
+			EnrollmentID: in.EnrollmentID, ProgramID: in.ProgramID,
+			ProviderOrganizationID: in.ProviderOrganizationID,
+			SourceType:             sourceType, SourceID: sourceID, CaseID: in.CaseID,
+		}); err != nil {
+			return err
+		}
 		record, err := s.createDraft(ctx, tx, rc, in, in.Channel)
 		if err != nil {
 			return err
 		}
 		out, err = s.viewClaim(ctx, tx, rc.TenantID, record, ProjectionFinancial)
+		if err == nil {
+			idempotency.RecordClinicalAuthority(ctx, idempotency.ClinicalAuthority{
+				Kind: "CLAIM", ResourceID: record.ID, PersonID: record.PersonID,
+				ProviderOrganizationID: &record.ProviderOrganizationID, Projection: "FINANCIAL",
+			})
+		}
 		return err
 	})
-	return out, err
+	if err != nil {
+		return ClaimView{}, err
+	}
+	recordClaimResult(ctx, "claim.create", out, id)
+	return out, nil
 }

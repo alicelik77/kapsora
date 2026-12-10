@@ -103,6 +103,10 @@ func TestEndEncounterConcurrentCommandsAndSensitiveProjection(t *testing.T) {
 	ctx, cancel := s.h.Ctx()
 	defer cancel()
 	rc := reviewerContext(s)
+	// This direct command exercises a clinician who can end the encounter;
+	// the report-review fixture alone deliberately carries no case-manage grant.
+	rc.Permissions[application.PermissionCaseManage] = struct{}{}
+	rc.PermissionScopes[application.PermissionCaseManage] = []identity.Scope{{Type: "TENANT"}}
 	delete(rc.Permissions, "health.sensitive.read")
 	results := make(chan error, 2)
 	for range 2 {

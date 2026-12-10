@@ -1,0 +1,14 @@
+DROP TABLE fiscal.synthetic_match_trace;
+DROP TRIGGER trg_guard_synthetic_match_run ON fiscal.synthetic_match_run;
+DROP TABLE fiscal.synthetic_match_run;
+DROP FUNCTION fiscal.guard_synthetic_match_run();
+DROP TRIGGER trg_guard_synthetic_match_source ON fiscal.synthetic_match_source;
+DROP TRIGGER trg_guard_synthetic_match_target ON fiscal.synthetic_match_target;
+DROP TRIGGER trg_guard_synthetic_match_provider ON fiscal.synthetic_match_provider;
+DROP TABLE fiscal.synthetic_match_source;
+DROP TABLE fiscal.synthetic_match_provider;
+DROP TABLE fiscal.synthetic_match_target;
+DROP FUNCTION fiscal.guard_synthetic_match_enrollment();
+DROP TRIGGER trg_guard_synthetic_match_cohort ON fiscal.synthetic_match_cohort;
+DROP TABLE fiscal.synthetic_match_cohort;
+DROP FUNCTION fiscal.guard_synthetic_match_cohort();

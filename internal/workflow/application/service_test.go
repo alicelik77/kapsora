@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -130,6 +131,13 @@ func (f *fixture) rcFor(actorID uuid.UUID) identity.RequestContext {
 			application.PermissionReassign: {}, application.PermissionQueueManage: {},
 			application.PermissionPolicy: {},
 		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:        {{Type: "TENANT"}},
+			application.PermissionClaim:       {{Type: "TENANT"}},
+			application.PermissionReassign:    {{Type: "TENANT"}},
+			application.PermissionQueueManage: {{Type: "TENANT"}},
+			application.PermissionPolicy:      {{Type: "TENANT"}},
+		},
 	}
 }
 
@@ -183,6 +191,90 @@ func showInt(n *int) string {
 		return "none"
 	}
 	return strconv.Itoa(*n)
+}
+
+func TestOperationalOverdueFilterAndHistoryPagination(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	ids := make([]uuid.UUID, 8)
+	past, equal, future := testNow.Add(-time.Hour), testNow, testNow.Add(time.Hour)
+	for i := range ids {
+		item := f.raise(t, f.lonelyQueue, "Overdue filter item "+strconv.Itoa(i))
+		ids[i] = item.ID
+		created := testNow.Add(-time.Duration(i) * time.Minute)
+		switch i {
+		case 0:
+			f.h.AdminExec(`UPDATE workflow.work_item SET created_at=$3,status='COMPLETED',due_at=$4,
+				outcome_code='DECIDED',completed_at=$5,completed_by=$6 WHERE tenant_id=$1 AND id=$2`,
+				f.tenant, item.ID, created, past, testNow, f.actor)
+		case 2:
+			f.h.AdminExec(`UPDATE workflow.work_item SET created_at=$3,status='CANCELLED',due_at=$4
+				WHERE tenant_id=$1 AND id=$2`, f.tenant, item.ID, created, past)
+		case 3:
+			f.h.AdminExec(`UPDATE workflow.work_item SET created_at=$3,status='CLAIMED',due_at=$4,
+				assignee_actor_id=$5,assigned_at=$6 WHERE tenant_id=$1 AND id=$2`,
+				f.tenant, item.ID, created, past, f.actor, past)
+		case 4:
+			f.h.AdminExec(`UPDATE workflow.work_item SET created_at=$3,due_at=$4 WHERE tenant_id=$1 AND id=$2`, f.tenant, item.ID, created, equal)
+		case 5:
+			f.h.AdminExec(`UPDATE workflow.work_item SET created_at=$3,status='ESCALATED',due_at=$4,
+				escalated_at=$5 WHERE tenant_id=$1 AND id=$2`, f.tenant, item.ID, created, past, testNow)
+		case 6:
+			f.h.AdminExec(`UPDATE workflow.work_item SET created_at=$3,due_at=$4 WHERE tenant_id=$1 AND id=$2`, f.tenant, item.ID, created, future)
+		case 7:
+			f.h.AdminExec(`UPDATE workflow.work_item SET created_at=$3,due_at=NULL,sla_minutes_snapshot=NULL
+				WHERE tenant_id=$1 AND id=$2`, f.tenant, item.ID, created)
+		default:
+			f.h.AdminExec(`UPDATE workflow.work_item SET created_at=$3,due_at=$4 WHERE tenant_id=$1 AND id=$2`, f.tenant, item.ID, created, past)
+		}
+	}
+	pageIDs := func(overdue *bool, status string, limit int) []uuid.UUID {
+		t.Helper()
+		var out []uuid.UUID
+		cursor := ""
+		seen := map[uuid.UUID]bool{}
+		for {
+			page, err := f.svc.ListItems(ctx, f.rc(), application.ItemFilter{
+				Overdue: overdue, Status: status, Limit: limit, Cursor: cursor,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range page.Items {
+				if seen[item.ID] {
+					t.Fatalf("duplicate across pages: %s", item.ID)
+				}
+				seen[item.ID] = true
+				out = append(out, item.ID)
+			}
+			if page.NextCursor == "" {
+				return out
+			}
+			cursor = page.NextCursor
+		}
+	}
+	trueValue, falseValue := true, false
+	assertIDs := func(name string, got []uuid.UUID, indexes ...int) {
+		t.Helper()
+		if len(got) != len(indexes) {
+			t.Fatalf("%s ids = %v, want indexes %v", name, got, indexes)
+		}
+		for i, index := range indexes {
+			if got[i] != ids[index] {
+				t.Fatalf("%s[%d] = %s, want %s", name, i, got[i], ids[index])
+			}
+		}
+	}
+	assertIDs("true", pageIDs(&trueValue, "", 2), 1, 3, 5)
+	assertIDs("false", pageIDs(&falseValue, "", 2), 0, 2, 4, 6, 7)
+	assertIDs("omitted", pageIDs(nil, "", 2), 0, 1, 2, 3, 4, 5, 6, 7)
+	assertIDs("completed history", pageIDs(nil, "COMPLETED", 2), 0)
+	assertIDs("completed false", pageIDs(&falseValue, "COMPLETED", 2), 0)
+	assertIDs("completed true", pageIDs(&trueValue, "COMPLETED", 2))
+	completed := f.get(t, ids[0])
+	if completed.CompletedAt == nil || !completed.Overdue(*completed.CompletedAt) {
+		t.Fatal("historical completion lateness was lost")
+	}
 }
 
 // --- claiming ------------------------------------------------------------------------
@@ -528,6 +620,170 @@ func TestEscalationMarksWorkWhoseQueueHasNowhereToSendIt(t *testing.T) {
 		f.tenant, item.ID); n != 1 {
 		t.Fatalf("ESCALATE events = %d, want exactly 1", n)
 	}
+}
+
+func TestRecoverEscalatedWorkPreservesClockAndHistory(t *testing.T) {
+	f := newFixture(t)
+	grantRecoveryTarget := func(actor uuid.UUID) uuid.UUID {
+		membership := f.h.CreateMembership(f.tenant, actor)
+		var role uuid.UUID
+		ctx := context.Background()
+		if err := f.h.Admin.QueryRow(ctx, `INSERT INTO iam.role (tenant_id,code,name) VALUES ($1,$2,'Recovery target') RETURNING id`,
+			f.tenant, "RECOVERY_"+strings.ToUpper(actor.String()[24:])).Scan(&role); err != nil {
+			t.Fatal(err)
+		}
+		f.h.AdminExec(`INSERT INTO iam.role_permission (tenant_id,role_id,permission_code)
+			VALUES ($1,$2,'worklist.claim'),($1,$2,'worklist.read')`, f.tenant, role)
+		f.h.AdminExec(`INSERT INTO iam.access_grant (tenant_id,tenant_membership_id,role_id,scope_type,scope_id)
+			VALUES ($1,$2,$3,'WORK_QUEUE',$4)`, f.tenant, membership, role, f.lonelyQueue)
+		return membership
+	}
+	item := f.raise(t, f.lonelyQueue, "Recover an overdue review")
+	if _, err := f.svc.EscalateOverdue(context.Background(), time.Now().UTC().Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	escalated := f.get(t, item.ID)
+	if escalated.Status != domain.StatusEscalated {
+		t.Fatalf("status = %s", escalated.Status)
+	}
+	if _, err := f.svc.RecoverItem(context.Background(), f.rc(), item.ID, f.rivals[0], "SUPERVISOR_REVIEW", "", escalated.RowVersion-1); !errors.Is(err, application.ErrVersionMismatch) {
+		t.Fatalf("stale recovery = %v", err)
+	}
+	for _, actor := range []uuid.UUID{f.rivals[0], f.rivals[1]} {
+		if _, err := f.svc.RecoverItem(context.Background(), f.rc(), item.ID, actor, "SUPERVISOR_REVIEW", "", escalated.RowVersion); !errors.Is(err, application.ErrAssigneeIneligible) {
+			t.Fatalf("unqualified target %s = %v", actor, err)
+		}
+	}
+	revoked := grantRecoveryTarget(f.rivals[2])
+	f.h.AdminExec(`UPDATE iam.tenant_membership SET membership_status='REVOKED' WHERE tenant_id=$1 AND id=$2`, f.tenant, revoked)
+	if _, err := f.svc.RecoverItem(context.Background(), f.rc(), item.ID, f.rivals[2], "SUPERVISOR_REVIEW", "", escalated.RowVersion); !errors.Is(err, application.ErrAssigneeIneligible) {
+		t.Fatalf("revoked target = %v", err)
+	}
+	grantRecoveryTarget(f.rivals[0])
+	wrongQueue := f.rc()
+	wrongQueue.PermissionScopes[application.PermissionReassign] = []identity.Scope{{Type: application.ScopeWorkQueue, ID: uuid.NullUUID{UUID: f.reviewQueue, Valid: true}}}
+	if _, err := f.svc.RecoverItem(context.Background(), wrongQueue, item.ID, f.rivals[0], "SUPERVISOR_REVIEW", "", escalated.RowVersion); !errors.Is(err, identity.ErrPermissionDenied) {
+		t.Fatalf("unrelated reassign scope = %v", err)
+	}
+	wrongRequired := f.rc()
+	wrongRequired.PermissionScopes[application.PermissionRead] = []identity.Scope{{Type: application.ScopeWorkQueue, ID: uuid.NullUUID{UUID: f.reviewQueue, Valid: true}}}
+	if _, err := f.svc.RecoverItem(context.Background(), wrongRequired, item.ID, f.rivals[0], "SUPERVISOR_REVIEW", "", escalated.RowVersion); !errors.Is(err, identity.ErrPermissionDenied) {
+		t.Fatalf("unrelated queue read scope = %v", err)
+	}
+	revokedCaller, err := application.New(application.Deps{Pool: f.pool, Repo: workflowpg.New(),
+		RefreshContext: func(_ context.Context, original identity.RequestContext) (identity.RequestContext, error) {
+			original.Permissions = clonePermissions(original.Permissions)
+			delete(original.Permissions, application.PermissionReassign)
+			return original, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := revokedCaller.RecoverItem(context.Background(), f.rc(), item.ID, f.rivals[0], "SUPERVISOR_REVIEW", "", escalated.RowVersion); !errors.Is(err, identity.ErrPermissionDenied) {
+		t.Fatalf("revoked caller after lock = %v", err)
+	}
+	recovered, err := f.svc.RecoverItem(context.Background(), f.rc(), item.ID, f.rivals[0], "SUPERVISOR_REVIEW", "Investigated overdue task", escalated.RowVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.Status != domain.StatusClaimed || recovered.AssigneeActorID == nil || *recovered.AssigneeActorID != f.rivals[0] {
+		t.Fatalf("recovered = %+v", recovered)
+	}
+	if recovered.DueAt == nil || !recovered.DueAt.Equal(*escalated.DueAt) || recovered.EscalatedAt == nil || !recovered.EscalatedAt.Equal(*escalated.EscalatedAt) || recovered.QueueID != item.QueueID {
+		t.Fatalf("recovery changed clock, escalation marker, or queue: before=%+v after=%+v", escalated, recovered)
+	}
+	if _, err := f.svc.RecoverItem(context.Background(), f.rc(), item.ID, f.rivals[1], "SUPERVISOR_REVIEW", "", recovered.RowVersion); !errors.Is(err, application.ErrTransitionInvalid) {
+		t.Fatalf("repeat recovery = %v", err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM workflow.status_event WHERE tenant_id=$1 AND aggregate_id=$2 AND transition_code='RECOVER'`, f.tenant, item.ID); n != 1 {
+		t.Fatalf("recover events = %d", n)
+	}
+}
+
+func TestReconciliationAcknowledgementIsScopedAndDoesNotRewriteRun(t *testing.T) {
+	f := newFixture(t)
+	runID := uuid.New()
+	f.h.AdminExec(`INSERT INTO billing.reconciliation_run (tenant_id,id,scope,period_from,period_to,status,settled_total,open_total,difference,difference_count,differences)
+		VALUES ($1,$2,'TENANT','2026-06-14','2026-06-14','DIFFERENCES',125,125,125,1,'[{"reference":"SET-1"}]')`, f.tenant, runID)
+	item, err := f.svc.Raise(context.Background(), f.rc(), application.RaiseInput{
+		QueueID: f.lonelyQueue, AggregateType: "RECONCILIATION_RUN", AggregateID: runID, Title: "Reconciliation difference",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := f.svc.ClaimItem(context.Background(), f.rc(), item.ID, item.RowVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.CompleteItem(context.Background(), f.rc(), item.ID, "APPROVED", "", claimed.RowVersion); !errors.Is(err, application.ErrTransitionInvalid) {
+		t.Fatalf("generic completion bypass = %v", err)
+	}
+	if _, err := f.svc.EscalateOverdue(context.Background(), time.Now().UTC().Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	item = f.get(t, item.ID)
+	rc := f.rc()
+	rc.Permissions["report.read"] = struct{}{}
+	rc.Permissions["settlement.read"] = struct{}{}
+	rc.PermissionScopes = map[string][]identity.Scope{}
+	for _, permission := range []string{application.PermissionRead, application.PermissionReassign, "report.read", "settlement.read"} {
+		rc.PermissionScopes[permission] = []identity.Scope{{Type: "TENANT"}}
+	}
+	if _, err := f.svc.AcknowledgeReconciliation(context.Background(), rc, item.ID, "", "Reviewed", item.RowVersion); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("missing reason = %v", err)
+	}
+	providerScoped := rc
+	providerScoped.PermissionScopes = map[string][]identity.Scope{}
+	for permission, scopes := range rc.PermissionScopes {
+		providerScoped.PermissionScopes[permission] = append([]identity.Scope(nil), scopes...)
+	}
+	providerScoped.PermissionScopes["report.read"] = []identity.Scope{{Type: "ORGANIZATION", ID: uuid.NullUUID{UUID: uuid.New(), Valid: true}}}
+	if _, err := f.svc.AcknowledgeReconciliation(context.Background(), providerScoped, item.ID, "INVESTIGATED", "Reviewed", item.RowVersion); !errors.Is(err, identity.ErrPermissionDenied) {
+		t.Fatalf("provider-scoped acknowledgement = %v", err)
+	}
+	revokedCaller, err := application.New(application.Deps{Pool: f.pool, Repo: workflowpg.New(),
+		RefreshContext: func(_ context.Context, original identity.RequestContext) (identity.RequestContext, error) {
+			original.Permissions = clonePermissions(original.Permissions)
+			delete(original.Permissions, "settlement.read")
+			return original, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := revokedCaller.AcknowledgeReconciliation(context.Background(), rc, item.ID, "INVESTIGATED", "Reviewed", item.RowVersion); !errors.Is(err, identity.ErrPermissionDenied) {
+		t.Fatalf("revoked settlement grant after lock = %v", err)
+	}
+	if _, err := f.svc.AcknowledgeReconciliation(context.Background(), rc, item.ID, "INVESTIGATED", "Reviewed", item.RowVersion-1); !errors.Is(err, application.ErrVersionMismatch) {
+		t.Fatalf("stale acknowledgement = %v", err)
+	}
+	closed, err := f.svc.AcknowledgeReconciliation(context.Background(), rc, item.ID, "INVESTIGATED", "Reviewed bank reference", item.RowVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closed.Status != domain.StatusCompleted || closed.OutcomeCode == nil || *closed.OutcomeCode != "RECONCILIATION_ACKNOWLEDGED" {
+		t.Fatalf("closed = %+v", closed)
+	}
+	if _, err := f.svc.AcknowledgeReconciliation(context.Background(), rc, item.ID, "INVESTIGATED", "Again", closed.RowVersion); !errors.Is(err, application.ErrTransitionInvalid) {
+		t.Fatalf("repeat acknowledgement = %v", err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM workflow.status_event WHERE tenant_id=$1 AND aggregate_id=$2 AND transition_code='ACKNOWLEDGE_RECONCILIATION'`, f.tenant, item.ID); n != 1 {
+		t.Fatalf("acknowledgement events = %d", n)
+	}
+	var status, difference string
+	if err := f.h.Admin.QueryRow(context.Background(), `SELECT status,difference::text FROM billing.reconciliation_run WHERE tenant_id=$1 AND id=$2`, f.tenant, runID).Scan(&status, &difference); err != nil {
+		t.Fatal(err)
+	}
+	if status != "DIFFERENCES" || difference != "125.000000" {
+		t.Fatalf("historical run changed: %s %s", status, difference)
+	}
+}
+
+func clonePermissions(in map[string]struct{}) map[string]struct{} {
+	out := make(map[string]struct{}, len(in))
+	for code := range in {
+		out[code] = struct{}{}
+	}
+	return out
 }
 
 // TestEscalationLeavesWorkThatIsNotYetDue, and work with no clock at all.

@@ -291,12 +291,13 @@ type CreateAuthorizationRow struct {
 //
 // Three properties shape this file.
 //
-// The provider boundary is the same one the service request queries apply: `scope_ids` is
-// a nullable uuid[], NULL means the caller is tenant-wide and a non-null array binds it to
-// those organizations. An authorization has no provider column of its own, so the boundary
-// is read from the request it was granted against; it is applied in every read, including
-// the single-row ones, so a caller outside it finds no row and is answered 404 rather than
-// 403 — that such an authorization exists at all is somebody else's business.
+// The operation boundary is the same tenant/provider/person union used by service requests.
+// Authorization and child ownership comes from the approved parent request, never an
+// optional fulfilment provider profile. A zero scope denies, and predicates precede
+// child loads and pagination.
+//
+// A separate member-person cap binds even an accidentally broad constructed member
+// context; a zero UUID denies every row for a member without a valid binding.
 //
 // Quantities and amounts are read as `::text` and written as `::text::numeric`, so an
 // exact decimal never passes through a float in either direction (handbook section 3).
@@ -564,14 +565,20 @@ SELECT a.id, a.request_id, a.authorization_reference, a.valid_from, a.valid_to, 
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE a.tenant_id = $1
    AND a.id = $2
-   AND ($3::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY($3::uuid[]))
+   AND ($3::boolean
+        OR r.provider_tenant_organization_id = ANY($4::uuid[])
+        OR r.person_id = $5::uuid)
+   AND ($6::uuid IS NULL
+        OR r.person_id = $6::uuid)
 `
 
 type GetAuthorizationParams struct {
-	TenantID uuid.UUID
-	ID       uuid.UUID
-	ScopeIds []uuid.UUID
+	TenantID        uuid.UUID
+	ID              uuid.UUID
+	AllowTenant     bool
+	ScopeIds        []uuid.UUID
+	AllowedPersonID uuid.NullUUID
+	MemberPersonID  uuid.NullUUID
 }
 
 type GetAuthorizationRow struct {
@@ -593,7 +600,14 @@ type GetAuthorizationRow struct {
 }
 
 func (q *Queries) GetAuthorization(ctx context.Context, arg GetAuthorizationParams) (GetAuthorizationRow, error) {
-	row := q.db.QueryRow(ctx, getAuthorization, arg.TenantID, arg.ID, arg.ScopeIds)
+	row := q.db.QueryRow(ctx, getAuthorization,
+		arg.TenantID,
+		arg.ID,
+		arg.AllowTenant,
+		arg.ScopeIds,
+		arg.AllowedPersonID,
+		arg.MemberPersonID,
+	)
 	var i GetAuthorizationRow
 	err := row.Scan(
 		&i.ID,
@@ -684,14 +698,20 @@ SELECT f.id, f.fulfilment_reference, f.authorization_id, f.provider_profile_id, 
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE f.tenant_id = $1
    AND f.id = $2
-   AND ($3::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY($3::uuid[]))
+   AND ($3::boolean
+        OR r.provider_tenant_organization_id = ANY($4::uuid[])
+        OR r.person_id = $5::uuid)
+   AND ($6::uuid IS NULL
+        OR r.person_id = $6::uuid)
 `
 
 type GetFulfilmentParams struct {
-	TenantID uuid.UUID
-	ID       uuid.UUID
-	ScopeIds []uuid.UUID
+	TenantID        uuid.UUID
+	ID              uuid.UUID
+	AllowTenant     bool
+	ScopeIds        []uuid.UUID
+	AllowedPersonID uuid.NullUUID
+	MemberPersonID  uuid.NullUUID
 }
 
 type GetFulfilmentRow struct {
@@ -712,7 +732,14 @@ type GetFulfilmentRow struct {
 }
 
 func (q *Queries) GetFulfilment(ctx context.Context, arg GetFulfilmentParams) (GetFulfilmentRow, error) {
-	row := q.db.QueryRow(ctx, getFulfilment, arg.TenantID, arg.ID, arg.ScopeIds)
+	row := q.db.QueryRow(ctx, getFulfilment,
+		arg.TenantID,
+		arg.ID,
+		arg.AllowTenant,
+		arg.ScopeIds,
+		arg.AllowedPersonID,
+		arg.MemberPersonID,
+	)
 	var i GetFulfilmentRow
 	err := row.Scan(
 		&i.ID,
@@ -743,15 +770,21 @@ SELECT v.id, v.authorization_id, v.token_masked, v.valid_from, v.valid_to, v.sta
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE v.tenant_id = $1
    AND v.token_hash = $2
-   AND ($3::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY($3::uuid[]))
+   AND ($3::boolean
+        OR r.provider_tenant_organization_id = ANY($4::uuid[])
+        OR r.person_id = $5::uuid)
+   AND ($6::uuid IS NULL
+        OR r.person_id = $6::uuid)
    FOR UPDATE OF v
 `
 
 type GetVoucherByTokenHashParams struct {
-	TenantID  uuid.UUID
-	TokenHash []byte
-	ScopeIds  []uuid.UUID
+	TenantID        uuid.UUID
+	TokenHash       []byte
+	AllowTenant     bool
+	ScopeIds        []uuid.UUID
+	AllowedPersonID uuid.NullUUID
+	MemberPersonID  uuid.NullUUID
 }
 
 type GetVoucherByTokenHashRow struct {
@@ -771,7 +804,14 @@ type GetVoucherByTokenHashRow struct {
 // Redemption looks the voucher up by digest, never by the token itself, so the plaintext
 // never becomes a query parameter that a statement log could keep.
 func (q *Queries) GetVoucherByTokenHash(ctx context.Context, arg GetVoucherByTokenHashParams) (GetVoucherByTokenHashRow, error) {
-	row := q.db.QueryRow(ctx, getVoucherByTokenHash, arg.TenantID, arg.TokenHash, arg.ScopeIds)
+	row := q.db.QueryRow(ctx, getVoucherByTokenHash,
+		arg.TenantID,
+		arg.TokenHash,
+		arg.AllowTenant,
+		arg.ScopeIds,
+		arg.AllowedPersonID,
+		arg.MemberPersonID,
+	)
 	var i GetVoucherByTokenHashRow
 	err := row.Scan(
 		&i.ID,
@@ -864,26 +904,32 @@ SELECT a.id, a.request_id, a.authorization_reference, a.valid_from, a.valid_to, 
   JOIN service.service_request r
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE a.tenant_id = $1
-   AND ($2::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY($2::uuid[]))
-   AND ($3::text IS NULL OR a.status = $3::text)
-   AND ($4::uuid IS NULL OR a.request_id = $4::uuid)
-   AND ($5::uuid IS NULL OR r.person_id = $5::uuid)
-   AND ($6::uuid IS NULL
-        OR r.provider_tenant_organization_id = $6::uuid)
-   AND ($7::timestamptz IS NULL
-        OR a.valid_to >= $7::timestamptz)
-   AND ($8::timestamptz IS NULL
-        OR a.valid_from <= $8::timestamptz)
-   AND ($9::timestamptz IS NULL
-        OR (a.created_at, a.id) < ($9::timestamptz, $10::uuid))
+   AND ($2::boolean
+        OR r.provider_tenant_organization_id = ANY($3::uuid[])
+        OR r.person_id = $4::uuid)
+   AND ($5::uuid IS NULL
+        OR r.person_id = $5::uuid)
+   AND ($6::text IS NULL OR a.status = $6::text)
+   AND ($7::uuid IS NULL OR a.request_id = $7::uuid)
+   AND ($8::uuid IS NULL OR r.person_id = $8::uuid)
+   AND ($9::uuid IS NULL
+        OR r.provider_tenant_organization_id = $9::uuid)
+   AND ($10::timestamptz IS NULL
+        OR a.valid_to >= $10::timestamptz)
+   AND ($11::timestamptz IS NULL
+        OR a.valid_from <= $11::timestamptz)
+   AND ($12::timestamptz IS NULL
+        OR (a.created_at, a.id) < ($12::timestamptz, $13::uuid))
  ORDER BY a.created_at DESC, a.id DESC
- LIMIT $11
+ LIMIT $14
 `
 
 type ListAuthorizationsParams struct {
 	TenantID        uuid.UUID
+	AllowTenant     bool
 	ScopeIds        []uuid.UUID
+	AllowedPersonID uuid.NullUUID
+	MemberPersonID  uuid.NullUUID
 	Status          *string
 	RequestID       uuid.NullUUID
 	PersonID        uuid.NullUUID
@@ -918,7 +964,10 @@ type ListAuthorizationsRow struct {
 func (q *Queries) ListAuthorizations(ctx context.Context, arg ListAuthorizationsParams) ([]ListAuthorizationsRow, error) {
 	rows, err := q.db.Query(ctx, listAuthorizations,
 		arg.TenantID,
+		arg.AllowTenant,
 		arg.ScopeIds,
+		arg.AllowedPersonID,
+		arg.MemberPersonID,
 		arg.Status,
 		arg.RequestID,
 		arg.PersonID,
@@ -1128,26 +1177,32 @@ SELECT f.id, f.fulfilment_reference, f.authorization_id, f.provider_profile_id, 
   JOIN service.service_request r
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE f.tenant_id = $1
-   AND ($2::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY($2::uuid[]))
-   AND ($3::text IS NULL OR f.status = $3::text)
-   AND ($4::uuid IS NULL
-        OR f.authorization_id = $4::uuid)
+   AND ($2::boolean
+        OR r.provider_tenant_organization_id = ANY($3::uuid[])
+        OR r.person_id = $4::uuid)
    AND ($5::uuid IS NULL
-        OR f.provider_profile_id = $5::uuid)
-   AND ($6::timestamptz IS NULL
-        OR f.performed_at >= $6::timestamptz)
-   AND ($7::timestamptz IS NULL
-        OR f.performed_at <= $7::timestamptz)
-   AND ($8::timestamptz IS NULL
-        OR (f.created_at, f.id) < ($8::timestamptz, $9::uuid))
+        OR r.person_id = $5::uuid)
+   AND ($6::text IS NULL OR f.status = $6::text)
+   AND ($7::uuid IS NULL
+        OR f.authorization_id = $7::uuid)
+   AND ($8::uuid IS NULL
+        OR f.provider_profile_id = $8::uuid)
+   AND ($9::timestamptz IS NULL
+        OR f.performed_at >= $9::timestamptz)
+   AND ($10::timestamptz IS NULL
+        OR f.performed_at <= $10::timestamptz)
+   AND ($11::timestamptz IS NULL
+        OR (f.created_at, f.id) < ($11::timestamptz, $12::uuid))
  ORDER BY f.created_at DESC, f.id DESC
- LIMIT $10
+ LIMIT $13
 `
 
 type ListFulfilmentsParams struct {
 	TenantID          uuid.UUID
+	AllowTenant       bool
 	ScopeIds          []uuid.UUID
+	AllowedPersonID   uuid.NullUUID
+	MemberPersonID    uuid.NullUUID
 	Status            *string
 	AuthorizationID   uuid.NullUUID
 	ProviderProfileID uuid.NullUUID
@@ -1178,7 +1233,10 @@ type ListFulfilmentsRow struct {
 func (q *Queries) ListFulfilments(ctx context.Context, arg ListFulfilmentsParams) ([]ListFulfilmentsRow, error) {
 	rows, err := q.db.Query(ctx, listFulfilments,
 		arg.TenantID,
+		arg.AllowTenant,
 		arg.ScopeIds,
+		arg.AllowedPersonID,
+		arg.MemberPersonID,
 		arg.Status,
 		arg.AuthorizationID,
 		arg.ProviderProfileID,
@@ -1291,15 +1349,21 @@ SELECT a.id, a.request_id, a.authorization_reference, a.valid_from, a.valid_to, 
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE a.tenant_id = $1
    AND a.id = $2
-   AND ($3::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY($3::uuid[]))
+   AND ($3::boolean
+        OR r.provider_tenant_organization_id = ANY($4::uuid[])
+        OR r.person_id = $5::uuid)
+   AND ($6::uuid IS NULL
+        OR r.person_id = $6::uuid)
    FOR UPDATE OF a
 `
 
 type LockAuthorizationParams struct {
-	TenantID uuid.UUID
-	ID       uuid.UUID
-	ScopeIds []uuid.UUID
+	TenantID        uuid.UUID
+	ID              uuid.UUID
+	AllowTenant     bool
+	ScopeIds        []uuid.UUID
+	AllowedPersonID uuid.NullUUID
+	MemberPersonID  uuid.NullUUID
 }
 
 type LockAuthorizationRow struct {
@@ -1324,7 +1388,14 @@ type LockAuthorizationRow struct {
 // of racing each other into two different outcomes. Only the authorization row is locked:
 // the request it points at is read here, never written.
 func (q *Queries) LockAuthorization(ctx context.Context, arg LockAuthorizationParams) (LockAuthorizationRow, error) {
-	row := q.db.QueryRow(ctx, lockAuthorization, arg.TenantID, arg.ID, arg.ScopeIds)
+	row := q.db.QueryRow(ctx, lockAuthorization,
+		arg.TenantID,
+		arg.ID,
+		arg.AllowTenant,
+		arg.ScopeIds,
+		arg.AllowedPersonID,
+		arg.MemberPersonID,
+	)
 	var i LockAuthorizationRow
 	err := row.Scan(
 		&i.ID,
@@ -1426,15 +1497,21 @@ SELECT f.id, f.fulfilment_reference, f.authorization_id, f.provider_profile_id, 
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE f.tenant_id = $1
    AND f.id = $2
-   AND ($3::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY($3::uuid[]))
+   AND ($3::boolean
+        OR r.provider_tenant_organization_id = ANY($4::uuid[])
+        OR r.person_id = $5::uuid)
+   AND ($6::uuid IS NULL
+        OR r.person_id = $6::uuid)
    FOR UPDATE OF f
 `
 
 type LockFulfilmentParams struct {
-	TenantID uuid.UUID
-	ID       uuid.UUID
-	ScopeIds []uuid.UUID
+	TenantID        uuid.UUID
+	ID              uuid.UUID
+	AllowTenant     bool
+	ScopeIds        []uuid.UUID
+	AllowedPersonID uuid.NullUUID
+	MemberPersonID  uuid.NullUUID
 }
 
 type LockFulfilmentRow struct {
@@ -1455,7 +1532,14 @@ type LockFulfilmentRow struct {
 }
 
 func (q *Queries) LockFulfilment(ctx context.Context, arg LockFulfilmentParams) (LockFulfilmentRow, error) {
-	row := q.db.QueryRow(ctx, lockFulfilment, arg.TenantID, arg.ID, arg.ScopeIds)
+	row := q.db.QueryRow(ctx, lockFulfilment,
+		arg.TenantID,
+		arg.ID,
+		arg.AllowTenant,
+		arg.ScopeIds,
+		arg.AllowedPersonID,
+		arg.MemberPersonID,
+	)
 	var i LockFulfilmentRow
 	err := row.Scan(
 		&i.ID,

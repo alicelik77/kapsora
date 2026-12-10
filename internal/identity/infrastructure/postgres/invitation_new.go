@@ -34,6 +34,20 @@ func (r *InvitationRepository) InspectNewInvitation(ctx context.Context, proof a
 			return application.ErrInvitationUnavailable
 		}
 		out = application.InspectedInvitation{TenantDisplayName: row.DisplayName, Status: "PENDING", ExpiresAt: row.ExpiresAt}
+		if row.Purpose == "MEMBER" {
+			if !row.MemberPersonID.Valid {
+				return application.ErrInvitationUnavailable
+			}
+			var first, last string
+			if err := tx.QueryRow(ctx, `SELECT first_name,last_name FROM party.person WHERE tenant_id=$1 AND id=$2 AND status='ACTIVE'`, proof.TenantID, row.MemberPersonID.UUID).Scan(&first, &last); err != nil {
+				return application.ErrInvitationUnavailable
+			}
+			out.Purpose = "MEMBER"
+			firstInitial, lastInitial := []rune(first), []rune(last)
+			if len(firstInitial) > 0 && len(lastInitial) > 0 {
+				out.PersonConfirmation = string(firstInitial[0]) + "*** " + string(lastInitial[0]) + "***"
+			}
+		}
 		return nil
 	})
 	return out, err
@@ -96,6 +110,11 @@ func (r *InvitationRepository) AcceptNewInvitation(ctx context.Context, proof ap
 		if err != nil {
 			return err
 		}
+		if row.Purpose == "MEMBER" {
+			if err := grantMemberInvitationTx(ctx, tx, proof.TenantID, row.MemberPersonID, row.MakerActorID, row.MakerMembershipID, row.CheckerActorID, row.CheckerMembershipID, memberID); err != nil {
+				return err
+			}
+		}
 		fingerprint, err := r.index.TenantIndex(ctx, proof.TenantID, crypto.PurposeInvitationCommand, fingerprintInput)
 		if err != nil {
 			return err
@@ -113,7 +132,7 @@ func (r *InvitationRepository) AcceptNewInvitation(ctx context.Context, proof ap
 			return application.ErrInvitationUnavailable
 		}
 		out = application.AcceptedNewInvitation{AcceptedInvitation: application.AcceptedInvitation{
-			TenantID: proof.TenantID, TenantDisplayName: row.DisplayName, MembershipID: memberID, AccessPending: true,
+			TenantID: proof.TenantID, TenantDisplayName: row.DisplayName, MembershipID: memberID, AccessPending: row.Purpose != "MEMBER",
 		}, LoginHandle: handle, RecoveryExpiresAt: terminalAt.Add(24 * time.Hour)}
 		return r.audit.Record(ctx, tx, audit.Event{TenantID: uuid.NullUUID{UUID: proof.TenantID, Valid: true},
 			ActorID: uuid.NullUUID{UUID: actorID, Valid: true}, Category: audit.CategoryAdmin,
@@ -247,6 +266,17 @@ func (r *InvitationRepository) recoverAcceptedNew(ctx context.Context, tx pgx.Tx
 	pending, err := invitationAccessPending(ctx, tx, proof.TenantID, row.AcceptedMembershipID.UUID)
 	if err != nil {
 		return application.AcceptedNewInvitation{}, nil, err
+	}
+	if row.Purpose == "MEMBER" {
+		var valid bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM iam.access_grant g JOIN iam.role role ON role.tenant_id=g.tenant_id AND role.id=g.role_id WHERE g.tenant_id=$1 AND g.tenant_membership_id=$2 AND g.scope_type='PERSON' AND g.scope_id=$3 AND role.code='MEMBER')`, proof.TenantID, row.AcceptedMembershipID.UUID, row.MemberPersonID.UUID).Scan(&valid)
+		if err != nil {
+			return application.AcceptedNewInvitation{}, nil, err
+		}
+		if !valid {
+			return application.AcceptedNewInvitation{}, application.ErrInvitationUnavailable, nil
+		}
+		pending = false
 	}
 	return application.AcceptedNewInvitation{AcceptedInvitation: application.AcceptedInvitation{
 		TenantID: proof.TenantID, TenantDisplayName: row.DisplayName,

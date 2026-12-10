@@ -576,6 +576,45 @@ func (q *Queries) ListGrantsForMembership(ctx context.Context, arg ListGrantsFor
 	return items, nil
 }
 
+const listLocalPolicyRoleCurrentTenantGrants = `-- name: ListLocalPolicyRoleCurrentTenantGrants :many
+SELECT g.id, m.actor_id, g.scope_type FROM iam.access_grant g
+JOIN iam.tenant_membership m ON m.tenant_id = g.tenant_id AND m.id = g.tenant_membership_id
+WHERE g.tenant_id = $1 AND g.role_id = $2
+  AND g.valid_period @> clock_timestamp()
+ORDER BY g.id
+`
+
+type ListLocalPolicyRoleCurrentTenantGrantsParams struct {
+	TenantID uuid.UUID
+	RoleID   uuid.UUID
+}
+
+type ListLocalPolicyRoleCurrentTenantGrantsRow struct {
+	ID        uuid.UUID
+	ActorID   uuid.UUID
+	ScopeType string
+}
+
+func (q *Queries) ListLocalPolicyRoleCurrentTenantGrants(ctx context.Context, arg ListLocalPolicyRoleCurrentTenantGrantsParams) ([]ListLocalPolicyRoleCurrentTenantGrantsRow, error) {
+	rows, err := q.db.Query(ctx, listLocalPolicyRoleCurrentTenantGrants, arg.TenantID, arg.RoleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLocalPolicyRoleCurrentTenantGrantsRow
+	for rows.Next() {
+		var i ListLocalPolicyRoleCurrentTenantGrantsRow
+		if err := rows.Scan(&i.ID, &i.ActorID, &i.ScopeType); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMembershipsForActor = `-- name: ListMembershipsForActor :many
 SELECT m.id, m.tenant_id, t.code, t.display_name, t.status, t.default_locale, t.default_time_zone, a.actor_type
   FROM iam.tenant_membership m
@@ -781,6 +820,29 @@ func (q *Queries) ListTenantUsers(ctx context.Context, arg ListTenantUsersParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockLocalPolicyOperatorMembership = `-- name: LockLocalPolicyOperatorMembership :one
+SELECT m.id FROM iam.tenant_membership m
+JOIN iam.actor a ON a.id = m.actor_id
+JOIN platform.tenant t ON t.id = m.tenant_id
+WHERE m.tenant_id = $1 AND m.actor_id = $2
+  AND t.status = 'ACTIVE' AND a.status = 'ACTIVE' AND a.actor_type = 'HUMAN'
+  AND m.membership_status = 'ACTIVE' AND m.valid_period @> CURRENT_DATE
+ORDER BY m.created_at DESC LIMIT 1
+FOR UPDATE OF m FOR SHARE OF a, t
+`
+
+type LockLocalPolicyOperatorMembershipParams struct {
+	TenantID uuid.UUID
+	ActorID  uuid.UUID
+}
+
+func (q *Queries) LockLocalPolicyOperatorMembership(ctx context.Context, arg LockLocalPolicyOperatorMembershipParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockLocalPolicyOperatorMembership, arg.TenantID, arg.ActorID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const lockTenantForUserManagement = `-- name: LockTenantForUserManagement :one

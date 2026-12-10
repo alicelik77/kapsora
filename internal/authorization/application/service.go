@@ -76,6 +76,8 @@ type AuthorizationView struct {
 	Authorization AuthorizationRecord
 	Items         []AuthorizationItemRecord
 	Vouchers      []VoucherRecord
+	// ReceiptOwnership is captured with the command result in the same transaction.
+	ReceiptOwnership ReceiptOwnership
 }
 
 // AuthorizationPage is one keyset page of authorizations.
@@ -88,6 +90,9 @@ type AuthorizationPage struct {
 type FulfilmentView struct {
 	Fulfilment FulfilmentRecord
 	Items      []FulfilmentItemRecord
+	// RedeemedVoucherID is private command provenance, never part of the HTTP view.
+	RedeemedVoucherID uuid.UUID
+	ReceiptOwnership  ReceiptOwnership
 }
 
 // FulfilmentPage is one keyset page of fulfilments.
@@ -180,7 +185,20 @@ func (s *Service) reloadAuthorization(ctx context.Context, tx pgx.Tx, tenantID, 
 	if err != nil {
 		return AuthorizationView{}, err
 	}
-	return s.loadAuthorization(ctx, tx, tenantID, record)
+	request, err := s.repo.GetRequest(ctx, tx, tenantID, record.RequestID, scope)
+	if err != nil {
+		return AuthorizationView{}, err
+	}
+	view, err := s.loadAuthorization(ctx, tx, tenantID, record)
+	if err != nil {
+		return AuthorizationView{}, err
+	}
+	view.ReceiptOwnership = ReceiptOwnership{
+		ResourceID: record.ID, RequestID: request.ID, AuthorizationID: record.ID,
+		PersonID: request.PersonID, ProviderOrganizationID: request.ProviderOrganizationID,
+		RequestStatus: request.Status,
+	}
+	return view, nil
 }
 
 func (s *Service) loadFulfilment(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
@@ -200,7 +218,24 @@ func (s *Service) reloadFulfilment(ctx context.Context, tx pgx.Tx, tenantID, id 
 	if err != nil {
 		return FulfilmentView{}, err
 	}
-	return s.loadFulfilment(ctx, tx, tenantID, record)
+	authorization, err := s.repo.GetAuthorization(ctx, tx, tenantID, record.AuthorizationID, scope)
+	if err != nil {
+		return FulfilmentView{}, err
+	}
+	request, err := s.repo.GetRequest(ctx, tx, tenantID, authorization.RequestID, scope)
+	if err != nil {
+		return FulfilmentView{}, err
+	}
+	view, err := s.loadFulfilment(ctx, tx, tenantID, record)
+	if err != nil {
+		return FulfilmentView{}, err
+	}
+	view.ReceiptOwnership = ReceiptOwnership{
+		ResourceID: record.ID, RequestID: request.ID, AuthorizationID: authorization.ID,
+		PersonID: request.PersonID, ProviderOrganizationID: request.ProviderOrganizationID,
+		RequestStatus: request.Status,
+	}
+	return view, nil
 }
 
 // record writes one business audit row. The detail is ids, codes, counts and exact

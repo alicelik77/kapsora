@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/celikbros/kapsora/internal/audit"
 	"github.com/celikbros/kapsora/internal/health/domain"
+	healthfinancepolicyapp "github.com/celikbros/kapsora/internal/healthfinancepolicy/application"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/db"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
@@ -30,13 +32,16 @@ type Service struct {
 	// produces. A process wired with none of them serves the case and the report and answers
 	// every stay endpoint with a refusal, which is the honest behaviour of a deployment that
 	// has not been given them.
-	stayRepo       StayRepository
-	requests       RequestPort
-	authorizations AuthorizationPort
-	audit          audit.Recorder
-	cursors        *httpx.CursorCodec
-	logger         *slog.Logger
-	now            func() time.Time
+	stayRepo                 StayRepository
+	requests                 RequestPort
+	authorizations           AuthorizationPort
+	admissionObserver        healthfinancepolicyapp.AdmissionObserver
+	admissionPolicy          healthfinancepolicyapp.AdmissionPolicyResolver
+	admissionConfigAuthority AdmissionConfigAuthority
+	audit                    audit.Recorder
+	cursors                  *httpx.CursorCodec
+	logger                   *slog.Logger
+	now                      func() time.Time
 }
 
 // Deps are the collaborators of the service.
@@ -70,7 +75,13 @@ type Deps struct {
 	// says so rather than writing half an admission.
 	Requests       RequestPort
 	Authorizations AuthorizationPort
-	Logger         *slog.Logger
+	// AdmissionObserver records a read-only comparison of proposed health policy at creation.
+	AdmissionObserver healthfinancepolicyapp.AdmissionObserver
+	// AdmissionPolicy is consulted before the legacy date gate. A nil resolver is
+	// retained for processes and tests that have not installed the runtime.
+	AdmissionPolicy          healthfinancepolicyapp.AdmissionPolicyResolver
+	AdmissionConfigAuthority AdmissionConfigAuthority
+	Logger                   *slog.Logger
 	// Now defaults to time.Now; tests pin it so a close is deterministic.
 	Now func() time.Time
 }
@@ -109,7 +120,9 @@ func New(d Deps) (*Service, error) {
 		pool: d.Pool, repo: d.Repo, reports: d.Reports, workItems: d.WorkItems,
 		stays: d.Stays, stayRepo: d.StayRepo, requests: d.Requests,
 		authorizations: d.Authorizations, audit: d.Audit, cursors: d.Cursors,
-		logger: d.Logger, now: d.Now,
+		admissionObserver: d.AdmissionObserver, admissionPolicy: d.AdmissionPolicy,
+		admissionConfigAuthority: d.AdmissionConfigAuthority,
+		logger:                   d.Logger, now: d.Now,
 	}, nil
 }
 
@@ -155,6 +168,14 @@ func (s *Service) validateAccess(ctx context.Context, tx pgx.Tx, req AccessReque
 	return nil
 }
 
+// ValidateStoredReceiptPurpose applies the same reference-data check as a
+// sensitive read, without re-reading the resource or recording another access.
+func (s *Service) ValidateStoredReceiptPurpose(ctx context.Context, rc identity.RequestContext, req AccessRequest) error {
+	return s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
+		return s.validateAccess(ctx, tx, req)
+	})
+}
+
 // recordAccess writes the audit.access_event a clinical read owes. It is called for the
 // clinical projection and for a refused sensitive read, and never for the financial
 // projection: that projection carries nothing clinical, so there is no clinical access to
@@ -190,7 +211,7 @@ func (s *Service) recordDenial(ctx context.Context, rc identity.RequestContext,
 		// The caller is being refused either way; losing the record of it is worth a log
 		// line rather than a different answer, which would tell the caller the write
 		// happened at all.
-		s.logger.Error("health: could not record a denied clinical access", "error", err)
+		s.logger.Error("health: could not record a denied clinical access", "request_id", httpx.RequestIDFrom(ctx), "error_type", fmt.Sprintf("%T", err))
 	}
 }
 

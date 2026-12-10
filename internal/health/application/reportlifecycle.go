@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	notificationapp "github.com/celikbros/kapsora/internal/notification/application"
 	notificationdomain "github.com/celikbros/kapsora/internal/notification/domain"
 	"github.com/celikbros/kapsora/internal/platform/db"
+	workflowapp "github.com/celikbros/kapsora/internal/workflow/application"
 )
 
 // ReportExpireBatchSize is how many reports one pass of the expiry job takes per tenant.
@@ -72,7 +74,7 @@ func (s *Service) SubmitReport(ctx context.Context, rc identity.RequestContext, 
 		}); err != nil {
 			return err
 		}
-		out, err = s.reloadReport(ctx, tx, rc, id)
+		out, err = s.reloadReport(ctx, tx, rc, id, PermissionReportManage)
 		return err
 	})
 	if err != nil {
@@ -111,7 +113,7 @@ func (s *Service) StartReview(ctx context.Context, rc identity.RequestContext, i
 		if err := s.recordReport(ctx, tx, rc, "medical_report.start_review", current, nil); err != nil {
 			return err
 		}
-		out, err = s.reloadReport(ctx, tx, rc, id)
+		out, err = s.reloadReport(ctx, tx, rc, id, PermissionReportReview)
 		return err
 	})
 	if err != nil {
@@ -191,6 +193,10 @@ func (s *Service) decideReport(ctx context.Context, rc identity.RequestContext, 
 		if reject {
 			status = domain.ReportStatusRejected
 		}
+		if err := s.workItems.Complete(ctx, tx, rc.TenantID, domain.AggregateMedicalReport,
+			id, status, actorPtr(rc.Principal.ActorID)); err != nil {
+			return err
+		}
 		detail := map[string]any{"decision": status, "superseded": superseded}
 		if reject {
 			// The reason code, never the comment: the comment is clinical text and an
@@ -203,7 +209,7 @@ func (s *Service) decideReport(ctx context.Context, rc identity.RequestContext, 
 		if err := s.notifyReportDecided(ctx, tx, rc, current, status, now); err != nil {
 			return err
 		}
-		out, err = s.reloadReport(ctx, tx, rc, id)
+		out, err = s.reloadReport(ctx, tx, rc, id, PermissionReportReview)
 		return err
 	})
 	if err != nil {
@@ -255,10 +261,14 @@ func (s *Service) CancelReport(ctx context.Context, rc identity.RequestContext, 
 			actorPtr(rc.Principal.ActorID), expected); err != nil {
 			return err
 		}
+		if err := s.workItems.Complete(ctx, tx, rc.TenantID, domain.AggregateMedicalReport,
+			id, domain.ReportStatusCancelled, actorPtr(rc.Principal.ActorID)); err != nil {
+			return err
+		}
 		if err := s.recordReport(ctx, tx, rc, "medical_report.cancel", current, nil); err != nil {
 			return err
 		}
-		out, err = s.reloadReport(ctx, tx, rc, id)
+		out, err = s.reloadReport(ctx, tx, rc, id, PermissionReportManage)
 		return err
 	})
 	if err != nil {
@@ -278,7 +288,17 @@ func (s *Service) CancelReport(ctx context.Context, rc identity.RequestContext, 
 func (s *Service) lockForCommand(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 	id uuid.UUID, command string, expected int64,
 ) (ReportRecord, error) {
-	current, err := s.reports.LockReport(ctx, tx, rc.TenantID, id, scopeOf(rc))
+	var permission string
+	switch command {
+	case domain.ReportCommandSubmit, domain.ReportCommandCancel:
+		permission = PermissionReportManage
+	case domain.ReportCommandStartReview, domain.ReportCommandApprove, domain.ReportCommandReject:
+		permission = PermissionReportReview
+	default:
+		return ReportRecord{}, ErrReportTransitionInvalid
+	}
+	current, err := s.reports.LockReport(ctx, tx, rc.TenantID, id,
+		healthPermissionScopeFor(rc, permission))
 	if err != nil {
 		return ReportRecord{}, err
 	}
@@ -364,8 +384,15 @@ func (s *Service) WorkItemClaimed(ctx context.Context, tx pgx.Tx, rc identity.Re
 	// Claiming from the worklist starts the same review as StartReview. Apply the
 	// same own-file boundary before moving the report. Returning an error also rolls
 	// back the caller's work-item claim, status event and audit record.
-	current, err := s.reports.GetReport(ctx, tx, rc.TenantID, aggregateID, scopeOf(rc))
+	current, err := s.reports.GetReport(ctx, tx, rc.TenantID, aggregateID,
+		healthPermissionScopeFor(rc, PermissionReportReview))
 	if err != nil {
+		if errors.Is(err, ErrReportNotFound) {
+			// The work-item boundary must hide a report outside this reviewer's
+			// provider grant just as it hides a missing item. The caller rolls its
+			// claim, event and audit back with this error.
+			return workflowapp.ErrWorkItemNotFound
+		}
 		return err
 	}
 	if err := identity.RefuseOwnFile(rc, current.PersonID); err != nil {

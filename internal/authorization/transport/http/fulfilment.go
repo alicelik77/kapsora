@@ -58,7 +58,7 @@ func (h *Handler) CreateFulfilment(w http.ResponseWriter, r *http.Request) {
 		LocationID: body.LocationId, PractitionerID: body.PractitionerId,
 		PerformedAt: body.PerformedAt, Items: fulfilmentItems(body.Items),
 	})
-	h.answerFulfilment(w, r, view, err, http.StatusCreated)
+	h.answerFulfilment(w, r, view, err, http.StatusCreated, "fulfilment.create")
 }
 
 // GetFulfilment implements getFulfilment.
@@ -72,7 +72,7 @@ func (h *Handler) GetFulfilment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.svc.GetFulfilment(r.Context(), rc, id)
-	h.answerFulfilment(w, r, view, err, http.StatusOK)
+	h.answerFulfilment(w, r, view, err, http.StatusOK, "")
 }
 
 // CompleteFulfilment implements completeFulfilment. It carries no body: what is consumed
@@ -92,7 +92,7 @@ func (h *Handler) CompleteFulfilment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.svc.CompleteFulfilment(r.Context(), rc, id, expected)
-	h.answerFulfilment(w, r, view, err, http.StatusOK)
+	h.answerFulfilment(w, r, view, err, http.StatusOK, "fulfilment.complete")
 }
 
 // CancelFulfilment implements cancelFulfilment.
@@ -116,15 +116,18 @@ func (h *Handler) CancelFulfilment(w http.ResponseWriter, r *http.Request) {
 	view, err := h.svc.CancelFulfilment(r.Context(), rc, id, application.ReasonInput{
 		ReasonCode: body.ReasonCode, ReasonText: body.ReasonText, ExpectedVersion: expected,
 	})
-	h.answerFulfilment(w, r, view, err, http.StatusOK)
+	h.answerFulfilment(w, r, view, err, http.StatusOK, "fulfilment.cancel")
 }
 
 func (h *Handler) answerFulfilment(w http.ResponseWriter, r *http.Request,
-	view application.FulfilmentView, err error, status int,
+	view application.FulfilmentView, err error, status int, command string,
 ) {
 	if err != nil {
 		h.writeError(w, r, err)
 		return
+	}
+	if command != "" {
+		h.recordFulfilmentReceipt(r, view, command)
 	}
 	w.Header().Set("ETag", etag(view.Fulfilment.RowVersion))
 	writeJSON(w, status, fulfilmentView(view))

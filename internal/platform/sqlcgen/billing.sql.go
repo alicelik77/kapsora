@@ -514,11 +514,15 @@ SELECT b.id, b.reference, b.provider_organization_id, b.payer_organization_id, b
        trim_scale(b.returned_total)::text AS returned_total,
        trim_scale(b.rejected_total)::text AS rejected_total,
        b.created_at, b.row_version,
-       o.display_name AS provider_name
+       o.display_name AS provider_name,
+       payer_org.display_name AS payer_name
   FROM billing.batch b
   JOIN directory.tenant_organization t
     ON t.tenant_id = b.tenant_id AND t.id = b.provider_organization_id
   JOIN directory.organization o ON o.id = t.organization_id
+  LEFT JOIN directory.tenant_organization payer_rel
+    ON payer_rel.tenant_id = b.tenant_id AND payer_rel.id = b.payer_organization_id
+  LEFT JOIN directory.organization payer_org ON payer_org.id = payer_rel.organization_id
  WHERE b.tenant_id = $1
    AND b.id = $2
    AND (cardinality($3::uuid[]) = 0
@@ -554,6 +558,7 @@ type GetBatchRow struct {
 	CreatedAt              time.Time
 	RowVersion             int64
 	ProviderName           string
+	PayerName              *string
 }
 
 // One batch, bounded by the caller's provider scope, exactly as GetInvoice is: an empty scope
@@ -585,6 +590,7 @@ func (q *Queries) GetBatch(ctx context.Context, arg GetBatchParams) (GetBatchRow
 		&i.CreatedAt,
 		&i.RowVersion,
 		&i.ProviderName,
+		&i.PayerName,
 	)
 	return i, err
 }
@@ -598,11 +604,15 @@ SELECT i.id, i.provider_organization_id, i.payer_organization_id, i.source, i.ed
        COALESCE(trim_scale(i.vat_rate)::text, '')::text AS vat_rate,
        i.domain_code, i.status, i.supersedes_invoice_id, i.superseded_by_invoice_id,
        i.submitted_at, i.document_id, i.batch_id, i.notes, i.created_at, i.row_version,
-       o.display_name AS provider_name
+       o.display_name AS provider_name,
+       payer_org.display_name AS payer_name
   FROM billing.invoice i
   JOIN directory.tenant_organization t
     ON t.tenant_id = i.tenant_id AND t.id = i.provider_organization_id
   JOIN directory.organization o ON o.id = t.organization_id
+  LEFT JOIN directory.tenant_organization payer_rel
+    ON payer_rel.tenant_id = i.tenant_id AND payer_rel.id = i.payer_organization_id
+  LEFT JOIN directory.organization payer_org ON payer_org.id = payer_rel.organization_id
  WHERE i.tenant_id = $1
    AND i.id = $2
    AND (cardinality($3::uuid[]) = 0
@@ -640,6 +650,7 @@ type GetInvoiceRow struct {
 	CreatedAt              time.Time
 	RowVersion             int64
 	ProviderName           string
+	PayerName              *string
 }
 
 // One invoice, bounded by the caller's provider scope. An empty scope array means "no
@@ -673,6 +684,7 @@ func (q *Queries) GetInvoice(ctx context.Context, arg GetInvoiceParams) (GetInvo
 		&i.CreatedAt,
 		&i.RowVersion,
 		&i.ProviderName,
+		&i.PayerName,
 	)
 	return i, err
 }
@@ -814,6 +826,56 @@ func (q *Queries) ListBatchCandidateInvoices(ctx context.Context, arg ListBatchC
 	return items, nil
 }
 
+const listBatchCreators = `-- name: ListBatchCreators :many
+SELECT DISTINCT a.id AS actor_id,a.display_name
+  FROM billing.batch b JOIN iam.actor a ON a.id=b.created_by
+ WHERE b.tenant_id=$1
+   AND (cardinality($2::uuid[])=0 OR b.provider_organization_id=ANY($2::uuid[]))
+   AND ($3::text='' OR a.id::text=$3::text
+        OR strpos(lower(a.display_name),lower($3::text))>0)
+ ORDER BY a.display_name,a.id
+ OFFSET $4::int LIMIT $5::int
+`
+
+type ListBatchCreatorsParams struct {
+	TenantID        uuid.UUID
+	ScopeIds        []uuid.UUID
+	CreatorQ        string
+	CreatorOffset   int32
+	CreatorPageSize int32
+}
+
+type ListBatchCreatorsRow struct {
+	ActorID     uuid.UUID
+	DisplayName string
+}
+
+func (q *Queries) ListBatchCreators(ctx context.Context, arg ListBatchCreatorsParams) ([]ListBatchCreatorsRow, error) {
+	rows, err := q.db.Query(ctx, listBatchCreators,
+		arg.TenantID,
+		arg.ScopeIds,
+		arg.CreatorQ,
+		arg.CreatorOffset,
+		arg.CreatorPageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBatchCreatorsRow
+	for rows.Next() {
+		var i ListBatchCreatorsRow
+		if err := rows.Scan(&i.ActorID, &i.DisplayName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBatchInvoices = `-- name: ListBatchInvoices :many
 SELECT bi.id, bi.invoice_id,
        trim_scale(bi.submitted_amount)::text AS submitted_amount,
@@ -907,11 +969,15 @@ SELECT b.id, b.reference, b.provider_organization_id, b.payer_organization_id, b
        trim_scale(b.returned_total)::text AS returned_total,
        trim_scale(b.rejected_total)::text AS rejected_total,
        b.created_at, b.row_version,
-       o.display_name AS provider_name
+       o.display_name AS provider_name,
+       payer_org.display_name AS payer_name
   FROM billing.batch b
   JOIN directory.tenant_organization t
     ON t.tenant_id = b.tenant_id AND t.id = b.provider_organization_id
   JOIN directory.organization o ON o.id = t.organization_id
+  LEFT JOIN directory.tenant_organization payer_rel
+    ON payer_rel.tenant_id = b.tenant_id AND payer_rel.id = b.payer_organization_id
+  LEFT JOIN directory.organization payer_org ON payer_org.id = payer_rel.organization_id
  WHERE b.tenant_id = $1
    AND (cardinality($2::uuid[]) = 0
         OR b.provider_organization_id = ANY($2::uuid[]))
@@ -925,11 +991,18 @@ SELECT b.id, b.reference, b.provider_organization_id, b.payer_organization_id, b
         OR b.currency_code = $7::text)
    AND ($8::date IS NULL OR b.period_to >= $8::date)
    AND ($9::date IS NULL OR b.period_from <= $9::date)
-   AND ($10::timestamptz IS NULL
-        OR (b.created_at, b.id) < ($10::timestamptz,
-                                   $11::uuid))
+   AND ($10::date IS NULL OR b.created_at >=
+        ($10::date::timestamp AT TIME ZONE
+         (SELECT default_time_zone FROM platform.tenant WHERE id=$1)))
+   AND ($11::date IS NULL OR b.created_at <
+        (($11::date+1)::timestamp AT TIME ZONE
+         (SELECT default_time_zone FROM platform.tenant WHERE id=$1)))
+   AND ($12::uuid IS NULL OR b.created_by=$12::uuid)
+   AND ($13::timestamptz IS NULL
+        OR (b.created_at, b.id) < ($13::timestamptz,
+                                   $14::uuid))
  ORDER BY b.created_at DESC, b.id DESC
- LIMIT $12
+ LIMIT $15
 `
 
 type ListBatchesParams struct {
@@ -942,6 +1015,9 @@ type ListBatchesParams struct {
 	CurrencyCode           *string
 	DateFrom               pgtype.Date
 	DateTo                 pgtype.Date
+	CreatedDateFrom        pgtype.Date
+	CreatedDateTo          pgtype.Date
+	CreatorID              uuid.NullUUID
 	AfterCreatedAt         *time.Time
 	AfterID                uuid.NullUUID
 	PageSize               int32
@@ -970,6 +1046,7 @@ type ListBatchesRow struct {
 	CreatedAt              time.Time
 	RowVersion             int64
 	ProviderName           string
+	PayerName              *string
 }
 
 // One page of the keyset on (created_at DESC, id DESC).
@@ -984,6 +1061,9 @@ func (q *Queries) ListBatches(ctx context.Context, arg ListBatchesParams) ([]Lis
 		arg.CurrencyCode,
 		arg.DateFrom,
 		arg.DateTo,
+		arg.CreatedDateFrom,
+		arg.CreatedDateTo,
+		arg.CreatorID,
 		arg.AfterCreatedAt,
 		arg.AfterID,
 		arg.PageSize,
@@ -1018,6 +1098,7 @@ func (q *Queries) ListBatches(ctx context.Context, arg ListBatchesParams) ([]Lis
 			&i.CreatedAt,
 			&i.RowVersion,
 			&i.ProviderName,
+			&i.PayerName,
 		); err != nil {
 			return nil, err
 		}
@@ -1127,6 +1208,7 @@ SELECT i.id, i.provider_organization_id, i.payer_organization_id, i.source, i.ed
        i.domain_code, i.status, i.supersedes_invoice_id, i.superseded_by_invoice_id,
        i.submitted_at, i.document_id, i.batch_id, i.notes, i.created_at, i.row_version,
        o.display_name AS provider_name,
+       payer_org.display_name AS payer_name,
        trim_scale(a.total)::text AS allocation_total,
        a.allocation_count
   FROM billing.invoice i
@@ -1134,6 +1216,9 @@ SELECT i.id, i.provider_organization_id, i.payer_organization_id, i.source, i.ed
   JOIN directory.tenant_organization t
     ON t.tenant_id = i.tenant_id AND t.id = i.provider_organization_id
   JOIN directory.organization o ON o.id = t.organization_id
+  LEFT JOIN directory.tenant_organization payer_rel
+    ON payer_rel.tenant_id = i.tenant_id AND payer_rel.id = i.payer_organization_id
+  LEFT JOIN directory.organization payer_org ON payer_org.id = payer_rel.organization_id
   JOIN LATERAL (
       SELECT COALESCE(sum(ic.allocated_amount), 0) AS total,
              count(*)::int AS allocation_count
@@ -1174,6 +1259,7 @@ type ListInvoiceChainRow struct {
 	CreatedAt              time.Time
 	RowVersion             int64
 	ProviderName           string
+	PayerName              *string
 	AllocationTotal        string
 	AllocationCount        int32
 }
@@ -1216,9 +1302,60 @@ func (q *Queries) ListInvoiceChain(ctx context.Context, arg ListInvoiceChainPara
 			&i.CreatedAt,
 			&i.RowVersion,
 			&i.ProviderName,
+			&i.PayerName,
 			&i.AllocationTotal,
 			&i.AllocationCount,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInvoiceCreators = `-- name: ListInvoiceCreators :many
+SELECT DISTINCT a.id AS actor_id,a.display_name
+  FROM billing.invoice i JOIN iam.actor a ON a.id=i.created_by
+ WHERE i.tenant_id=$1
+   AND (cardinality($2::uuid[])=0 OR i.provider_organization_id=ANY($2::uuid[]))
+   AND ($3::text='' OR a.id::text=$3::text
+        OR strpos(lower(a.display_name),lower($3::text))>0)
+ ORDER BY a.display_name,a.id
+ OFFSET $4::int LIMIT $5::int
+`
+
+type ListInvoiceCreatorsParams struct {
+	TenantID        uuid.UUID
+	ScopeIds        []uuid.UUID
+	CreatorQ        string
+	CreatorOffset   int32
+	CreatorPageSize int32
+}
+
+type ListInvoiceCreatorsRow struct {
+	ActorID     uuid.UUID
+	DisplayName string
+}
+
+func (q *Queries) ListInvoiceCreators(ctx context.Context, arg ListInvoiceCreatorsParams) ([]ListInvoiceCreatorsRow, error) {
+	rows, err := q.db.Query(ctx, listInvoiceCreators,
+		arg.TenantID,
+		arg.ScopeIds,
+		arg.CreatorQ,
+		arg.CreatorOffset,
+		arg.CreatorPageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInvoiceCreatorsRow
+	for rows.Next() {
+		var i ListInvoiceCreatorsRow
+		if err := rows.Scan(&i.ActorID, &i.DisplayName); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1312,12 +1449,16 @@ SELECT i.id, i.provider_organization_id, i.payer_organization_id, i.source, i.ed
        i.domain_code, i.status, i.supersedes_invoice_id, i.superseded_by_invoice_id,
        i.submitted_at, i.document_id, i.batch_id, i.notes, i.created_at, i.row_version,
        o.display_name AS provider_name,
+       payer_org.display_name AS payer_name,
        trim_scale(a.total)::text AS allocation_total,
        a.allocation_count
   FROM billing.invoice i
   JOIN directory.tenant_organization t
     ON t.tenant_id = i.tenant_id AND t.id = i.provider_organization_id
   JOIN directory.organization o ON o.id = t.organization_id
+  LEFT JOIN directory.tenant_organization payer_rel
+    ON payer_rel.tenant_id = i.tenant_id AND payer_rel.id = i.payer_organization_id
+  LEFT JOIN directory.organization payer_org ON payer_org.id = payer_rel.organization_id
   JOIN LATERAL (
       SELECT COALESCE(sum(ic.allocated_amount), 0) AS total,
              count(*)::int AS allocation_count
@@ -1334,11 +1475,18 @@ SELECT i.id, i.provider_organization_id, i.payer_organization_id, i.source, i.ed
    AND ($6::date IS NULL OR i.invoice_date >= $6::date)
    AND ($7::date IS NULL OR i.invoice_date <= $7::date)
    AND ($8::uuid IS NULL OR i.batch_id = $8::uuid)
-   AND ($9::timestamptz IS NULL
-        OR (i.created_at, i.id) < ($9::timestamptz,
-                                   $10::uuid))
+   AND ($9::date IS NULL OR i.created_at >=
+        ($9::date::timestamp AT TIME ZONE
+         (SELECT default_time_zone FROM platform.tenant WHERE id=$1)))
+   AND ($10::date IS NULL OR i.created_at <
+        (($10::date+1)::timestamp AT TIME ZONE
+         (SELECT default_time_zone FROM platform.tenant WHERE id=$1)))
+   AND ($11::uuid IS NULL OR i.created_by=$11::uuid)
+   AND ($12::timestamptz IS NULL
+        OR (i.created_at, i.id) < ($12::timestamptz,
+                                   $13::uuid))
  ORDER BY i.created_at DESC, i.id DESC
- LIMIT $11
+ LIMIT $14
 `
 
 type ListInvoicesParams struct {
@@ -1350,6 +1498,9 @@ type ListInvoicesParams struct {
 	DateFrom               pgtype.Date
 	DateTo                 pgtype.Date
 	BatchID                uuid.NullUUID
+	CreatedDateFrom        pgtype.Date
+	CreatedDateTo          pgtype.Date
+	CreatorID              uuid.NullUUID
 	AfterCreatedAt         *time.Time
 	AfterID                uuid.NullUUID
 	PageSize               int32
@@ -1380,6 +1531,7 @@ type ListInvoicesRow struct {
 	CreatedAt              time.Time
 	RowVersion             int64
 	ProviderName           string
+	PayerName              *string
 	AllocationTotal        string
 	AllocationCount        int32
 }
@@ -1398,6 +1550,9 @@ func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]L
 		arg.DateFrom,
 		arg.DateTo,
 		arg.BatchID,
+		arg.CreatedDateFrom,
+		arg.CreatedDateTo,
+		arg.CreatorID,
 		arg.AfterCreatedAt,
 		arg.AfterID,
 		arg.PageSize,
@@ -1434,6 +1589,7 @@ func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]L
 			&i.CreatedAt,
 			&i.RowVersion,
 			&i.ProviderName,
+			&i.PayerName,
 			&i.AllocationTotal,
 			&i.AllocationCount,
 		); err != nil {
@@ -1504,11 +1660,15 @@ SELECT b.id, b.reference, b.provider_organization_id, b.payer_organization_id, b
        trim_scale(b.returned_total)::text AS returned_total,
        trim_scale(b.rejected_total)::text AS rejected_total,
        b.created_at, b.row_version,
-       COALESCE(o.display_name, '')::text AS provider_name
+       COALESCE(o.display_name, '')::text AS provider_name,
+       payer_org.display_name AS payer_name
   FROM billing.batch b
   LEFT JOIN directory.tenant_organization t
          ON t.tenant_id = b.tenant_id AND t.id = b.provider_organization_id
   LEFT JOIN directory.organization o ON o.id = t.organization_id
+  LEFT JOIN directory.tenant_organization payer_rel
+         ON payer_rel.tenant_id = b.tenant_id AND payer_rel.id = b.payer_organization_id
+  LEFT JOIN directory.organization payer_org ON payer_org.id = payer_rel.organization_id
  WHERE b.tenant_id = $1
    AND b.id = $2
    AND (cardinality($3::uuid[]) = 0
@@ -1545,6 +1705,7 @@ type LockBatchRow struct {
 	CreatedAt              time.Time
 	RowVersion             int64
 	ProviderName           string
+	PayerName              *string
 }
 
 // The same read, holding the row for the length of the command. Every write takes it first:
@@ -1581,6 +1742,7 @@ func (q *Queries) LockBatch(ctx context.Context, arg LockBatchParams) (LockBatch
 		&i.CreatedAt,
 		&i.RowVersion,
 		&i.ProviderName,
+		&i.PayerName,
 	)
 	return i, err
 }
@@ -1898,7 +2060,7 @@ UPDATE billing.invoice
        updated_by               = $2
  WHERE tenant_id = $3
    AND id = $4
-   AND status IN ('DRAFT', 'RETURNED', 'SUBMITTED', 'REJECTED')
+   AND status = 'RETURNED'
 `
 
 type SetInvoiceSupersededByParams struct {

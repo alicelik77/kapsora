@@ -58,11 +58,18 @@ var ErrNoTenant = errors.New("tenant context requires a tenant id")
 // are set with set_config(..., is_local => true), which is SET LOCAL: they vanish
 // at COMMIT/ROLLBACK, so pooled connections never carry a stale tenant.
 func WithTenantTx(ctx context.Context, pool *pgxpool.Pool, tc TenantContext, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	return WithTenantTxOptions(ctx, pool, tc, pgx.TxOptions{}, fn)
+}
+
+// WithTenantTxOptions sets isolation before any tenant binding SQL can establish
+// a transaction snapshot. The batch monthly decision uses RepeatableRead so its
+// immutable heads, population and clinical lineage share one MVCC view.
+func WithTenantTxOptions(ctx context.Context, pool *pgxpool.Pool, tc TenantContext, opts pgx.TxOptions, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	if tc.TenantID == uuid.Nil {
 		return ErrNoTenant
 	}
 
-	tx, err := pool.Begin(ctx)
+	tx, err := pool.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("begin tenant tx: %w", err)
 	}

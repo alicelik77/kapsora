@@ -502,19 +502,21 @@ type RequestPort interface {
 	// already decided or cancelled is not an error: the booking is being cancelled either
 	// way, and a member must not be left unable to cancel because a reviewer got there
 	// first.
-	CancelReservation(ctx context.Context, rc identity.RequestContext, requestID uuid.UUID,
+	CancelReservation(ctx context.Context, rc identity.RequestContext, bookingID, requestID uuid.UUID,
 		reasonCode string) error
 }
 
 // BookingAuthorizationInput is the hold this package asks WP-I4-02 for when a reservation
 // request is approved.
 type BookingAuthorizationInput struct {
-	RequestID           uuid.UUID
-	BookingID           uuid.UUID
-	ServiceDefinitionID uuid.UUID
-	NightConversion     *NightConversion
-	ValidFrom           time.Time
-	ValidTo             time.Time
+	RequestID              uuid.UUID
+	BookingID              uuid.UUID
+	PersonID               uuid.UUID
+	ProviderOrganizationID uuid.UUID
+	ServiceDefinitionID    uuid.UUID
+	NightConversion        *NightConversion
+	ValidFrom              time.Time
+	ValidTo                time.Time
 	// IdempotencyKey is derived from the booking rather than from a clock, so a
 	// redelivered outbox event finds the authorization the first delivery created.
 	IdempotencyKey string
@@ -549,6 +551,15 @@ type BookingVoucherInput struct {
 	RevokeReasonCode string
 }
 
+// BookingDecisionSource binds an actorless voucher issue to the booking that was
+// just confirmed in the same transaction.
+type BookingDecisionSource struct {
+	BookingID              uuid.UUID
+	RequestID              uuid.UUID
+	PersonID               uuid.UUID
+	ProviderOrganizationID uuid.UUID
+}
+
 // IssuedBookingVoucher is a voucher and its plaintext token. The token exists in this
 // struct, in the response body it is written into, and nowhere else in this system: not in
 // a column, not in a log line, not in an audit row, not in a notification variable, not in
@@ -578,6 +589,8 @@ type AuthorizationPort interface {
 		in BookingOrphanInput) error
 	IssueVoucher(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 		in BookingVoucherInput) (IssuedBookingVoucher, error)
+	IssueInitialVoucher(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+		in BookingVoucherInput, source BookingDecisionSource) (IssuedBookingVoucher, error)
 
 	// --- What happens after the promise (WP-I6-03) ---
 
@@ -652,7 +665,7 @@ func (NoRequests) CreateReservation(context.Context, pgx.Tx, identity.RequestCon
 }
 
 // CancelReservation implements RequestPort.
-func (NoRequests) CancelReservation(context.Context, identity.RequestContext, uuid.UUID,
+func (NoRequests) CancelReservation(context.Context, identity.RequestContext, uuid.UUID, uuid.UUID,
 	string,
 ) error {
 	return errors.New("accommodation: this process cannot cancel a reservation request")
@@ -677,6 +690,12 @@ func (NoAuthorizations) RetireBookingOrphan(context.Context, pgx.Tx, identity.Re
 // IssueVoucher implements AuthorizationPort.
 func (NoAuthorizations) IssueVoucher(context.Context, pgx.Tx, identity.RequestContext,
 	BookingVoucherInput,
+) (IssuedBookingVoucher, error) {
+	return IssuedBookingVoucher{}, errors.New("accommodation: this process cannot issue a voucher")
+}
+
+func (NoAuthorizations) IssueInitialVoucher(context.Context, pgx.Tx, identity.RequestContext,
+	BookingVoucherInput, BookingDecisionSource,
 ) (IssuedBookingVoucher, error) {
 	return IssuedBookingVoucher{}, errors.New("accommodation: this process cannot issue a voucher")
 }

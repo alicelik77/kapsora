@@ -100,6 +100,9 @@ func TestEachAppSeesOnlyItsOwnGrants(t *testing.T) {
 	if back.SelfPersonID != (uuid.NullUUID{UUID: person, Valid: true}) {
 		t.Errorf("backoffice self person = %+v, want %s", back.SelfPersonID, person)
 	}
+	if !back.CanActForOrganization(staffOnly, hospital) || back.CanActForOrganization(clerkOnly, hospital) {
+		t.Error("backoffice permission scopes borrowed a provider grant")
+	}
 
 	// The provider portal: the hospital role, narrowed to the hospital.
 	prov := resolve(identity.AppProvider)
@@ -110,12 +113,18 @@ func TestEachAppSeesOnlyItsOwnGrants(t *testing.T) {
 	if _, bound := prov.PersonScope(); bound {
 		t.Error("the provider portal acts for the member's person")
 	}
+	if !prov.CanActForOrganization(clerkOnly, hospital) || prov.CanActForOrganization(clerkOnly, uuid.New()) || prov.CanActForOrganization(staffOnly, hospital) {
+		t.Error("provider permission scopes escaped the provider grant")
+	}
 
 	// The member app: the binding only, acting for the person.
 	mem := resolve(identity.AppMember)
 	holds(mem, map[string]bool{staffOnly: false, clerkOnly: false, memberOnly: true})
 	if got, bound := mem.PersonScope(); !bound || got != person {
 		t.Errorf("member app person = %s bound = %t, want %s", got, bound, person)
+	}
+	if mem.CanActForOrganization(memberOnly, hospital) {
+		t.Error("PERSON scope authorized an organization")
 	}
 
 	// No app named: everything, as before.

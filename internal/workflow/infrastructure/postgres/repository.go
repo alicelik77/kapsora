@@ -175,6 +175,63 @@ func (Repository) GetItem(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID
 	return itemOf(itemRow(row)), nil
 }
 
+// LockItemForResolution serializes a supervisor decision with source completion and
+// other supervisors. The caller first makes a scoped read and rechecks it after locking.
+func (Repository) LockItemForResolution(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) error {
+	var locked uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT id FROM workflow.work_item WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, id).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return application.ErrWorkItemNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("workflow: lock work item: %w", err)
+	}
+	return nil
+}
+
+// EligibleRecoveryAssignee requires an active human in this tenant with live grants
+// for both claiming work and reading this queue's required permission. A bare actor
+// foreign key or a revoked membership is never sufficient.
+func (Repository) EligibleRecoveryAssignee(ctx context.Context, tx pgx.Tx, tenantID,
+	queueID, assigneeID uuid.UUID,
+) (bool, error) {
+	var eligible bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM workflow.work_queue q
+		JOIN iam.actor a ON a.id=$3 AND a.status='ACTIVE' AND a.actor_type='HUMAN'
+		JOIN iam.tenant_membership m ON m.tenant_id=q.tenant_id AND m.actor_id=a.id
+		  AND m.membership_status='ACTIVE' AND m.valid_period @> CURRENT_DATE
+		WHERE q.tenant_id=$1 AND q.id=$2 AND q.active
+		AND NOT EXISTS (
+		  SELECT 1 FROM (VALUES ('worklist.claim'), (q.required_permission)) need(permission_code)
+		  WHERE NOT EXISTS (
+		    SELECT 1 FROM iam.access_grant g
+		    JOIN iam.role_permission rp ON rp.tenant_id=g.tenant_id AND rp.role_id=g.role_id
+		      AND rp.permission_code=need.permission_code
+		    WHERE g.tenant_id=m.tenant_id AND g.tenant_membership_id=m.id
+		      AND g.valid_period @> now()
+		      AND (g.scope_type='TENANT' OR (g.scope_type='WORK_QUEUE' AND g.scope_id=q.id))
+		  )
+		)
+	)`, tenantID, queueID, assigneeID).Scan(&eligible)
+	if err != nil {
+		return false, fmt.Errorf("workflow: check recovery assignee: %w", err)
+	}
+	return eligible, nil
+}
+
+func (Repository) QueueRequiredPermission(ctx context.Context, tx pgx.Tx, tenantID, queueID uuid.UUID) (string, error) {
+	var permission string
+	err := tx.QueryRow(ctx, `SELECT required_permission FROM workflow.work_queue WHERE tenant_id=$1 AND id=$2`, tenantID, queueID).Scan(&permission)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", application.ErrWorkItemNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("workflow: read queue permission: %w", err)
+	}
+	return permission, nil
+}
+
 // ListItems implements application.Repository.
 func (Repository) ListItems(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	q application.ItemQuery,
@@ -262,24 +319,72 @@ func (Repository) CompleteItem(ctx context.Context, tx pgx.Tx, tenantID, id uuid
 	return affected == 1, nil
 }
 
+// RecoverItem deliberately accepts only terminal escalation and retains its clock and
+// escalation markers. Source decisions remain under their own module's authority.
+func (Repository) RecoverItem(ctx context.Context, tx pgx.Tx, tenantID, id, assigneeID,
+	actorID uuid.UUID, expected int64,
+) (bool, error) {
+	result, err := tx.Exec(ctx, `UPDATE workflow.work_item
+		SET status='CLAIMED', assignee_actor_id=$3, assigned_at=now(), updated_by=$4
+		WHERE tenant_id=$1 AND id=$2 AND status='ESCALATED' AND row_version=$5`,
+		tenantID, id, assigneeID, actorID, expected)
+	if err != nil {
+		return false, fmt.Errorf("workflow: recover work item: %w", err)
+	}
+	return result.RowsAffected() == 1, nil
+}
+
+func (Repository) AcknowledgeReconciliation(ctx context.Context, tx pgx.Tx, tenantID, id,
+	actorID uuid.UUID, outcomeCode string, expected int64,
+) (bool, error) {
+	result, err := tx.Exec(ctx, `UPDATE workflow.work_item
+		SET status='COMPLETED', outcome_code=$4, completed_at=now(), completed_by=$3, updated_by=$3
+		WHERE tenant_id=$1 AND id=$2 AND aggregate_type='RECONCILIATION_RUN'
+		AND status IN ('OPEN','CLAIMED','ESCALATED') AND row_version=$5`,
+		tenantID, id, actorID, outcomeCode, expected)
+	if err != nil {
+		return false, fmt.Errorf("workflow: acknowledge reconciliation: %w", err)
+	}
+	return result.RowsAffected() == 1, nil
+}
+
+func (Repository) ReconciliationRunExists(ctx context.Context, tx pgx.Tx, tenantID, runID uuid.UUID) (bool, error) {
+	var exists bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM billing.reconciliation_run WHERE tenant_id=$1 AND id=$2)`, tenantID, runID).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("workflow: find reconciliation run: %w", err)
+	}
+	return exists, nil
+}
+
 // ListEscalatableItems implements application.Repository.
 func (Repository) ListEscalatableItems(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	before time.Time, limit int,
 ) ([]application.EscalatableItem, error) {
-	rows, err := sqlcgen.New(tx).ListEscalatableWorkItems(ctx, sqlcgen.ListEscalatableWorkItemsParams{
-		TenantID: tenantID, AsOf: &before, PageSize: pageSize(limit),
-	})
+	rows, err := tx.Query(ctx, `SELECT i.id,i.queue_id,i.status,q.escalation_queue_id
+	 FROM workflow.work_item i JOIN workflow.work_queue q ON q.tenant_id=i.tenant_id AND q.id=i.queue_id
+	 WHERE i.tenant_id=$1 AND i.aggregate_type<>'FISCAL_MOCK_RESPONSE'
+	 AND i.status IN('OPEN','CLAIMED') AND i.escalated_at IS NULL
+	 AND i.due_at IS NOT NULL AND i.due_at<$2
+	 ORDER BY i.due_at,i.id LIMIT $3 FOR UPDATE OF i SKIP LOCKED`, tenantID, before, pageSize(limit))
 	if err != nil {
 		return nil, fmt.Errorf("workflow: list escalatable work items: %w", err)
 	}
-	out := make([]application.EscalatableItem, 0, len(rows))
-	for _, row := range rows {
+	defer rows.Close()
+	out := make([]application.EscalatableItem, 0)
+	for rows.Next() {
+		var id, queue uuid.UUID
+		var status string
+		var escalation uuid.NullUUID
+		if err = rows.Scan(&id, &queue, &status, &escalation); err != nil {
+			return nil, err
+		}
 		out = append(out, application.EscalatableItem{
-			ID: row.ID, QueueID: row.QueueID, Status: row.Status,
-			EscalationQueueID: uuidPtr(row.EscalationQueueID),
+			ID: id, QueueID: queue, Status: status,
+			EscalationQueueID: uuidPtr(escalation),
 		})
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // MoveItemToQueue implements application.Repository.

@@ -13,6 +13,7 @@ import (
 
 	"github.com/celikbros/kapsora/internal/audit"
 	"github.com/celikbros/kapsora/internal/document/domain"
+	healthapp "github.com/celikbros/kapsora/internal/health/application"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/antivirus"
 	"github.com/celikbros/kapsora/internal/platform/db"
@@ -20,16 +21,18 @@ import (
 	"github.com/celikbros/kapsora/internal/platform/objectstore"
 )
 
-// Storage names the two buckets and how long the links into them live. Both lifetimes are
-// short on purpose: a presigned URL is a bearer credential, and the only thing limiting
-// the damage of one that leaks is the minute it stops working.
+// Storage names the two buckets and upload and download ticket lifetimes.
 type Storage struct {
+	// Local selects authenticated upload transfer; downloads use it for every store.
+	Local            bool
+	MaxUploadBytes   int64
 	QuarantineBucket string
 	SecureBucket     string
 	// UploadTTL is how long a client has to start its upload; default 15 minutes
 	// (WP-I4-04 section 2.2).
 	UploadTTL time.Duration
-	// DownloadTTL is how long a download link lives; default 5 minutes.
+	// DownloadTTL is a refresh hint for a download ticket; the authenticated byte
+	// route rechecks current authority on each request. Default 5 minutes.
 	DownloadTTL time.Duration
 	// EncryptionKeyRef names the key the store protects the bytes with. It is recorded on
 	// every version and is a reference, never key material.
@@ -54,15 +57,43 @@ func (s Storage) withDefaults() Storage {
 
 // Service implements the document use cases.
 type Service struct {
-	pool    *pgxpool.Pool
-	repo    Repository
-	store   objectstore.Store
-	scanner antivirus.Scanner
-	audit   audit.Recorder
-	cursors *httpx.CursorCodec
-	storage Storage
-	logger  *slog.Logger
-	now     func() time.Time
+	pool             *pgxpool.Pool
+	repo             Repository
+	store            objectstore.Store
+	scanner          antivirus.Scanner
+	audit            audit.Recorder
+	cursors          *httpx.CursorCodec
+	storage          Storage
+	logger           *slog.Logger
+	now              func() time.Time
+	reportAuthority  ReportAttachmentAuthority
+	invoiceAuthority InvoiceAttachmentAuthority
+	refreshContextTx func(context.Context, pgx.Tx, identity.RequestContext) (identity.RequestContext, error)
+}
+
+// Close releases process-local object-store handles after requests and jobs drain.
+func (s *Service) Close() error {
+	if closer, ok := s.store.(interface{ Close() error }); ok {
+		return closer.Close()
+	}
+	return nil
+}
+
+// ReportAttachmentAuthority is supplied by the health application at composition.
+// It participates in the document transaction and owns report scope/projection rules.
+type ReportAttachmentAuthority interface {
+	LockReportAttachment(context.Context, pgx.Tx, identity.RequestContext, uuid.UUID) error
+	AuthorizeReportAttachmentManage(context.Context, pgx.Tx, identity.RequestContext, uuid.UUID) error
+	AuthorizeReportAttachment(context.Context, pgx.Tx, identity.RequestContext, uuid.UUID, healthapp.AccessRequest, bool, bool) error
+	RecordReportAttachmentDenial(context.Context, identity.RequestContext, uuid.UUID, healthapp.AccessRequest) error
+}
+
+// InvoiceAttachmentAuthority checks the persisted billing target inside the
+// document command's transaction. Billing owns provider scope and lifecycle.
+type InvoiceAttachmentAuthority interface {
+	LockInvoiceAttachment(context.Context, pgx.Tx, identity.RequestContext, uuid.UUID) error
+	AuthorizeInvoiceAttachmentManage(context.Context, pgx.Tx, identity.RequestContext, uuid.UUID) error
+	AuthorizeInvoiceAttachmentRead(context.Context, pgx.Tx, identity.RequestContext, uuid.UUID) error
 }
 
 // Deps are the collaborators of the service.
@@ -80,7 +111,12 @@ type Deps struct {
 	Storage Storage
 	Logger  *slog.Logger
 	// Now defaults to time.Now; tests pin it so a clock is deterministic.
-	Now func() time.Time
+	Now              func() time.Time
+	ReportAuthority  ReportAttachmentAuthority
+	InvoiceAuthority InvoiceAttachmentAuthority
+	// RefreshContextTx reloads current authorization inside the document
+	// transaction after a retention-graph lock wait. Nil is for test workers.
+	RefreshContextTx func(context.Context, pgx.Tx, identity.RequestContext) (identity.RequestContext, error)
 }
 
 // New validates the dependencies.
@@ -100,6 +136,9 @@ func New(d Deps) (*Service, error) {
 	return &Service{
 		pool: d.Pool, repo: d.Repo, store: d.Store, scanner: d.Scanner, audit: d.Audit,
 		cursors: d.Cursors, storage: d.Storage.withDefaults(), logger: d.Logger, now: d.Now,
+		reportAuthority:  d.ReportAuthority,
+		invoiceAuthority: d.InvoiceAuthority,
+		refreshContextTx: d.RefreshContextTx,
 	}, nil
 }
 
@@ -138,6 +177,23 @@ func (s *Service) withTx(ctx context.Context, rc identity.RequestContext,
 ) error {
 	return db.WithTenantTx(ctx, s.pool,
 		db.TenantContext{TenantID: rc.TenantID, ActorID: rc.Principal.ActorID}, fn)
+}
+
+func (s *Service) currentContextAfterGraphLock(ctx context.Context, tx pgx.Tx,
+	rc identity.RequestContext,
+) (identity.RequestContext, error) {
+	if s.refreshContextTx == nil {
+		return rc, nil
+	}
+	fresh, err := s.refreshContextTx(ctx, tx, rc)
+	if err != nil {
+		return identity.RequestContext{}, err
+	}
+	if fresh.TenantID != rc.TenantID || fresh.MembershipID != rc.MembershipID ||
+		fresh.Principal.ActorID != rc.Principal.ActorID || fresh.App != rc.App {
+		return identity.RequestContext{}, identity.ErrPermissionDenied
+	}
+	return fresh, nil
 }
 
 // withSystemTx runs fn for a tenant with no actor. The worker and the retention sweep act

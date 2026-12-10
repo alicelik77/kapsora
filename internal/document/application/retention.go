@@ -63,9 +63,8 @@ func (s *Service) readTenants(ctx context.Context, out *[]uuid.UUID) error {
 	return tx.Commit(ctx)
 }
 
-// purgeTenant sweeps one tenant. Each document is decided and purged in its own
-// transaction, so a hold placed halfway through the sweep is seen by the documents after
-// it rather than by none of them.
+// purgeTenant sweeps one tenant. Each document gets its own durable intent and
+// final metadata transaction; later documents see holds placed during the sweep.
 func (s *Service) purgeTenant(ctx context.Context, tenantID uuid.UUID, before time.Time, limit int) (PurgeReport, error) {
 	var candidates []ObjectRecord
 	err := s.withSystemTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
@@ -92,18 +91,30 @@ func (s *Service) purgeTenant(ctx context.Context, tenantID uuid.UUID, before ti
 	return report, nil
 }
 
-// purgeOne removes the bytes of one document unless something holds it. The hold is read
-// inside the same transaction that marks the row purged, so a hold placed while the sweep
-// is running either wins the row or arrives after it was already recorded as purged —
-// never in between.
+// purgeOne commits the retention decision before removing bytes. A late hold
+// cannot claim an object with a pending deletion, and a crash after removal
+// leaves an intent the next sweep can finish.
 func (s *Service) purgeOne(ctx context.Context, tenantID uuid.UUID, object ObjectRecord) (bool, error) {
-	purged := false
+	ready := false
+	var current ObjectRecord
 	err := s.withSystemTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		current, err := s.repo.LockObject(ctx, tx, tenantID, object.ID)
+		if err := s.repo.LockRetentionGraph(ctx, tx, tenantID); err != nil {
+			return err
+		}
+		var err error
+		current, err = s.repo.LockObject(ctx, tx, tenantID, object.ID)
 		if err != nil {
 			return err
 		}
 		if current.PurgedAt != nil {
+			return nil
+		}
+		pending, err := s.repo.PurgePending(ctx, tx, tenantID, object.ID)
+		if err != nil {
+			return err
+		}
+		if pending {
+			ready = true
 			return nil
 		}
 		held, err := s.repo.HeldByLegalHold(ctx, tx, tenantID, object.ID)
@@ -113,17 +124,56 @@ func (s *Service) purgeOne(ctx context.Context, tenantID uuid.UUID, object Objec
 		if held {
 			return ErrLegalHold
 		}
-		// A duplicate points at somebody else's bytes; purging it must not take the
-		// canonical copy away from the object that owns it.
 		if current.DuplicateOfObjectID == nil {
-			if err := s.store.Remove(ctx, s.storage.SecureBucket, current.ObjectKey); err != nil {
-				return storeError("purge secure object", err)
+			aliases, err := s.repo.CanonicalHasLiveAliases(ctx, tx, tenantID, current.ID)
+			if err != nil {
+				return err
 			}
+			if aliases {
+				// A live alias still serves this key, even if this row has no hold.
+				return nil
+			}
+		}
+		if err := s.repo.MarkPurgePending(ctx, tx, tenantID, current.ID, s.now()); err != nil {
+			return err
+		}
+		ready = true
+		return nil
+	})
+	if err != nil || !ready {
+		return false, err
+	}
+	// The intent is durable before touching storage. A retry after a crash or
+	// Remove failure will find it even if the ordinary cutoff has since changed.
+	// An alias never owns this key, so only the canonical row removes bytes.
+	if current.DuplicateOfObjectID == nil {
+		if err := s.store.Remove(ctx, s.storage.SecureBucket, current.ObjectKey); err != nil {
+			return false, storeError("purge secure object", err)
+		}
+	}
+	marked := false
+	err = s.withSystemTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := s.repo.LockRetentionGraph(ctx, tx, tenantID); err != nil {
+			return err
+		}
+		locked, err := s.repo.LockObject(ctx, tx, tenantID, current.ID)
+		if err != nil {
+			return err
+		}
+		if locked.PurgedAt != nil {
+			return nil
+		}
+		pending, err := s.repo.PurgePending(ctx, tx, tenantID, current.ID)
+		if err != nil {
+			return err
+		}
+		if !pending {
+			return ErrObjectNotFound
 		}
 		if err := s.repo.MarkPurged(ctx, tx, tenantID, current.ID, s.now()); err != nil {
 			return err
 		}
-		purged = true
+		marked = true
 		return s.audit.Record(ctx, tx, auditEvent(tenantID, current.ID, "document.retention.purge",
 			map[string]any{
 				"classification": current.Classification,
@@ -133,7 +183,7 @@ func (s *Service) purgeOne(ctx context.Context, tenantID uuid.UUID, object Objec
 	if err != nil {
 		return false, err
 	}
-	return purged, nil
+	return marked, nil
 }
 
 // auditEvent builds a system-written business audit row: one with a tenant and no actor,

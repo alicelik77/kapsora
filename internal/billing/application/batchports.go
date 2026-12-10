@@ -116,6 +116,7 @@ type BatchRecord struct {
 	Reference              string
 	ProviderOrganizationID uuid.UUID
 	ProviderName           string
+	PayerName              *string
 	PayerOrganizationID    *uuid.UUID
 	DomainCode             string
 	CurrencyCode           string
@@ -256,6 +257,9 @@ type BatchQuery struct {
 	CurrencyCode           *string
 	DateFrom               *time.Time
 	DateTo                 *time.Time
+	CreatedDateFrom        *time.Time
+	CreatedDateTo          *time.Time
+	CreatorID              *uuid.UUID
 	After                  *httpx.Cursor
 	PageSize               int
 }
@@ -263,6 +267,8 @@ type BatchQuery struct {
 // BatchCandidate is one invoice a `putBatchInvoices` may name, as the repository reads it.
 type BatchCandidate struct {
 	InvoiceID              uuid.UUID
+	RowVersion             int64
+	CreatedAt              time.Time
 	ProviderOrganizationID uuid.UUID
 	PayerOrganizationID    *uuid.UUID
 	Status                 string
@@ -296,6 +302,7 @@ type BatchAdjustmentLink struct {
 // more methods on Repository so that a test double for the invoice does not have to grow
 // fourteen methods it never calls.
 type BatchRepository interface {
+	PayerBelongsToTenant(ctx context.Context, tx pgx.Tx, tenantID, payerID uuid.UUID) (bool, error)
 	CreateBatch(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewBatchRow) (BatchRecord, error)
 	GetBatch(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (BatchRecord, error)
 	LockBatch(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (BatchRecord, error)

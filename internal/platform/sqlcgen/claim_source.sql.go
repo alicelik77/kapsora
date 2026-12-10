@@ -28,11 +28,25 @@ SELECT ai.service_definition_id, sd.code AS service_code, sd.name AS service_nam
            AND m.issuing_provider_organization_id=$3
            AND ms.service_definition_id=ai.service_definition_id) AS has_report_candidate
 FROM health.inpatient_stay s
+JOIN health.health_case c ON c.tenant_id=s.tenant_id AND c.id=s.case_id
+JOIN service.authorization a ON a.tenant_id=s.tenant_id AND a.id=s.authorization_id
+  AND a.request_id=s.service_request_id
+JOIN service.service_request r ON r.tenant_id=s.tenant_id AND r.id=s.service_request_id
+  AND r.person_id=c.person_id AND r.program_id=c.program_id AND r.enrollment_id=c.enrollment_id
+  AND r.provider_tenant_organization_id=s.provider_organization_id
+JOIN service.service_request_version v ON v.tenant_id=r.tenant_id AND v.service_request_id=r.id
+  AND v.version_no=r.current_version_no AND v.status='SUBMITTED'
 JOIN service.authorization_item ai ON ai.tenant_id=s.tenant_id AND ai.authorization_id=s.authorization_id
 JOIN catalog.service_definition sd ON sd.tenant_id=ai.tenant_id AND sd.id=ai.service_definition_id
 JOIN service.service_request_item ri ON ri.tenant_id=ai.tenant_id AND ri.id=ai.request_item_id
+  AND ri.service_request_version_id=v.id AND ri.service_definition_id=ai.service_definition_id
 WHERE s.tenant_id=$5 AND s.id=$6
-  AND s.status='DISCHARGED' AND s.actual_days>0 AND sd.code='INPATIENT_DAY'
+  AND c.id=$1 AND c.person_id=$2
+  AND s.provider_organization_id=$3
+  AND s.status='DISCHARGED' AND s.actual_days>0
+  AND r.request_type='PREAUTHORIZATION' AND ri.unit_type='NIGHT' AND sd.default_unit_type='NIGHT'
+  AND (SELECT count(*) FROM service.authorization_item x WHERE x.tenant_id=a.tenant_id AND x.authorization_id=a.id)=1
+  AND (SELECT count(*) FROM service.service_request_item x WHERE x.tenant_id=v.tenant_id AND x.service_request_version_id=v.id)=1
 ORDER BY ri.line_no
 `
 
@@ -187,7 +201,7 @@ func (q *Queries) ClaimSourceLines(ctx context.Context, arg ClaimSourceLinesPara
 
 const listClaimSources = `-- name: ListClaimSources :many
 SELECT c.id, c.opened_at, c.row_version, r.request_reference,
-       (CASE WHEN s.id IS NOT NULL THEN (s.admission_at AT TIME ZONE 'UTC')::date ELSE r.service_date END)::date AS service_date,
+       (CASE WHEN s.id IS NOT NULL THEN (s.admission_at AT TIME ZONE (SELECT default_time_zone FROM platform.tenant WHERE id=c.tenant_id))::date ELSE r.service_date END)::date AS service_date,
        concat_ws(' ', p.first_name, p.middle_name, p.last_name)::text AS person_display_name
 FROM health.health_case c
 LEFT JOIN health.inpatient_stay s ON c.case_type='INPATIENT'
@@ -270,7 +284,7 @@ func (q *Queries) ListClaimSources(ctx context.Context, arg ListClaimSourcesPara
 const lockClaimSource = `-- name: LockClaimSource :one
 SELECT c.id, c.person_id, c.program_id, c.enrollment_id, c.provider_organization_id,
        c.opened_at, c.row_version, r.request_reference,
-       (CASE WHEN s.id IS NOT NULL THEN (s.admission_at AT TIME ZONE 'UTC')::date ELSE r.service_date END)::date AS service_date,
+       (CASE WHEN s.id IS NOT NULL THEN (s.admission_at AT TIME ZONE (SELECT default_time_zone FROM platform.tenant WHERE id=c.tenant_id))::date ELSE r.service_date END)::date AS service_date,
        s.id AS stay_id, s.discharge_at,
        concat_ws(' ', p.first_name,p.middle_name,p.last_name)::text AS person_display_name,
        EXISTS (SELECT 1 FROM claim.claim cl WHERE cl.tenant_id=c.tenant_id AND cl.case_id=c.id AND cl.status<>'CANCELLED') AS already_raised,

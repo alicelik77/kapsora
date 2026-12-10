@@ -481,7 +481,7 @@ func TestInvitationReadRequiresActiveActorAndCleanupPurgesSecrets(t *testing.T) 
 	if _, err := s.h.Admin.Exec(ctx, `UPDATE iam.actor SET status='SUSPENDED' WHERE id=$1`, s.actor); err != nil {
 		t.Fatal(err)
 	}
-	if code, result := directoryCall(s, manager, s.tenantA, "/api/v1/admin/invitations", "backoffice"); code != 403 || result["code"] != "PERMISSION_DENIED" {
+	if code, result := directoryCall(s, manager, s.tenantA, "/api/v1/admin/invitations", "backoffice"); code != 403 || result["code"] != "ACTOR_SUSPENDED" {
 		t.Fatalf("suspended global actor read invitation list: %d %v", code, result["code"])
 	}
 }

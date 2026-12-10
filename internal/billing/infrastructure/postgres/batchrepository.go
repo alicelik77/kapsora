@@ -39,6 +39,29 @@ func NewBatchRepository() *BatchRepository { return &BatchRepository{} }
 
 var _ application.BatchRepository = (*BatchRepository)(nil)
 
+func (BatchRepository) PayerBelongsToTenant(ctx context.Context, tx pgx.Tx, tenantID, payerID uuid.UUID) (bool, error) {
+	valid, err := sqlcgen.New(tx).BatchPayerBelongsToTenant(ctx, sqlcgen.BatchPayerBelongsToTenantParams{TenantID: tenantID, PayerID: payerID})
+	if err != nil {
+		return false, fmt.Errorf("billing: validate batch payer: %w", err)
+	}
+	return valid, nil
+}
+
+func (BatchRepository) ListBatchPayerOptions(ctx context.Context, tx pgx.Tx, tenantID, providerID uuid.UUID, afterName *string, afterID *uuid.UUID, size int) ([]application.BatchPayerOption, error) {
+	rows, err := sqlcgen.New(tx).ListBatchPayerOptions(ctx, sqlcgen.ListBatchPayerOptionsParams{
+		TenantID: tenantID, ProviderID: providerID, AfterName: afterName,
+		AfterID: optUUID(afterID), PageSize: int32(size), //nolint:gosec // service clamps the page size
+	})
+	if err != nil {
+		return nil, fmt.Errorf("billing: list batch payer options: %w", err)
+	}
+	out := make([]application.BatchPayerOption, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, application.BatchPayerOption{ID: row.ID, DisplayName: row.DisplayName})
+	}
+	return out, nil
+}
+
 // CreateBatch implements application.BatchRepository.
 func (BatchRepository) CreateBatch(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	in application.NewBatchRow,
@@ -102,6 +125,7 @@ func (BatchRepository) ListBatches(ctx context.Context, tx pgx.Tx, tenantID uuid
 		PayerOrganizationID:    optUUID(q.PayerOrganizationID),
 		Status:                 q.Status, DomainCode: q.DomainCode, CurrencyCode: q.CurrencyCode,
 		DateFrom: optDate(q.DateFrom), DateTo: optDate(q.DateTo),
+		CreatedDateFrom: optDate(q.CreatedDateFrom), CreatedDateTo: optDate(q.CreatedDateTo), CreatorID: optUUID(q.CreatorID),
 		PageSize: int32(q.PageSize), //nolint:gosec // the page size is clamped before it reaches here
 	}
 	if q.After != nil {

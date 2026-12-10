@@ -41,15 +41,15 @@ SELECT (value_json #>> '{}')::text AS value
 INSERT INTO health.inpatient_stay (
     tenant_id, case_id, provider_organization_id, location_id, attending_practitioner_id,
     admission_at, estimated_days, expected_discharge_at, service_request_id,
-    admission_diagnosis_id, created_by, updated_by)
+    admission_diagnosis_id, medical_report_id, created_by, updated_by)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('case_id'), sqlc.arg('provider_organization_id'),
         sqlc.narg('location_id'), sqlc.narg('attending_practitioner_id'),
         sqlc.arg('admission_at'), sqlc.arg('estimated_days'), sqlc.arg('expected_discharge_at'),
-        sqlc.arg('service_request_id'), sqlc.narg('admission_diagnosis_id'),
+        sqlc.arg('service_request_id'), sqlc.narg('admission_diagnosis_id'), sqlc.narg('medical_report_id'),
         sqlc.narg('actor_id'), sqlc.narg('actor_id'))
 RETURNING id, case_id, provider_organization_id, location_id, attending_practitioner_id,
           admission_at, estimated_days, expected_discharge_at, discharge_at, status,
-          service_request_id, authorization_id, admission_diagnosis_id,
+          service_request_id, authorization_id, admission_diagnosis_id, medical_report_id,
           COALESCE(trim_scale(authorized_days)::text, '')::text AS authorized_days,
           COALESCE(trim_scale(actual_days)::text, '')::text AS actual_days,
           COALESCE(trim_scale(released_days)::text, '')::text AS released_days, over_authorization, cancel_reason_code,
@@ -58,7 +58,7 @@ RETURNING id, case_id, provider_organization_id, location_id, attending_practiti
 -- name: GetInpatientStay :one
 SELECT s.id, s.case_id, s.provider_organization_id, s.location_id, s.attending_practitioner_id,
        s.admission_at, s.estimated_days, s.expected_discharge_at, s.discharge_at, s.status,
-       s.service_request_id, s.authorization_id, s.admission_diagnosis_id,
+       s.service_request_id, s.authorization_id, s.admission_diagnosis_id, s.medical_report_id,
        COALESCE(trim_scale(s.authorized_days)::text, '')::text AS authorized_days,
        COALESCE(trim_scale(s.actual_days)::text, '')::text AS actual_days,
        COALESCE(trim_scale(s.released_days)::text, '')::text AS released_days, s.over_authorization, s.cancel_reason_code,
@@ -80,7 +80,7 @@ SELECT s.id, s.case_id, s.provider_organization_id, s.location_id, s.attending_p
 -- encounter write wait behind a discharge.
 SELECT s.id, s.case_id, s.provider_organization_id, s.location_id, s.attending_practitioner_id,
        s.admission_at, s.estimated_days, s.expected_discharge_at, s.discharge_at, s.status,
-       s.service_request_id, s.authorization_id, s.admission_diagnosis_id,
+       s.service_request_id, s.authorization_id, s.admission_diagnosis_id, s.medical_report_id,
        COALESCE(trim_scale(s.authorized_days)::text, '')::text AS authorized_days,
        COALESCE(trim_scale(s.actual_days)::text, '')::text AS actual_days,
        COALESCE(trim_scale(s.released_days)::text, '')::text AS released_days, s.over_authorization, s.cancel_reason_code,
@@ -100,7 +100,7 @@ SELECT s.id, s.case_id, s.provider_organization_id, s.location_id, s.attending_p
 -- and a stay it could not see is a stay whose decision would silently do nothing.
 SELECT s.id, s.case_id, s.provider_organization_id, s.location_id, s.attending_practitioner_id,
        s.admission_at, s.estimated_days, s.expected_discharge_at, s.discharge_at, s.status,
-       s.service_request_id, s.authorization_id, s.admission_diagnosis_id,
+       s.service_request_id, s.authorization_id, s.admission_diagnosis_id, s.medical_report_id,
        COALESCE(trim_scale(s.authorized_days)::text, '')::text AS authorized_days,
        COALESCE(trim_scale(s.actual_days)::text, '')::text AS actual_days,
        COALESCE(trim_scale(s.released_days)::text, '')::text AS released_days, s.over_authorization, s.cancel_reason_code,
@@ -117,7 +117,7 @@ SELECT s.id, s.case_id, s.provider_organization_id, s.location_id, s.attending_p
 -- learn whether a next page exists.
 SELECT s.id, s.case_id, s.provider_organization_id, s.location_id, s.attending_practitioner_id,
        s.admission_at, s.estimated_days, s.expected_discharge_at, s.discharge_at, s.status,
-       s.service_request_id, s.authorization_id, s.admission_diagnosis_id,
+       s.service_request_id, s.authorization_id, s.admission_diagnosis_id, s.medical_report_id,
        COALESCE(trim_scale(s.authorized_days)::text, '')::text AS authorized_days,
        COALESCE(trim_scale(s.actual_days)::text, '')::text AS actual_days,
        COALESCE(trim_scale(s.released_days)::text, '')::text AS released_days, s.over_authorization, s.cancel_reason_code,
@@ -346,6 +346,61 @@ SELECT d.id, d.code, d.default_unit_type, d.requires_provider, d.active
  WHERE d.tenant_id = sqlc.arg('tenant_id')
    AND d.code = sqlc.arg('code');
 
+-- name: GetInpatientAdmissionServiceSetting :one
+-- Server-owned program selector. Absence preserves the historical INPATIENT_DAY path.
+SELECT value_json FROM platform.tenant_setting
+ WHERE tenant_id = sqlc.arg('tenant_id') AND setting_key = 'health.inpatient.admission_service'
+ FOR UPDATE;
+
+-- name: LockInpatientConfigTenant :one
+-- Serializes merges even when the setting row does not yet exist.
+SELECT id FROM platform.tenant WHERE id = sqlc.arg('tenant_id') FOR UPDATE;
+
+-- name: GetInpatientConfigProgram :one
+SELECT id, status FROM benefit.program
+ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('program_id') FOR UPDATE;
+
+-- name: PutInpatientAdmissionServiceSetting :exec
+INSERT INTO platform.tenant_setting (tenant_id, setting_key, value_json, is_sensitive)
+VALUES (sqlc.arg('tenant_id'), 'health.inpatient.admission_service', sqlc.arg('value_json')::jsonb, false)
+ON CONFLICT (tenant_id, setting_key) DO UPDATE SET value_json = EXCLUDED.value_json;
+
+-- name: GetInpatientAdmissionServiceDetails :one
+SELECT d.id, d.code, d.default_unit_type, d.requires_provider, d.active, d.fulfillment_mode,
+       c.domain_code, c.active AS category_active
+  FROM catalog.service_definition d
+  JOIN catalog.service_category c ON c.tenant_id=d.tenant_id AND c.id=d.category_id
+ WHERE d.tenant_id = sqlc.arg('tenant_id') AND d.code = sqlc.arg('code');
+
+-- name: CountInpatientAdmissionMappings :one
+-- Exact mapping of this enrolled plan at the admission date. A count other than one
+-- refuses a configured override; no arbitrary service or entitlement is selected.
+SELECT count(*) FROM benefit.enrollment e
+ JOIN benefit.plan p ON p.tenant_id=e.tenant_id AND p.id=e.plan_id
+ JOIN benefit.plan_version v ON v.tenant_id=p.tenant_id AND v.plan_id=p.id
+ JOIN benefit.service_entitlement_mapping m ON m.tenant_id=v.tenant_id AND m.plan_version_id=v.id
+ JOIN benefit.entitlement_definition d ON d.tenant_id=m.tenant_id AND d.plan_version_id=m.plan_version_id AND d.id=m.entitlement_definition_id
+ WHERE e.tenant_id=sqlc.arg('tenant_id') AND e.id=sqlc.arg('enrollment_id')
+   AND p.program_id=sqlc.arg('program_id') AND p.status='ACTIVE'
+   AND e.status='ACTIVE' AND e.valid_period @> sqlc.arg('admission_day')::date
+   AND v.status='PUBLISHED' AND v.valid_period @> sqlc.arg('admission_day')::date
+   AND m.service_definition_id=sqlc.arg('service_definition_id')
+   AND (m.valid_from IS NULL OR m.valid_from <= sqlc.arg('admission_day')::date)
+   AND (m.valid_to IS NULL OR m.valid_to > sqlc.arg('admission_day')::date)
+   AND d.status='ACTIVE' AND d.unit_type='NIGHT';
+
+-- name: GetOriginalAdmissionRequestLines :many
+-- The version/lineage of the request that opened the stay, never today's program selector.
+SELECT r.person_id, r.enrollment_id, r.program_id, r.provider_tenant_organization_id,
+       r.request_type, r.status AS request_status, v.status AS version_status,
+       i.service_definition_id, i.unit_type
+  FROM service.service_request r
+  JOIN service.service_request_version v ON v.tenant_id=r.tenant_id
+       AND v.service_request_id=r.id AND v.version_no=r.current_version_no
+  JOIN service.service_request_item i ON i.tenant_id=v.tenant_id AND i.service_request_version_id=v.id
+ WHERE r.tenant_id=sqlc.arg('tenant_id') AND r.id=sqlc.arg('request_id')
+ ORDER BY i.line_no;
+
 -- name: GetStayAdmissionDiagnosis :one
 -- The admission diagnosis has to belong to an encounter of this stay's own case. A
 -- diagnosis borrowed from another case would put another person's condition on this
@@ -355,3 +410,64 @@ SELECT g.id, e.case_id
   JOIN health.encounter e ON e.tenant_id = g.tenant_id AND e.id = g.encounter_id
  WHERE g.tenant_id = sqlc.arg('tenant_id')
    AND g.id = sqlc.arg('id');
+
+-- Admission payer lineage is locked in the fixed case, enrollment, membership, plan,
+-- program, payer order by the repository. Each next key is read only from a locked row.
+-- This prevents concurrent lineage edits from mixing payer policy and preauthorization.
+-- An absent or mismatched link fails closed; eligibility remains the request gate's job.
+-- name: LockAdmissionPayerCase :one
+SELECT c.id, c.person_id, c.program_id, c.enrollment_id, c.row_version
+  FROM health.health_case c
+ WHERE c.tenant_id = sqlc.arg('tenant_id') AND c.id = sqlc.arg('case_id')
+   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
+        OR c.provider_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
+ FOR SHARE;
+
+-- name: LockAdmissionPayerEnrollment :one
+SELECT e.id, e.sponsor_membership_id, e.plan_id, e.row_version
+  FROM benefit.enrollment e
+ WHERE e.tenant_id = sqlc.arg('tenant_id') AND e.id = sqlc.arg('enrollment_id')
+ FOR SHARE;
+
+-- name: LockAdmissionPayerMembership :one
+SELECT m.id, m.person_id, m.row_version
+  FROM party.sponsor_membership m
+ WHERE m.tenant_id = sqlc.arg('tenant_id') AND m.id = sqlc.arg('membership_id')
+ FOR SHARE;
+
+-- name: LockAdmissionPayerPlan :one
+SELECT pl.id, pl.program_id, pl.row_version
+  FROM benefit.plan pl
+ WHERE pl.tenant_id = sqlc.arg('tenant_id') AND pl.id = sqlc.arg('plan_id')
+ FOR SHARE;
+
+-- name: LockAdmissionPayerProgram :one
+SELECT pr.id, pr.payer_tenant_organization_id, pr.row_version
+  FROM benefit.program pr
+ WHERE pr.tenant_id = sqlc.arg('tenant_id') AND pr.id = sqlc.arg('program_id')
+ FOR SHARE;
+
+-- name: LockAdmissionPayerRelationship :one
+SELECT payer.id, payer.row_version
+  FROM directory.tenant_organization payer
+ WHERE payer.tenant_id = sqlc.arg('tenant_id') AND payer.id = sqlc.arg('payer_id')
+   AND payer.relationship_role = 'PAYER' AND payer.status = 'ACTIVE'
+   AND payer.valid_period @> sqlc.arg('command_day')::date
+ FOR SHARE;
+
+-- name: InsertStayAdmissionPayerContextProof :exec
+INSERT INTO health.stay_admission_payer_context_proof (
+ tenant_id,stay_id,case_id,case_row_version,enrollment_id,enrollment_row_version,
+ membership_id,membership_row_version,person_id,plan_id,plan_row_version,
+ program_id,program_row_version,payer_id,payer_row_version,context_version,
+ base_activation_id,payer_activation_id,schedule_id,backdate_content_id,
+ future_content_id,admission_day,command_day,tenant_zone)
+VALUES (
+ sqlc.arg('tenant_id'),sqlc.arg('stay_id'),sqlc.arg('case_id'),sqlc.arg('case_row_version'),
+ sqlc.arg('enrollment_id'),sqlc.arg('enrollment_row_version'),sqlc.arg('membership_id'),
+ sqlc.arg('membership_row_version'),sqlc.arg('person_id'),sqlc.arg('plan_id'),
+ sqlc.arg('plan_row_version'),sqlc.arg('program_id'),sqlc.arg('program_row_version'),
+ sqlc.arg('payer_id'),sqlc.arg('payer_row_version'),sqlc.arg('context_version'),
+ sqlc.arg('base_activation_id'),sqlc.arg('payer_activation_id'),sqlc.arg('schedule_id'),
+ sqlc.narg('backdate_content_id'),sqlc.narg('future_content_id'),
+ sqlc.arg('admission_day')::date,sqlc.arg('command_day')::date,sqlc.arg('tenant_zone'));

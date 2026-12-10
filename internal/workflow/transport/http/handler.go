@@ -61,13 +61,15 @@ type Denier interface {
 // Middlewares are the wrappers the integrator applies in cmd/api: the Idempotency-Key
 // middleware on every command that changes state. A nil field means "no wrapper".
 type Middlewares struct {
-	CreateQueue  func(http.Handler) http.Handler
-	ClaimItem    func(http.Handler) http.Handler
-	ReleaseItem  func(http.Handler) http.Handler
-	ReassignItem func(http.Handler) http.Handler
-	CompleteItem func(http.Handler) http.Handler
-	AddComment   func(http.Handler) http.Handler
-	PutPolicies  func(http.Handler) http.Handler
+	CreateQueue               func(http.Handler) http.Handler
+	ClaimItem                 func(http.Handler) http.Handler
+	ReleaseItem               func(http.Handler) http.Handler
+	ReassignItem              func(http.Handler) http.Handler
+	RecoverItem               func(http.Handler) http.Handler
+	AcknowledgeReconciliation func(http.Handler) http.Handler
+	CompleteItem              func(http.Handler) http.Handler
+	AddComment                func(http.Handler) http.Handler
+	PutPolicies               func(http.Handler) http.Handler
 }
 
 // Handler serves the work queue, work item, comment and approval policy operations.
@@ -100,6 +102,8 @@ func (h *Handler) ItemRoutes(r chi.Router, mw Middlewares) {
 	r.With(wrap(mw.ClaimItem)).Post("/{workItemId}/claim", h.ClaimWorkItem)
 	r.With(wrap(mw.ReleaseItem)).Post("/{workItemId}/release", h.ReleaseWorkItem)
 	r.With(wrap(mw.ReassignItem)).Post("/{workItemId}/reassign", h.ReassignWorkItem)
+	r.With(wrap(mw.RecoverItem)).Post("/{workItemId}/recover", h.RecoverWorkItem)
+	r.With(wrap(mw.AcknowledgeReconciliation)).Post("/{workItemId}/acknowledge-reconciliation", h.AcknowledgeReconciliationWorkItem)
 	r.With(wrap(mw.CompleteItem)).Post("/{workItemId}/complete", h.CompleteWorkItem)
 	r.Get("/{workItemId}/comments", h.ListWorkItemComments)
 	r.With(wrap(mw.AddComment)).Post("/{workItemId}/comments", h.AddWorkItemComment)
@@ -194,11 +198,17 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 			"Bu iş kalemi sizde değil",
 			"Başkasının üzerindeki işi almak için yeniden atama yetkisi gerekir.")
 	case errors.Is(err, application.ErrPolicyOverlap):
+	case errors.Is(err, application.ErrAssigneeIneligible):
+		problem(w, r, http.StatusUnprocessableEntity, "work-items/assignee-ineligible", "WORK_ITEM_ASSIGNEE_INELIGIBLE",
+			"Atanan kişi bu kuyruktaki işi üstlenemez", "")
+	case errors.Is(err, application.ErrPolicyOverlap):
 		problem(w, r, http.StatusConflict, "approval-policies/overlap", "APPROVAL_POLICY_OVERLAP",
 			"Aynı işlem ve kapsam için çakışan dönem var", "")
 	case errors.Is(err, application.ErrVersionMismatch):
 		problem(w, r, http.StatusPreconditionFailed, "generic/etag-mismatch", "ETAG_MISMATCH",
 			"Kayıt bu arada değişti", "Güncel sürümü alıp değişikliğinizi yeniden uygulayın.")
+	case errors.Is(err, identity.ErrPermissionDenied):
+		problem(w, r, http.StatusForbidden, "generic/permission-denied", "PERMISSION_DENIED", "Bu işlem için yetki yok", "")
 	case errors.Is(err, httpx.ErrInvalidCursor):
 		problem(w, r, http.StatusBadRequest, "generic/cursor-invalid", "CURSOR_INVALID",
 			"Sayfa imleci geçersiz", "")

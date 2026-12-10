@@ -39,7 +39,7 @@ func (s *Service) BookingCancellationEvidence(ctx context.Context, tx pgx.Tx,
 		in.ReservationID == uuid.Nil || in.ServiceDefinitionID == uuid.Nil {
 		return nil, nil
 	}
-	auth, err := s.repo.LockAuthorization(ctx, tx, in.TenantID, in.AuthorizationID, Scope{})
+	auth, err := s.repo.LockAuthorization(ctx, tx, in.TenantID, in.AuthorizationID, systemScope())
 	if errors.Is(err, ErrAuthorizationNotFound) {
 		return nil, nil
 	}
@@ -52,7 +52,7 @@ func (s *Service) BookingCancellationEvidence(ctx context.Context, tx pgx.Tx,
 	if !domain.Open(auth.Status) && auth.Status != domain.StatusUsed {
 		return nil, nil
 	}
-	request, err := s.repo.GetRequest(ctx, tx, in.TenantID, auth.RequestID, Scope{})
+	request, err := s.repo.GetRequest(ctx, tx, in.TenantID, auth.RequestID, systemScope())
 	if errors.Is(err, ErrRequestNotFound) {
 		return nil, nil
 	}

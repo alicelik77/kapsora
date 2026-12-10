@@ -4,10 +4,13 @@ package dbtests
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/celikbros/kapsora/db/migrations"
 	"github.com/celikbros/kapsora/internal/platform/dbmigrate"
 	"github.com/celikbros/kapsora/internal/platform/dbtest"
 )
@@ -51,16 +54,42 @@ func TestInvitationMigration56To57PreservesAcceptedExisting(t *testing.T) {
 	}
 }
 
-// expectedSchemaVersion is the number of the newest migration file.
-const expectedSchemaVersion = 61
+// The embedded migration set is the schema shipped by this binary. Discover its
+// highest version so adding a migration cannot leave this assertion stale.
+func latestEmbeddedMigrationVersion(t *testing.T) uint64 {
+	t.Helper()
+	files, err := migrations.FS.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var latest uint64
+	for _, file := range files {
+		if file.IsDir() || !strings.HasSuffix(file.Name(), ".up.sql") {
+			continue
+		}
+		prefix, _, found := strings.Cut(file.Name(), "_")
+		version, err := strconv.ParseUint(prefix, 10, 64)
+		if !found || err != nil || version == 0 {
+			t.Fatalf("invalid embedded migration filename %q", file.Name())
+		}
+		if version > latest {
+			latest = version
+		}
+	}
+	if latest == 0 {
+		t.Fatal("no embedded forward migration found")
+	}
+	return latest
+}
 
 func TestMigrateUpFromEmptyDatabase(t *testing.T) {
+	expectedSchemaVersion := latestEmbeddedMigrationVersion(t)
 	h := dbtest.New(t)
 
 	if h.Migration.Dirty {
 		t.Fatalf("schema is dirty after migrate up")
 	}
-	if h.Migration.Version != expectedSchemaVersion {
+	if uint64(h.Migration.Version) != expectedSchemaVersion {
 		t.Fatalf("schema version = %d, want %d", h.Migration.Version, expectedSchemaVersion)
 	}
 
@@ -69,7 +98,7 @@ func TestMigrateUpFromEmptyDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second migrate up: %v", err)
 	}
-	if again.Version != expectedSchemaVersion || again.Dirty {
+	if uint64(again.Version) != expectedSchemaVersion || again.Dirty {
 		t.Fatalf("second run: version=%d dirty=%t", again.Version, again.Dirty)
 	}
 }

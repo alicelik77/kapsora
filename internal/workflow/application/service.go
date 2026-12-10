@@ -19,13 +19,15 @@ import (
 
 // Service implements the work queue, work item, comment and approval policy use cases.
 type Service struct {
-	pool      *pgxpool.Pool
-	repo      Repository
-	audit     audit.Recorder
-	cursors   *httpx.CursorCodec
-	claimHook ClaimHook
-	logger    *slog.Logger
-	now       func() time.Time
+	pool             *pgxpool.Pool
+	repo             Repository
+	audit            audit.Recorder
+	cursors          *httpx.CursorCodec
+	claimHook        ClaimHook
+	fiscalVisibility FiscalVisibility
+	refreshContext   func(context.Context, identity.RequestContext) (identity.RequestContext, error)
+	logger           *slog.Logger
+	now              func() time.Time
 }
 
 // ClaimHook lets the module that raised a piece of work react to somebody taking it, inside
@@ -53,7 +55,9 @@ type Deps struct {
 	// ClaimHook is told when a work item is claimed. nil means nothing is told, which is
 	// what a process with no producing module wired into it should do.
 	ClaimHook ClaimHook
-	Logger    *slog.Logger
+	// RefreshContext reloads current grants after the work item is read.
+	RefreshContext func(context.Context, identity.RequestContext) (identity.RequestContext, error)
+	Logger         *slog.Logger
 	// Now defaults to time.Now; tests pin it so a clock is deterministic.
 	Now func() time.Time
 }
@@ -74,7 +78,7 @@ func New(d Deps) (*Service, error) {
 	}
 	return &Service{
 		pool: d.Pool, repo: d.Repo, audit: d.Audit, cursors: d.Cursors,
-		claimHook: d.ClaimHook, logger: d.Logger, now: d.Now,
+		claimHook: d.ClaimHook, refreshContext: d.RefreshContext, logger: d.Logger, now: d.Now,
 	}, nil
 }
 

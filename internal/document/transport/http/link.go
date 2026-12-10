@@ -12,18 +12,10 @@ import (
 
 // LinkDocument implements linkDocument.
 func (h *Handler) LinkDocument(w http.ResponseWriter, r *http.Request) {
-	rc, err := identity.Require(r.Context(), PermissionLink)
-	bookingEvidenceOnly := err != nil
-	if bookingEvidenceOnly {
-		if !rc.Has(application.PermissionBookingEvidenceLink) {
-			h.require(w, r, PermissionLink)
-			return
-		}
-		var ok bool
-		rc, ok = h.require(w, r, application.PermissionBookingEvidenceLink)
-		if !ok {
-			return
-		}
+	rc, ok := identity.FromContext(r.Context())
+	if !ok {
+		h.require(w, r, PermissionLink)
+		return
 	}
 	id, ok := h.pathUUID(w, r, "documentId", application.ErrObjectNotFound)
 	if !ok {
@@ -43,12 +35,28 @@ func (h *Handler) LinkDocument(w http.ResponseWriter, r *http.Request) {
 	if body.RequiredPermission != nil {
 		in.RequiredPermission = *body.RequiredPermission
 	}
+	general := application.OperationAllowed(rc, PermissionLink)
+	bookingAlternative :=
+		in.AggregateType == "BOOKING" && in.DocumentTypeCode == "NO_SHOW_EVIDENCE" &&
+			in.RequiredPermission == "" &&
+			application.OperationAllowed(rc, application.PermissionBookingEvidenceLink)
+	if !general && !bookingAlternative {
+		h.deny.Deny(w, r, identity.ErrPermissionDenied, PermissionLink)
+		return
+	}
 
 	var link application.LinkRecord
-	if bookingEvidenceOnly {
+	var err error
+	if !general {
 		link, err = h.svc.LinkBookingEvidence(r.Context(), rc, id, in)
 	} else {
 		link, err = h.svc.LinkDocument(r.Context(), rc, id, in)
+		if errors.Is(err, application.ErrObjectNotFound) && bookingAlternative {
+			// The general grant may cover a different organization. A failed
+			// object lookup has no mutation, so the narrow source predicate can
+			// independently authorize this exact evidence pair.
+			link, err = h.svc.LinkBookingEvidence(r.Context(), rc, id, in)
+		}
 	}
 	if errors.Is(err, identity.ErrPermissionDenied) {
 		h.deny.Deny(w, r, err, application.PermissionBookingEvidenceLink)

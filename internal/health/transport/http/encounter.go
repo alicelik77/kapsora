@@ -1,11 +1,13 @@
 package healthhttp
 
 import (
+	"errors"
 	"net/http"
 
 	kapsorav1 "github.com/celikbros/kapsora/api/generated/kapsorav1"
 	"github.com/celikbros/kapsora/internal/health/application"
 	"github.com/celikbros/kapsora/internal/health/domain"
+	"github.com/celikbros/kapsora/internal/identity"
 )
 
 // CreateEncounter implements createEncounter.
@@ -128,6 +130,10 @@ func (h *Handler) ListHealthAccessLog(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !application.CanReadTenantAccessLog(rc) {
+		h.deny.Deny(w, r, identity.ErrPermissionDenied, PermissionAuditRead)
+		return
+	}
 	var fields []domain.FieldError
 	personID := queryUUID(r, "personId", &fields)
 	if len(fields) > 0 {
@@ -136,6 +142,10 @@ func (h *Handler) ListHealthAccessLog(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := h.svc.ListAccessLog(r.Context(), rc, personID, r.URL.Query().Get("cursor"), queryLimit(r))
 	if err != nil {
+		if errors.Is(err, identity.ErrPermissionDenied) {
+			h.deny.Deny(w, r, err, PermissionAuditRead)
+			return
+		}
 		h.writeError(w, r, err)
 		return
 	}

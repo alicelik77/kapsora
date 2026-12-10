@@ -1,0 +1,10 @@
+DROP TABLE IF EXISTS fiscal.mock_response_event;
+DROP TABLE IF EXISTS fiscal.mock_response_adapter_receipt;
+DROP TABLE IF EXISTS fiscal.mock_response_delivery;
+DROP TABLE IF EXISTS fiscal.mock_response_editor;
+DROP TABLE IF EXISTS fiscal.mock_response;
+DROP FUNCTION IF EXISTS fiscal.guard_mock_response_approved();
+DROP FUNCTION IF EXISTS fiscal.guard_mock_response_editor();
+DROP FUNCTION IF EXISTS fiscal.guard_mock_response_delivery();
+DELETE FROM iam.role_permission WHERE permission_code IN('fiscal.mock.response.prepare','fiscal.mock.response.approve');
+DELETE FROM iam.permission WHERE code IN('fiscal.mock.response.prepare','fiscal.mock.response.approve');

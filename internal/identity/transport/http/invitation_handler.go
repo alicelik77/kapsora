@@ -36,6 +36,7 @@ func (h *InvitationHandler) ManagerRoutes(r chi.Router, cancelMiddleware func(ht
 	r.With(h.manageAuthorization).Post("/", h.Create)
 	r.Get("/{invitationId}", h.Get)
 	r.With(h.manageAuthorization, cancelMiddleware).Post("/{invitationId}/cancel", h.Cancel)
+	r.With(h.manageAuthorization).Post("/{invitationId}/handoff", h.Handoff)
 }
 
 func (h *InvitationHandler) RecipientRoutes(r chi.Router) {
@@ -106,10 +107,12 @@ func (h *InvitationHandler) InspectNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, struct {
-		TenantDisplayName string `json:"tenantDisplayName"`
-		InvitationStatus  string `json:"invitationStatus"`
-		ExpiresAt         string `json:"expiresAt"`
-	}{result.TenantDisplayName, result.Status, result.ExpiresAt.UTC().Format("2006-01-02T15:04:05.000Z")})
+		TenantDisplayName  string `json:"tenantDisplayName"`
+		InvitationStatus   string `json:"invitationStatus"`
+		ExpiresAt          string `json:"expiresAt"`
+		Purpose            string `json:"purpose,omitempty"`
+		PersonConfirmation string `json:"personConfirmation,omitempty"`
+	}{result.TenantDisplayName, result.Status, result.ExpiresAt.UTC().Format("2006-01-02T15:04:05.000Z"), result.Purpose, result.PersonConfirmation})
 }
 
 func newInvitationResponse(result application.AcceptedNewInvitation) any {
@@ -380,6 +383,41 @@ func (h *InvitationHandler) Cancel(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("ETag", directoryETag(item.RowVersion))
 	writeJSON(w, invitationBody(item))
+}
+
+func (h *InvitationHandler) Handoff(w http.ResponseWriter, r *http.Request) {
+	rc, err := identity.RequireStepUp(r.Context(), "identity.user.manage")
+	if err != nil {
+		h.middleware.Deny(w, r, err, "identity.user.manage")
+		return
+	}
+	if _, valid := invitationKey(r); !valid {
+		problem(w, r, http.StatusBadRequest, "generic/idempotency-key-required", "IDEMPOTENCY_KEY_REQUIRED", "Idempotency-Key gerekli", "")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "invitationId"))
+	if err != nil {
+		h.notFound(w, r)
+		return
+	}
+	raw := strings.TrimSpace(r.Header.Get("If-Match"))
+	version, err := strconv.ParseInt(strings.Trim(raw, `"`), 10, 64)
+	if err != nil || version < 1 || raw != directoryETag(version) {
+		problem(w, r, http.StatusPreconditionRequired, "generic/precondition-required", "IF_MATCH_REQUIRED", "If-Match gerekli", "")
+		return
+	}
+	content, err := io.ReadAll(io.LimitReader(r.Body, 1))
+	if err != nil || len(content) != 0 {
+		problem(w, r, http.StatusBadRequest, "generic/invalid-request-body", "INVALID_REQUEST_BODY", "Boş gövde gerekli", "")
+		return
+	}
+	out, err := h.svc.Handoff(r.Context(), rc, id, version, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	w.Header().Set("ETag", directoryETag(out.RowVersion))
+	writeJSON(w, out)
 }
 
 func (h *InvitationHandler) recipientActor(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {

@@ -384,6 +384,12 @@ func (f *fixture) providerRC() identity.RequestContext {
 			Type: application.ScopeOrganization,
 			ID:   uuid.NullUUID{UUID: f.provider, Valid: true},
 		}},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:   {{Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.provider, Valid: true}}},
+			application.PermissionCreate: {{Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.provider, Valid: true}}},
+			application.PermissionSubmit: {{Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.provider, Valid: true}}},
+			application.PermissionCancel: {{Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.provider, Valid: true}}},
+		},
 	}
 }
 
@@ -396,6 +402,12 @@ func (f *fixture) medicalRC() identity.RequestContext {
 		Permissions: map[string]struct{}{
 			application.PermissionRead: {}, application.PermissionMedicalReview: {},
 			application.PermissionClinicalRead: {}, application.PermissionSensitiveRead: {},
+		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:          {{Type: "TENANT"}},
+			application.PermissionMedicalReview: {{Type: "TENANT"}},
+			application.PermissionClinicalRead:  {{Type: "TENANT"}},
+			application.PermissionSensitiveRead: {{Type: "TENANT"}},
 		},
 	}
 }
@@ -410,6 +422,10 @@ func (f *fixture) financialRC() identity.RequestContext {
 		Permissions: map[string]struct{}{
 			application.PermissionRead: {}, application.PermissionFinancialReview: {},
 		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:            {{Type: "TENANT"}},
+			application.PermissionFinancialReview: {{Type: "TENANT"}},
+		},
 	}
 }
 
@@ -418,8 +434,9 @@ func (f *fixture) financialRC() identity.RequestContext {
 func (f *fixture) sponsorHRRC() identity.RequestContext {
 	return identity.RequestContext{
 		TenantID: f.tenant, MembershipID: uuid.New(),
-		Principal:   identity.Principal{ActorID: f.actor},
-		Permissions: map[string]struct{}{application.PermissionRead: {}},
+		Principal:        identity.Principal{ActorID: f.actor},
+		Permissions:      map[string]struct{}{application.PermissionRead: {}},
+		PermissionScopes: map[string][]identity.Scope{application.PermissionRead: {{Type: "TENANT"}}},
 	}
 }
 
@@ -433,6 +450,13 @@ func (f *fixture) requestRC() identity.RequestContext {
 			servicerequestapp.PermissionRead: {}, servicerequestapp.PermissionCreate: {},
 			servicerequestapp.PermissionSubmit: {}, servicerequestapp.PermissionReview: {},
 			"authorization.manage": {},
+		},
+		PermissionScopes: map[string][]identity.Scope{
+			servicerequestapp.PermissionRead:   {{Type: "TENANT"}},
+			servicerequestapp.PermissionCreate: {{Type: "TENANT"}},
+			servicerequestapp.PermissionSubmit: {{Type: "TENANT"}},
+			servicerequestapp.PermissionReview: {{Type: "TENANT"}},
+			authorizationapp.PermissionManage:  {{Type: "TENANT"}},
 		},
 	}
 }

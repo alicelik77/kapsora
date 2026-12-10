@@ -414,6 +414,14 @@ func (s *Service) writeBookingClaim(ctx context.Context, tx pgx.Tx, rc identity.
 func (s *Service) createSourceClaim(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 	row NewClaimRow,
 ) (ClaimRecord, error) {
+	if err := s.checkAuthorizationLineage(ctx, tx, rc.TenantID, AuthorizationLineage{
+		AuthorizationID: uuidValue(row.AuthorizationID), PersonID: row.PersonID,
+		EnrollmentID: row.EnrollmentID, ProgramID: row.ProgramID,
+		ProviderOrganizationID: row.ProviderOrganizationID,
+		SourceType:             row.SourceType, SourceID: row.SourceID, CaseID: row.CaseID,
+	}); err != nil {
+		return ClaimRecord{}, err
+	}
 	for attempt := 0; attempt < referenceAttempts; attempt++ {
 		reference, err := newReference(s.now())
 		if err != nil {

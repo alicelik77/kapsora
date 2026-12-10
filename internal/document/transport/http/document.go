@@ -2,16 +2,26 @@ package documenthttp
 
 import (
 	"encoding/hex"
+	"errors"
+	"io"
 	"net/http"
+
+	"github.com/google/uuid"
 
 	kapsorav1 "github.com/celikbros/kapsora/api/generated/kapsorav1"
 	"github.com/celikbros/kapsora/internal/document/application"
 	"github.com/celikbros/kapsora/internal/document/domain"
+	"github.com/celikbros/kapsora/internal/identity"
+	"github.com/celikbros/kapsora/internal/platform/idempotency"
 )
 
 // ListDocuments implements listDocuments.
 func (h *Handler) ListDocuments(w http.ResponseWriter, r *http.Request) {
 	rc, ok := h.require(w, r, PermissionRead)
+	if !ok {
+		return
+	}
+	access, ok := h.accessRequest(w, r)
 	if !ok {
 		return
 	}
@@ -27,7 +37,7 @@ func (h *Handler) ListDocuments(w http.ResponseWriter, r *http.Request) {
 		writeValidation(w, r, fields)
 		return
 	}
-	page, err := h.svc.ListDocuments(r.Context(), rc, filter)
+	page, err := h.svc.ListDocumentsWithAccess(r.Context(), rc, filter, access)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -70,6 +80,12 @@ func (h *Handler) CreateUpload(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
+	idempotency.RecordDocumentAuthority(r.Context(), idempotency.DocumentAuthority{
+		Command: "document.upload_create", DocumentID: reservation.Document.Object.ID,
+		OwnerKnown: true, OwnerOrganizationID: reservation.Document.Object.OwnerOrganizationID,
+		OwnerPersonKnown: rc.App == identity.AppMember,
+		OwnerPersonID:    memberReceiptPerson(rc, reservation.Document.Object.OwnerPersonID),
+	})
 	out := kapsorav1.DocumentUpload{Document: documentView(reservation.Document)}
 	if reservation.Upload != nil {
 		out.Upload = &kapsorav1.PresignedUpload{
@@ -86,6 +102,10 @@ func (h *Handler) CompleteUpload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	access, ok := h.accessRequest(w, r)
+	if !ok {
+		return
+	}
 	id, ok := h.pathUUID(w, r, "documentId", application.ErrObjectNotFound)
 	if !ok {
 		return
@@ -94,11 +114,17 @@ func (h *Handler) CompleteUpload(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	doc, err := h.svc.CompleteUpload(r.Context(), rc, id, body.Sha256, body.ByteSize)
+	doc, err := h.svc.CompleteUploadWithAccess(r.Context(), rc, id, body.Sha256, body.ByteSize, access)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
 	}
+	idempotency.RecordDocumentAuthority(r.Context(), idempotency.DocumentAuthority{
+		Command: "document.upload_complete", DocumentID: doc.Object.ID,
+		OwnerKnown: true, OwnerOrganizationID: doc.Object.OwnerOrganizationID,
+		OwnerPersonKnown: rc.App == identity.AppMember,
+		OwnerPersonID:    memberReceiptPerson(rc, doc.Object.OwnerPersonID),
+	})
 	writeJSON(w, http.StatusOK, documentView(doc))
 }
 
@@ -108,11 +134,15 @@ func (h *Handler) GetDocument(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	access, ok := h.accessRequest(w, r)
+	if !ok {
+		return
+	}
 	id, ok := h.pathUUID(w, r, "documentId", application.ErrObjectNotFound)
 	if !ok {
 		return
 	}
-	doc, err := h.svc.GetDocument(r.Context(), rc, id)
+	doc, err := h.svc.GetDocumentWithAccess(r.Context(), rc, id, access)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -155,9 +185,90 @@ func (h *Handler) DownloadDocument(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) PutBytes(w http.ResponseWriter, r *http.Request) {
+	rc, ok := h.require(w, r, PermissionUpload)
+	if !ok {
+		return
+	}
+	id, ok := h.pathUUID(w, r, "documentId", application.ErrObjectNotFound)
+	if !ok {
+		return
+	}
+	access, ok := h.accessRequest(w, r)
+	if !ok {
+		return
+	}
+	if r.ContentLength < 1 {
+		http.Error(w, "Content-Length required", http.StatusLengthRequired)
+		return
+	}
+	if err := h.svc.PutLocalBytes(r.Context(), rc, id, r.Header.Get("Content-Type"), r.Body, r.ContentLength, access); err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) GetBytes(w http.ResponseWriter, r *http.Request) {
+	rc, ok := identity.FromContext(r.Context())
+	if !ok {
+		h.deny.Deny(w, r, identity.ErrUnauthenticated, PermissionRead)
+		return
+	}
+	id, ok := h.pathUUID(w, r, "documentId", application.ErrObjectNotFound)
+	if !ok {
+		return
+	}
+	if r.Header.Get("Range") != "" {
+		w.Header().Set("Content-Range", "bytes */*")
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	access, ok := h.accessRequest(w, r)
+	if !ok {
+		return
+	}
+	body, doc, err := h.svc.OpenBytes(r.Context(), rc, id, application.DownloadRequest{PurposeCode: access.PurposeCode, ReasonText: access.ReasonText})
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	defer func() { _ = body.Close() }()
+	w.Header().Set("Content-Type", doc.Object.ContentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", "attachment")
+	// A clean object has a recorded size. A short or overlong upstream body is a
+	// failed transfer, not a successful partial document response.
+	if doc.Object.ByteSize == nil || *doc.Object.ByteSize < 0 {
+		h.logger.Error("document byte stream has no valid size", "document_id", id)
+		panic(http.ErrAbortHandler)
+	}
+	if copyErr := copyDocumentBytes(w, body, *doc.Object.ByteSize); copyErr != nil {
+		h.logger.Error("document byte stream failed", "document_id", id)
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// copyDocumentBytes verifies the persisted size without buffering the object.
+func copyDocumentBytes(w io.Writer, body io.Reader, size int64) error {
+	_, copyErr := io.CopyN(w, body, size)
+	if copyErr == nil {
+		var extra [1]byte
+		var n int
+		n, copyErr = io.ReadFull(body, extra[:])
+		if n > 0 {
+			copyErr = io.ErrUnexpectedEOF
+		}
+		if errors.Is(copyErr, io.EOF) {
+			copyErr = nil
+		}
+	}
+	return copyErr
+}
+
 // documentView renders one document with its links. The object key is deliberately absent:
-// it is where the bytes are, and the only legitimate way to reach them is a presigned URL
-// this API mints.
+// it is where the bytes are, and only the server-side authenticated route opens them.
 func documentView(doc application.Document) kapsorav1.Document {
 	object := doc.Object
 	out := kapsorav1.Document{
@@ -188,4 +299,11 @@ func documentView(doc application.Document) kapsorav1.Document {
 		out.Links = append(out.Links, linkView(link))
 	}
 	return out
+}
+
+func memberReceiptPerson(rc identity.RequestContext, person *uuid.UUID) *uuid.UUID {
+	if rc.App != identity.AppMember {
+		return nil
+	}
+	return person
 }

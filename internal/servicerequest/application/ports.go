@@ -52,31 +52,65 @@ var (
 	ErrReferenceCollision = errors.New("servicerequest: could not allocate a free request reference")
 )
 
-// Scope is the caller's provider boundary. A nil slice means "no restriction"; an empty
-// non-nil slice restricts the caller to nothing, which is the safe reading of a grant that
-// names no organization.
+// Scope is the union of valid branches carrying the selected operation. A zero scope
+// denies every row. MemberPersonID is an additional mandatory cap, never an alternative.
 type Scope struct {
+	AllowTenant     bool
 	OrganizationIDs []uuid.UUID
+	AllowedPersonID *uuid.UUID
+	MemberPersonID  *uuid.UUID
 }
 
-// Restricted reports whether the caller is bound to a set of organizations.
-func (s Scope) Restricted() bool { return s.OrganizationIDs != nil }
-
-// scopeOf reads the caller's organization grants. A tenant-wide actor has none.
-func scopeOf(rc identity.RequestContext) Scope {
-	var ids []uuid.UUID
-	for _, s := range rc.Scopes {
-		if s.Type != ScopeOrganization {
-			continue
-		}
-		if ids == nil {
-			ids = []uuid.UUID{}
-		}
-		if s.ID.Valid {
-			ids = append(ids, s.ID.UUID)
+// Allows checks the same predicate as the scoped SQL for a proposed resource.
+func (s Scope) Allows(personID uuid.UUID, providerID *uuid.UUID) bool {
+	if s.MemberPersonID != nil && *s.MemberPersonID != personID {
+		return false
+	}
+	if s.AllowTenant || (s.AllowedPersonID != nil && *s.AllowedPersonID == personID) {
+		return true
+	}
+	if providerID != nil {
+		for _, id := range s.OrganizationIDs {
+			if id == *providerID {
+				return true
+			}
 		}
 	}
-	return Scope{OrganizationIDs: ids}
+	return false
+}
+
+// scopeOf only admits scopes carried by the named permission on an eligible grant.
+func scopeOf(rc identity.RequestContext, permissions ...string) Scope {
+	var out Scope
+	if rc.App == identity.AppMember {
+		person := uuid.Nil
+		if id, ok := rc.PersonScope(); ok {
+			person = id
+		}
+		out.MemberPersonID = &person
+	}
+	for _, permission := range permissions {
+		if !rc.Has(permission) {
+			continue
+		}
+		for _, grant := range rc.PermissionScopes[permission] {
+			switch grant.Type {
+			case "TENANT":
+				if !grant.ID.Valid && grant.ID.UUID == uuid.Nil {
+					out.AllowTenant = true
+				}
+			case ScopeOrganization:
+				if grant.ID.Valid && grant.ID.UUID != uuid.Nil {
+					out.OrganizationIDs = append(out.OrganizationIDs, grant.ID.UUID)
+				}
+			case identity.ScopePerson:
+				if person, ok := rc.PersonScope(); ok && grant.ID.Valid && grant.ID.UUID == person {
+					out.AllowedPersonID = &person
+				}
+			}
+		}
+	}
+	return out
 }
 
 // DocumentEvidence names a clean, retained attachment used by the submit gate.
@@ -199,6 +233,9 @@ type RequestQuery struct {
 	ServiceDateTo          *time.Time
 	CreatedFrom            *time.Time
 	CreatedTo              *time.Time
+	CreatedDateFrom        *time.Time
+	CreatedDateTo          *time.Time
+	CreatorID              *uuid.UUID
 	After                  *httpx.Cursor
 	PageSize               int
 }
@@ -411,6 +448,8 @@ type Repository interface {
 	GetRequest(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (RequestRecord, error)
 	// LockRequest reads the row FOR UPDATE, so two commands on one request serialise.
 	LockRequest(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (RequestRecord, error)
+	// BookingWithdrawalEvidence proves the exact persisted booking/request/property chain.
+	BookingWithdrawalEvidence(ctx context.Context, tx pgx.Tx, tenantID, bookingID, requestID uuid.UUID) (BookingWithdrawalEvidence, error)
 	ListRequests(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, q RequestQuery) ([]RequestRecord, error)
 	UpdateDraftHeader(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, in DraftHeaderRow, expected int64) error
 	// TouchRequest bumps row_version without changing a business field, so replacing the

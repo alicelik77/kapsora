@@ -172,7 +172,7 @@ func TestLifecycleGates(t *testing.T) {
 		if domain.CanCancel(status) != wantCancel {
 			t.Errorf("CanCancel(%s) = %t, want %t", status, !wantCancel, wantCancel)
 		}
-		wantSupersede := status == domain.StatusReturned || status == domain.StatusRejected
+		wantSupersede := status == domain.StatusReturned
 		if domain.CanSupersede(status) != wantSupersede {
 			t.Errorf("CanSupersede(%s) = %t, want %t", status, !wantSupersede, wantSupersede)
 		}
@@ -182,6 +182,9 @@ func TestLifecycleGates(t *testing.T) {
 	// the wrong figures.
 	if domain.CanSupersede(domain.StatusSubmitted) {
 		t.Error("a SUBMITTED invoice may not be superseded")
+	}
+	if domain.CanSupersede(domain.StatusRejected) {
+		t.Error("a REJECTED invoice may not be superseded")
 	}
 }
 

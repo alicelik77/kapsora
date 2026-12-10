@@ -25,6 +25,10 @@ func TestClaimTenantAndProviderBoundariesPreserveDraft(t *testing.T) {
 	foreignTenant.MembershipID = f.h.CreateMembership(foreignTenant.TenantID, f.actor)
 	foreignProvider := f.providerRC()
 	foreignProvider.Scopes = []identity.Scope{{Type: "ORGANIZATION", ID: uuid.NullUUID{UUID: f.otherOrg, Valid: true}}}
+	foreignProvider.PermissionScopes = map[string][]identity.Scope{}
+	for permission := range foreignProvider.Permissions {
+		foreignProvider.PermissionScopes[permission] = foreignProvider.Scopes
+	}
 	for name, rc := range map[string]identity.RequestContext{"tenant": foreignTenant, "provider": foreignProvider} {
 		t.Run(name, func(t *testing.T) {
 			assertHidden := func(err error) {

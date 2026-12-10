@@ -16,6 +16,7 @@ package reporthttp
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -121,6 +122,8 @@ func (h *Handler) require(w http.ResponseWriter, r *http.Request, permission str
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *domain.ValidationError
 	switch {
+	case errors.Is(err, identity.ErrUnauthenticated), errors.Is(err, identity.ErrPermissionDenied):
+		h.deny.Deny(w, r, err, PermissionExport)
 	case errors.As(err, &ve):
 		writeValidation(w, r, ve.Fields)
 	case errors.Is(err, application.ErrExportNotFound):
@@ -158,9 +161,9 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		problem(w, r, http.StatusBadRequest, "generic/cursor-invalid", "CURSOR_INVALID",
 			"Sayfa imleci geçersiz", "")
 	default:
-		// A reporting error carries no identifier and no clinical text: this module's errors name
-		// codes, statuses and exact decimals, and no line description ever reaches one.
-		h.logger.Error("report request failed", "error", err)
+		// Driver and document-store errors can carry row text, filenames or tokens.
+		h.logger.Error("report request failed", "operation", "report.http.request",
+			"request_id", httpx.RequestIDFrom(r.Context()), "error_type", fmt.Sprintf("%T", err))
 		problem(w, r, http.StatusInternalServerError, "generic/internal-error", "INTERNAL_ERROR",
 			"Beklenmeyen hata", "")
 	}

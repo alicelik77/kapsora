@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	healthfinancepolicyapp "github.com/celikbros/kapsora/internal/healthfinancepolicy/application"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
 )
@@ -17,6 +18,8 @@ import (
 // an entitlement by code: which service a ward night is booked as is the tenant's
 // configuration, and a provider that could choose it could book a night as a session.
 const AdmissionServiceCode = "INPATIENT_DAY"
+
+const AdmissionServiceSetting = "health.inpatient.admission_service"
 
 // The tenant settings that bound the admission window (migration 000033's comment). They
 // are keys of platform.tenant_setting rather than columns, so a tenant that has never
@@ -51,7 +54,11 @@ var (
 	// ErrAdmissionServiceUnknown is a tenant with no admission service in its catalogue.
 	// It is a refusal rather than a silent fallback: booking an admission against whatever
 	// definition happened to be first would reserve the wrong entitlement.
-	ErrAdmissionServiceUnknown = errors.New("health: the tenant has no inpatient admission service")
+	ErrAdmissionServiceUnknown       = errors.New("health: the tenant has no inpatient admission service")
+	ErrAdmissionServiceConfiguration = errors.New("health: inpatient admission service configuration is invalid")
+	ErrAdmissionRequestLineage       = errors.New("health: original inpatient admission request lineage is invalid")
+	ErrAdmissionReportRequired       = errors.New("health: approved admission report required")
+	ErrAdmissionReportMismatch       = errors.New("health: report admission date does not match requested date")
 	// ErrAdmissionDiagnosisMismatch is a diagnosis borrowed from another person's case.
 	ErrAdmissionDiagnosisMismatch = errors.New("health: the admission diagnosis belongs to another case")
 	// ErrStayNotDischarged refuses a reconciliation of a stay that has not ended.
@@ -78,6 +85,7 @@ type StayRecord struct {
 	// AdmissionDiagnosisID is clinical: that an admission has a recorded diagnosis at all
 	// is a fact about the patient, so the financial projection clears it.
 	AdmissionDiagnosisID *uuid.UUID
+	MedicalReportID      *uuid.UUID
 	// The reconciliation, as the exact decimal text the numeric columns hold. An empty
 	// string is a NULL column: "not authorized yet" and "authorized for nothing" are
 	// different answers and a zero would collapse them.
@@ -139,6 +147,16 @@ type StayCaseRecord struct {
 	Sensitivity            string
 }
 
+// AdmissionPayerLineage is the tenant-owned, locked path from the admitted case to its
+// program's payer. The IDs and versions are restricted evidence, never broad audit detail.
+type AdmissionPayerLineage struct {
+	CaseID, EnrollmentID, MembershipID, PersonID uuid.UUID
+	PlanID, ProgramID, PayerID                   uuid.UUID
+	CaseRowVersion, EnrollmentRowVersion         int64
+	MembershipRowVersion, PlanRowVersion         int64
+	ProgramRowVersion, PayerRowVersion           int64
+}
+
 // AdmissionServiceRecord is the catalogue definition an admission is booked as.
 type AdmissionServiceRecord struct {
 	ID               uuid.UUID
@@ -146,6 +164,22 @@ type AdmissionServiceRecord struct {
 	DefaultUnitType  string
 	RequiresProvider bool
 	Active           bool
+	FulfillmentMode  string
+	CategoryDomain   string
+	CategoryActive   bool
+}
+
+type AdmissionReportRecord struct {
+	PlannedAdmissionDate string
+	Eligible             bool
+}
+
+type AdmissionRequestLine struct {
+	PersonID, EnrollmentID, ProgramID         uuid.UUID
+	ProviderOrganizationID                    uuid.NullUUID
+	RequestType, RequestStatus, VersionStatus string
+	ServiceDefinitionID                       uuid.UUID
+	UnitType                                  string
 }
 
 // NewStayRow is the insert payload of a stay. There is no status: a stay is always created
@@ -160,6 +194,7 @@ type NewStayRow struct {
 	ExpectedDischargeAt     time.Time
 	ServiceRequestID        uuid.UUID
 	AdmissionDiagnosisID    *uuid.UUID
+	MedicalReportID         *uuid.UUID
 	ActorID                 *uuid.UUID
 }
 
@@ -262,10 +297,21 @@ type StayRepository interface {
 		actorID *uuid.UUID) (int, error)
 
 	GetStayCase(ctx context.Context, tx pgx.Tx, tenantID, caseID uuid.UUID, scope Scope) (StayCaseRecord, error)
+	LockAdmissionPayerContext(ctx context.Context, tx pgx.Tx, tenantID, caseID uuid.UUID, scope Scope, commandDay string) (AdmissionPayerLineage, error)
+	InsertAdmissionPayerContextProof(ctx context.Context, tx pgx.Tx, tenantID, stayID uuid.UUID, decision healthfinancepolicyapp.AdmissionDecision) error
 	GetAdmissionService(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, code string) (AdmissionServiceRecord, error)
+	GetConfiguredAdmissionService(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, code string) (AdmissionServiceRecord, error)
+	LockAdmissionServiceConfigTenant(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error
+	AdmissionServiceConfigProgram(ctx context.Context, tx pgx.Tx, tenantID, programID uuid.UUID) (string, error)
+	AdmissionServiceSetting(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) ([]byte, bool, error)
+	PutAdmissionServiceSetting(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, value []byte) error
+	CountAdmissionMappings(ctx context.Context, tx pgx.Tx, tenantID, enrollmentID, programID, serviceID uuid.UUID, admissionDay time.Time) (int64, error)
+	OriginalAdmissionRequestLines(ctx context.Context, tx pgx.Tx, tenantID, requestID uuid.UUID) ([]AdmissionRequestLine, error)
 	// GetDiagnosisCase answers which case a diagnosis belongs to, which is the one thing
 	// the create command has to know about the admission diagnosis it was handed.
 	GetDiagnosisCase(ctx context.Context, tx pgx.Tx, tenantID, diagnosisID uuid.UUID) (uuid.UUID, error)
+	AdmissionReport(ctx context.Context, tx pgx.Tx, tenantID, reportID, caseID, personID, providerID uuid.UUID, admissionDay string) (AdmissionReportRecord, error)
+	TenantZone(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) (string, error)
 	// WindowSetting reads one of the two admission window keys. An absent key is not an
 	// error: the caller falls back to the documented default.
 	WindowSetting(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, key string) (int, bool, error)
@@ -322,6 +368,22 @@ type StayAuthorizationInput struct {
 	IdempotencyKey string
 }
 
+// StayAuthorizationSource identifies the persisted stay or extension whose approved
+// request caused a decision worker to fund a hold. The authorization gateway verifies
+// these identities against tenant rows before invoking its system entry point.
+type StayAuthorizationSource struct {
+	Kind                   string
+	SourceID               uuid.UUID
+	RequestID              uuid.UUID
+	PersonID               uuid.UUID
+	ProviderOrganizationID uuid.UUID
+}
+
+const (
+	StayAuthorizationSourceStay      = "STAY"
+	StayAuthorizationSourceExtension = "STAY_EXTENSION"
+)
+
 // StayAuthorizationRef is the hold, as this package needs it.
 type StayAuthorizationRef struct {
 	ID uuid.UUID
@@ -351,18 +413,20 @@ type StayReleaseInput struct {
 // hold: take one when the request is approved, move its end when an extension is approved,
 // and give back what was never used at discharge.
 //
-// Decision handling uses the InTx methods so funding and the stay transition commit
-// together. The standalone methods preserve the port for other callers. Release also
-// uses the caller's transaction so discharge and returned entitlement commit together.
+// Decision handling uses the source-bound system InTx methods so funding and the stay
+// transition commit together. The interactive InTx methods retain case-manager
+// delegation. Release uses the caller's transaction so discharge and returned
+// entitlement commit together.
 type AuthorizationPort interface {
+	CreateForRequestSystemInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+		in StayAuthorizationInput, source StayAuthorizationSource) (StayAuthorizationRef, error)
+	ExtendValiditySystemInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+		authorizationID uuid.UUID, validTo time.Time, reasonCode string,
+		source StayAuthorizationSource) error
 	CreateForRequestInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 		in StayAuthorizationInput) (StayAuthorizationRef, error)
 	ExtendValidityInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 		authorizationID uuid.UUID, validTo time.Time, reasonCode string) error
-	CreateForRequest(ctx context.Context, rc identity.RequestContext,
-		in StayAuthorizationInput) (StayAuthorizationRef, error)
-	ExtendValidity(ctx context.Context, rc identity.RequestContext, authorizationID uuid.UUID,
-		validTo time.Time, reasonCode string) error
 	ReleaseUnused(ctx context.Context, tx pgx.Tx, in StayReleaseInput) (string, error)
 }
 
@@ -382,16 +446,14 @@ func (NoRequests) CreatePreauthorization(context.Context, pgx.Tx, identity.Reque
 // NoAuthorizations is the default AuthorizationPort.
 type NoAuthorizations struct{}
 
-// CreateForRequest implements AuthorizationPort.
-func (NoAuthorizations) CreateForRequest(context.Context, identity.RequestContext,
-	StayAuthorizationInput,
+func (NoAuthorizations) CreateForRequestSystemInTx(context.Context, pgx.Tx, identity.RequestContext,
+	StayAuthorizationInput, StayAuthorizationSource,
 ) (StayAuthorizationRef, error) {
 	return StayAuthorizationRef{}, errors.New("health: this process cannot create an authorization")
 }
 
-// ExtendValidity implements AuthorizationPort.
-func (NoAuthorizations) ExtendValidity(context.Context, identity.RequestContext, uuid.UUID,
-	time.Time, string,
+func (NoAuthorizations) ExtendValiditySystemInTx(context.Context, pgx.Tx, identity.RequestContext,
+	uuid.UUID, time.Time, string, StayAuthorizationSource,
 ) error {
 	return errors.New("health: this process cannot extend an authorization")
 }

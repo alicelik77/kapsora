@@ -63,6 +63,7 @@ func createdHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("ETag", `"1"`)
 	w.Header().Set("Location", "/api/v1/things/0192a000-0000-7000-8000-000000000001")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]any{"id": "0192a000-0000-7000-8000-000000000001", "echo": in["name"]})
 }
@@ -101,6 +102,9 @@ func TestReplayReturnsStoredResponseAndRunsHandlerOnce(t *testing.T) {
 	if second.Header().Get("ETag") != `"1"` || second.Header().Get("Location") == "" {
 		t.Fatalf("replayed headers missing: %v", second.Header())
 	}
+	if second.Header().Get("Cache-Control") != first.Header().Get("Cache-Control") {
+		t.Fatalf("cache policy changed on replay: %v", second.Header())
+	}
 	if strings.TrimSpace(second.Body.String()) != strings.TrimSpace(first.Body.String()) {
 		t.Fatalf("replayed body differs:\n%s\n%s", first.Body.String(), second.Body.String())
 	}
@@ -115,6 +119,102 @@ func TestReplayReturnsStoredResponseAndRunsHandlerOnce(t *testing.T) {
 	}
 	if f.calls.Load() != 1 {
 		t.Fatalf("handler called %d times after reuse, want 1", f.calls.Load())
+	}
+}
+
+func TestResponseAwareReplayGateIsOptInAndKeepsOriginalBytes(t *testing.T) {
+	resource := uuid.New()
+	provider := uuid.New()
+	var gateOrder []string
+	allow := false
+	f := newFixture(t, Options{
+		BeforeStoredResult: func(http.ResponseWriter, *http.Request) bool {
+			gateOrder = append(gateOrder, "current")
+			return false
+		},
+		BeforeStoredResponse: func(w http.ResponseWriter, _ *http.Request, stored StoredResult) bool {
+			gateOrder = append(gateOrder, "body")
+			if stored.Status != http.StatusCreated || stored.Clinical == nil ||
+				stored.Clinical.ResourceID != resource || stored.Clinical.ProviderOrganizationID == nil ||
+				*stored.Clinical.ProviderOrganizationID != provider || string(stored.Body) != `{"projection":"CLINICAL"}` {
+				t.Fatalf("response-aware gate received wrong stored result: %+v", stored)
+			}
+			if !allow {
+				w.WriteHeader(http.StatusForbidden)
+				return true
+			}
+			return false
+		},
+	}, func(w http.ResponseWriter, r *http.Request) {
+		RecordClinicalAuthority(r.Context(), ClinicalAuthority{Kind: "CASE", ResourceID: resource,
+			ProviderOrganizationID: &provider, Projection: "CLINICAL"})
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"projection":"CLINICAL"}`))
+	})
+	first := f.do(http.MethodPost, `{}`, sampleIdempotencyKey)
+	if first.Code != http.StatusCreated || len(gateOrder) != 0 {
+		t.Fatalf("first execution: status %d, gates %v", first.Code, gateOrder)
+	}
+	if denied := f.do(http.MethodPost, `{}`, sampleIdempotencyKey); denied.Code != http.StatusForbidden || f.calls.Load() != 1 {
+		t.Fatalf("revoked replay: status %d, calls %d", denied.Code, f.calls.Load())
+	}
+	allow = true
+	replayed := f.do(http.MethodPost, `{}`, sampleIdempotencyKey)
+	if replayed.Code != first.Code || replayed.Body.String() != first.Body.String() ||
+		replayed.Header().Get(ReplayedHeader) != "true" || f.calls.Load() != 1 {
+		t.Fatalf("restored replay: status %d, body %q, calls %d", replayed.Code, replayed.Body.String(), f.calls.Load())
+	}
+	if got := strings.Join(gateOrder, ","); got != "current,body,current,body" {
+		t.Fatalf("gate order = %q", got)
+	}
+
+	var hadSlot bool
+	plain := newFixture(t, Options{}, func(w http.ResponseWriter, r *http.Request) {
+		_, hadSlot = r.Context().Value(authorityKey{}).(*authoritySlot)
+		RecordClinicalAuthority(r.Context(), ClinicalAuthority{Kind: "CASE", ResourceID: resource})
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if rec := plain.do(http.MethodPost, `{}`, sampleIdempotencyKey); rec.Code != http.StatusNoContent || hadSlot {
+		t.Fatalf("ordinary command acquired clinical capture: status %d, slot %t", rec.Code, hadSlot)
+	}
+	if rec := plain.do(http.MethodPost, `{}`, sampleIdempotencyKey); rec.Code != http.StatusNoContent || rec.Header().Get(ReplayedHeader) != "true" {
+		t.Fatalf("ordinary replay changed: status %d", rec.Code)
+	}
+}
+
+func TestClaimAuthorityKeepsOriginalReviewStageIndependentOfClinicalProjection(t *testing.T) {
+	claimID, personID, providerID := uuid.New(), uuid.New(), uuid.New()
+	var gateCalls int
+	f := newFixture(t, Options{BeforeStoredResponse: func(w http.ResponseWriter, _ *http.Request, stored StoredResult) bool {
+		gateCalls++
+		if stored.Claim == nil || stored.Claim.Version != 1 || stored.Claim.Command != "claim.lines.decide" ||
+			stored.Claim.ClaimID != claimID || stored.Claim.OriginalStatus != "PENDING_MEDICAL" ||
+			stored.Claim.ReviewStage != "MEDICAL" || stored.Claim.Permission != "claim.medical.review" ||
+			stored.Clinical == nil || stored.Clinical.Projection != "FINANCIAL" {
+			t.Fatalf("stored claim review provenance or clinical response lost: %+v", stored)
+		}
+		stored.Claim.ReviewStage = "FINANCIAL" // the offered view cannot mutate the receipt
+		return false
+	}}, func(w http.ResponseWriter, r *http.Request) {
+		RecordClaimAuthority(r.Context(), ClaimAuthority{Command: "claim.lines.decide", ClaimID: claimID,
+			PersonID: personID, ProviderOrganizationID: providerID, OriginalStatus: "PENDING_MEDICAL",
+			ReviewStage: "MEDICAL", Permission: "claim.medical.review"})
+		RecordClinicalAuthority(r.Context(), ClinicalAuthority{Kind: "CLAIM", ResourceID: claimID,
+			PersonID: personID, ProviderOrganizationID: &providerID, Projection: "FINANCIAL"})
+		w.Header().Set("ETag", `"7"`)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":"` + claimID.String() + `"}`))
+	})
+	first := f.do(http.MethodPost, `{}`, sampleIdempotencyKey)
+	for i := 0; i < 2; i++ {
+		replay := f.do(http.MethodPost, `{}`, sampleIdempotencyKey)
+		if replay.Code != first.Code || replay.Body.String() != first.Body.String() ||
+			replay.Header().Get("ETag") != `"7"` || replay.Header().Get(ReplayedHeader) != "true" {
+			t.Fatalf("replay %d changed exact response: %d %q", i, replay.Code, replay.Body.String())
+		}
+	}
+	if gateCalls != 2 || f.calls.Load() != 1 {
+		t.Fatalf("gate calls %d, command calls %d", gateCalls, f.calls.Load())
 	}
 }
 

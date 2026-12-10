@@ -43,7 +43,65 @@ func (s *SessionStore) CreateWithMeta(ctx context.Context, sess identity.Session
 	if sess.ID == "" || sess.ActorID == uuid.Nil {
 		return errors.New("identity: session id and actor id are required")
 	}
-	err := sqlcgen.New(s.pool).CreateSession(ctx, sqlcgen.CreateSessionParams{
+	err := sqlcgen.New(s.pool).CreateSession(ctx, sessionCreateParams(sess, meta))
+	if err != nil {
+		return fmt.Errorf("identity: insert session: %w", err)
+	}
+	return nil
+}
+
+// CreateReplacingWithMeta commits creation and old-session deletion together. A
+// failed delete rolls back the insert, so no new session escapes on an error.
+func (s *SessionStore) CreateReplacingWithMeta(ctx context.Context, sess identity.Session, meta application.SessionMeta, previousID, expectedHash, rehashHash string, lockout domain.Lockout, now func() time.Time) (bool, error) {
+	if sess.ID == "" || sess.ActorID == uuid.Nil {
+		return false, errors.New("identity: session id and actor id are required")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("identity: begin session replacement: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	status, currentHash, lockedUntil, err := lockActorCredential(ctx, tx, sess.ActorID)
+	if err != nil {
+		return false, err
+	}
+	if status != application.ActorActive && status != application.ActorInvited {
+		return false, application.ErrActorSuspended
+	}
+	current, err := effectiveAuthNow(ctx, tx, now)
+	if err != nil {
+		return false, err
+	}
+	if lockout.IsLocked(lockedUntil, current) {
+		return false, application.ErrAccountLocked
+	}
+	if currentHash != expectedHash {
+		return false, application.ErrInvalidCredentials
+	}
+	if rehashHash != "" {
+		if _, err := tx.Exec(ctx, `UPDATE iam.credential SET password_hash=$2 WHERE actor_id=$1`, sess.ActorID, rehashHash); err != nil {
+			return false, fmt.Errorf("identity: rehash verified credential: %w", err)
+		}
+	}
+	q := sqlcgen.New(tx)
+	if err := q.CreateSession(ctx, sessionCreateParams(sess, meta)); err != nil {
+		return false, fmt.Errorf("identity: insert replacement session: %w", err)
+	}
+	var deleted int64
+	if previousID != "" {
+		deleted, err = q.DeleteSession(ctx, domain.TokenHash(previousID))
+		if err != nil {
+			return false, fmt.Errorf("identity: delete previous session: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("identity: commit session replacement: %w", err)
+	}
+	return deleted > 0, nil
+}
+
+func sessionCreateParams(sess identity.Session, meta application.SessionMeta) sqlcgen.CreateSessionParams {
+	return sqlcgen.CreateSessionParams{
 		IDHash:         domain.TokenHash(sess.ID),
 		ActorID:        sess.ActorID,
 		ActiveTenantID: sess.ActiveTenantID,
@@ -53,16 +111,21 @@ func (s *SessionStore) CreateWithMeta(ctx context.Context, sess identity.Session
 		LastSeenAt:     sess.LastSeenAt,
 		ExpiresAt:      sess.ExpiresAt,
 		StepUpUntil:    optTime(sess.StepUpUntil),
-	})
-	if err != nil {
-		return fmt.Errorf("identity: insert session: %w", err)
 	}
-	return nil
 }
 
 // Get returns the session for the plaintext id, or identity.ErrSessionNotFound.
 func (s *SessionStore) Get(ctx context.Context, id string) (identity.Session, error) {
-	row, err := sqlcgen.New(s.pool).GetSession(ctx, domain.TokenHash(id))
+	return getSession(ctx, s.pool, id)
+}
+
+// GetTx reads the session on a caller's already-bound connection.
+func (s *SessionStore) GetTx(ctx context.Context, tx pgx.Tx, id string) (identity.Session, error) {
+	return getSession(ctx, tx, id)
+}
+
+func getSession(ctx context.Context, db sqlcgen.DBTX, id string) (identity.Session, error) {
+	row, err := sqlcgen.New(db).GetSession(ctx, domain.TokenHash(id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return identity.Session{}, identity.ErrSessionNotFound
 	}
@@ -81,6 +144,13 @@ func (s *SessionStore) Get(ctx context.Context, id string) (identity.Session, er
 		sess.StepUpUntil = *row.StepUpUntil
 	}
 	return sess, nil
+}
+
+func (s *SessionStore) TouchTx(ctx context.Context, tx pgx.Tx, id string, lastSeen time.Time) error {
+	if err := sqlcgen.New(tx).TouchSession(ctx, sqlcgen.TouchSessionParams{IDHash: domain.TokenHash(id), LastSeenAt: lastSeen}); err != nil {
+		return fmt.Errorf("identity: touch session: %w", err)
+	}
+	return nil
 }
 
 // Touch updates last_seen_at.

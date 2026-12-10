@@ -13,6 +13,9 @@ import (
 	"github.com/celikbros/kapsora/internal/audit"
 	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/billing/domain"
+	"github.com/celikbros/kapsora/internal/billing/settings"
+	policyapp "github.com/celikbros/kapsora/internal/healthfinancepolicy/application"
+	policydomain "github.com/celikbros/kapsora/internal/healthfinancepolicy/domain"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
 	"github.com/celikbros/kapsora/internal/platform/outbox"
@@ -289,11 +292,11 @@ func (s *Service) ApproveSettlement(ctx context.Context, rc identity.RequestCont
 			return err
 		}
 		record, err := s.settlements.LockSettlement(ctx, tx, rc.TenantID, settlementID,
-			scopeOf(rc))
+			settlementOperationScope(rc, PermissionSettlementApprove))
 		if err != nil {
 			return err
 		}
-		if err := checkProviderScope(rc, record.ProviderOrganizationID); err != nil {
+		if err := checkSettlementOperationScope(rc, record.ProviderOrganizationID, PermissionSettlementApprove); err != nil {
 			return err
 		}
 		if !domain.CanApproveSettlement(record.Status) {
@@ -303,12 +306,24 @@ func (s *Service) ApproveSettlement(ctx context.Context, rc identity.RequestCont
 			return ErrVersionMismatch
 		}
 
-		values, err := s.settingsFor(ctx, tx, rc.TenantID)
+		now := s.now().UTC()
+		thresholdDecision, err := s.financeDecision(ctx, tx, rc.TenantID, record.ID, uuid.Nil,
+			policydomain.SettlementCheckerThreshold, "settlement.approve", record.CurrencyCode, now)
 		if err != nil {
 			return err
 		}
+		values := settings.Defaults()
+		if !thresholdDecision.Active {
+			values, err = s.settingsFor(ctx, tx, rc.TenantID)
+			if err != nil {
+				return err
+			}
+		}
 		payable := quantityOrZero(record.PayableAmount)
 		threshold := quantityOrZero(values.SettlementCheckerThreshold)
+		if thresholdDecision.Active {
+			threshold = thresholdDecision.Decision.Value.Decimal
+		}
 		if err := requireStepUp(rc, payable, threshold); err != nil {
 			return err
 		}
@@ -331,7 +346,6 @@ func (s *Service) ApproveSettlement(ctx context.Context, rc identity.RequestCont
 			}
 		}
 
-		now := s.now().UTC()
 		approved, err := s.settlements.ApproveSettlement(ctx, tx, rc.TenantID, record.ID,
 			ApproveSettlementRow{
 				ApprovedBy: rc.Principal.ActorID, ApprovedAt: now,
@@ -356,20 +370,35 @@ func (s *Service) ApproveSettlement(ctx context.Context, rc identity.RequestCont
 		if err := s.notifySettlementApproved(ctx, tx, rc, record, now); err != nil {
 			return err
 		}
-		if err := s.recordSettlement(ctx, tx, rc, "settlement.approve", record.ID,
-			map[string]any{
-				"reference":       record.Reference,
-				"batch_id":        record.BatchID.String(),
-				"payable_amount":  record.PayableAmount,
-				"approved_amount": record.ApprovedAmount,
-				"withheld_amount": record.WithheldAmount,
-				"currency_code":   record.CurrencyCode,
-				"due_date":        record.DueDate.Format(time.DateOnly),
-				"checked":         checker != nil,
-			}); err != nil {
+		detail := map[string]any{
+			"reference":       record.Reference,
+			"batch_id":        record.BatchID.String(),
+			"payable_amount":  record.PayableAmount,
+			"approved_amount": record.ApprovedAmount,
+			"withheld_amount": record.WithheldAmount,
+			"currency_code":   record.CurrencyCode,
+			"due_date":        record.DueDate.Format(time.DateOnly),
+			"checked":         checker != nil,
+		}
+		if s.financeObserver != nil && !thresholdDecision.Active {
+			shadow, err := s.financeObserver.ObserveFinance(ctx, policyapp.FinanceObservation{
+				Tx: tx, TenantID: rc.TenantID, ResourceID: record.ID,
+				Consumer: "settlement.approve", FieldKey: policydomain.SettlementCheckerThreshold,
+				Currency: record.CurrencyCode, Now: now, ActualValue: values.SettlementCheckerThreshold,
+				Amount: record.PayableAmount,
+			})
+			if err != nil {
+				return err
+			}
+			for key, value := range shadow.AuditDetail() {
+				detail[key] = value
+			}
+		}
+		mergeFinanceAudit(detail, thresholdDecision)
+		if err := s.recordSettlement(ctx, tx, rc, "settlement.approve", record.ID, detail); err != nil {
 			return err
 		}
-		out, err = s.loadSettlement(ctx, tx, rc, record.ID)
+		out, err = s.loadSettlement(ctx, tx, rc, record.ID, PermissionSettlementApprove)
 		return err
 	})
 	if err != nil {
@@ -403,11 +432,11 @@ func (s *Service) CancelSettlement(ctx context.Context, rc identity.RequestConte
 			return err
 		}
 		record, err := s.settlements.LockSettlement(ctx, tx, rc.TenantID, settlementID,
-			scopeOf(rc))
+			settlementOperationScope(rc, PermissionSettlementApprove))
 		if err != nil {
 			return err
 		}
-		if err := checkProviderScope(rc, record.ProviderOrganizationID); err != nil {
+		if err := checkSettlementOperationScope(rc, record.ProviderOrganizationID, PermissionSettlementApprove); err != nil {
 			return err
 		}
 		if record.Status == domain.SettlementCancelled {
@@ -446,7 +475,7 @@ func (s *Service) CancelSettlement(ctx context.Context, rc identity.RequestConte
 			}); err != nil {
 			return err
 		}
-		out, err = s.loadSettlement(ctx, tx, rc, record.ID)
+		out, err = s.loadSettlement(ctx, tx, rc, record.ID, PermissionSettlementApprove)
 		return err
 	})
 	if err != nil {
@@ -465,7 +494,7 @@ func (s *Service) GetSettlement(ctx context.Context, rc identity.RequestContext,
 			return err
 		}
 		var err error
-		out, err = s.loadSettlement(ctx, tx, rc, settlementID)
+		out, err = s.loadSettlement(ctx, tx, rc, settlementID, PermissionSettlementRead)
 		return err
 	})
 	if err != nil {
@@ -493,7 +522,7 @@ func (s *Service) ListSettlements(ctx context.Context, rc identity.RequestContex
 ) (SettlementPage, error) {
 	ve := &domain.ValidationError{}
 	query := SettlementQuery{
-		Scope: scopeOf(rc), ProviderOrganizationID: f.ProviderOrganizationID,
+		Scope: settlementOperationScope(rc, PermissionSettlementRead), ProviderOrganizationID: f.ProviderOrganizationID,
 		PayerOrganizationID: f.PayerOrganizationID, BatchID: f.BatchID,
 		DueFrom: f.DueFrom, DueTo: f.DueTo,
 	}
@@ -553,9 +582,10 @@ func (s *Service) ListSettlements(ctx context.Context, rc identity.RequestContex
 // loadSettlement assembles the view a caller reads: the header, the recoveries it netted and
 // the payments recorded against it, in one place, so every command answers the same shape.
 func (s *Service) loadSettlement(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	settlementID uuid.UUID,
+	settlementID uuid.UUID, permissions ...string,
 ) (SettlementView, error) {
-	record, err := s.settlements.GetSettlement(ctx, tx, rc.TenantID, settlementID, scopeOf(rc))
+	scope := settlementOperationScope(rc, permissions...)
+	record, err := s.settlements.GetSettlement(ctx, tx, rc.TenantID, settlementID, scope)
 	if err != nil {
 		return SettlementView{}, err
 	}
@@ -564,7 +594,7 @@ func (s *Service) loadSettlement(ctx context.Context, tx pgx.Tx, rc identity.Req
 		return SettlementView{}, err
 	}
 	payments, err := s.settlements.ListPaymentRecords(ctx, tx, rc.TenantID, record.ID,
-		scopeOf(rc))
+		scope)
 	if err != nil {
 		return SettlementView{}, err
 	}

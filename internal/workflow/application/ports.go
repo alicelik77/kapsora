@@ -64,7 +64,8 @@ var (
 	// ErrPolicyNotFound is the lookup finding no policy for an action, amount and day.
 	ErrPolicyNotFound = errors.New("workflow: no approval policy applies")
 
-	ErrVersionMismatch = errors.New("workflow: row version does not match If-Match")
+	ErrVersionMismatch    = errors.New("workflow: row version does not match If-Match")
+	ErrAssigneeIneligible = errors.New("workflow: assignee lacks current tenant and queue authority")
 )
 
 // AlreadyClaimedError is what a claim that lost its race answers with. It names the actor
@@ -198,13 +199,16 @@ type ItemRecord struct {
 	EscalatedFromQueueID *uuid.UUID
 	CreatedAt            time.Time
 	RowVersion           int64
+	SyntheticOverdue     *bool
+	ClockKind            *string
 	// AssigneeDisplayName is the name of whoever holds the item, read with the row. The
 	// worklist named a colleague by uuid until it existed.
 	AssigneeDisplayName *string
 }
 
-// Overdue reports whether the item is past the clock it was given, at the moment asked
-// about. An item with no clock is never overdue.
+// Overdue reports historical lateness against the item's original clock, including
+// after completion. The operational ListItems overdue filter separately requires an
+// unresolved status. An item with no clock is never late by either measure.
 func (r ItemRecord) Overdue(now time.Time) bool {
 	return r.DueAt != nil && r.DueAt.Before(now)
 }
@@ -331,6 +335,9 @@ type Repository interface {
 
 	CreateItem(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewItemRow) (ItemRecord, error)
 	GetItem(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (ItemRecord, error)
+	LockItemForResolution(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) error
+	EligibleRecoveryAssignee(ctx context.Context, tx pgx.Tx, tenantID, queueID, assigneeID uuid.UUID) (bool, error)
+	QueueRequiredPermission(ctx context.Context, tx pgx.Tx, tenantID, queueID uuid.UUID) (string, error)
 	ListItems(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, q ItemQuery) ([]ItemRecord, error)
 	// ClaimItem is the whole of claiming: one UPDATE whose predicate carries the status
 	// and the row_version the caller read. It reports whether it took the item, and a
@@ -339,6 +346,9 @@ type Repository interface {
 	ReleaseItem(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, actorID *uuid.UUID, expected int64) (bool, error)
 	ReassignItem(ctx context.Context, tx pgx.Tx, tenantID, id, assigneeID uuid.UUID, actorID *uuid.UUID, expected int64) (bool, error)
 	CompleteItem(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, outcomeCode string, actorID *uuid.UUID, expected int64) (bool, error)
+	RecoverItem(ctx context.Context, tx pgx.Tx, tenantID, id, assigneeID, actorID uuid.UUID, expected int64) (bool, error)
+	AcknowledgeReconciliation(ctx context.Context, tx pgx.Tx, tenantID, id, actorID uuid.UUID, outcomeCode string, expected int64) (bool, error)
+	ReconciliationRunExists(ctx context.Context, tx pgx.Tx, tenantID, runID uuid.UUID) (bool, error)
 
 	// ListEscalatableItems takes the overdue items past their clock FOR UPDATE SKIP
 	// LOCKED, so two schedulers that both believe they lead cannot escalate one row

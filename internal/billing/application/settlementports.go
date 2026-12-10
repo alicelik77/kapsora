@@ -368,15 +368,17 @@ type SettlementQuery struct {
 	PageSize               int
 }
 
-// ReimbursementQuery is the listReimbursements filter, already validated. `PersonID` is the
-// PERSON scope: the member's own list passes it and the back-office list does not.
+// ReimbursementQuery holds validated filters plus permission-linked authority
+// applied in SQL before pagination. PersonID is only a narrowing filter.
 type ReimbursementQuery struct {
-	PersonID *uuid.UUID
-	Status   *string
-	DateFrom *time.Time
-	DateTo   *time.Time
-	After    *httpx.Cursor
-	PageSize int
+	PersonID     *uuid.UUID
+	OwnPersonID  *uuid.UUID
+	FinanceScope Scope
+	Status       *string
+	DateFrom     *time.Time
+	DateTo       *time.Time
+	After        *httpx.Cursor
+	PageSize     int
 }
 
 // SettlementBatch is what a settlement needs from the batch it opens on.
@@ -427,6 +429,7 @@ type ReimbursementRequest struct {
 	Status                 string
 	ServiceDefinitionID    uuid.UUID
 	ReceiptClean           bool
+	ReceiptOwnerPersonID   *uuid.UUID
 	ReceiptSHA256          []byte
 }
 
@@ -497,6 +500,7 @@ type SettlementRepository interface {
 	SetReimbursementPaid(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, reference string, paidAt time.Time, actorID *uuid.UUID) (bool, error)
 	FindReimbursementDuplicate(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, probe DuplicateProbe) (DuplicateMatch, error)
 	ReimbursementRequest(ctx context.Context, tx pgx.Tx, tenantID, requestID, documentID uuid.UUID) (ReimbursementRequest, error)
+	ReimbursementRequestPerson(ctx context.Context, tx pgx.Tx, tenantID, requestID uuid.UUID) (uuid.UUID, error)
 	ReimbursementCeiling(ctx context.Context, tx pgx.Tx, tenantID, serviceDefinitionID uuid.UUID, providerProfileID *uuid.UUID, asOf time.Time) (string, error)
 	EnrollmentCoverage(ctx context.Context, tx pgx.Tx, tenantID, enrollmentID uuid.UUID, on time.Time) (EnrollmentCoverage, error)
 	ProviderProfileOf(ctx context.Context, tx pgx.Tx, tenantID, organizationID uuid.UUID) (uuid.UUID, bool, error)

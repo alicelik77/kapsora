@@ -34,26 +34,47 @@ SELECT e.authorization_id,
        COALESCE((SELECT sum(ai.approved_quantity)::text
                    FROM service.authorization_item ai
                   WHERE ai.tenant_id = e.tenant_id
-                    AND ai.authorization_id = e.authorization_id), '')::text AS approved_days
+                    AND ai.authorization_id = e.authorization_id), '')::text AS approved_days,
+       (SELECT count(*) FROM service.authorization_item ai
+         WHERE ai.tenant_id=e.tenant_id AND ai.authorization_id=e.authorization_id) AS item_count,
+       (SELECT count(*) FROM service.authorization a
+         JOIN service.service_request r ON r.tenant_id=a.tenant_id AND r.id=a.request_id
+         JOIN service.service_request_version v ON v.tenant_id=r.tenant_id
+           AND v.service_request_id=r.id AND v.version_no=r.current_version_no AND v.status='SUBMITTED'
+         JOIN service.authorization_item ai ON ai.tenant_id=a.tenant_id AND ai.authorization_id=a.id
+         JOIN service.service_request_item ri ON ri.tenant_id=ai.tenant_id AND ri.id=ai.request_item_id
+           AND ri.service_request_version_id=v.id
+         WHERE a.tenant_id=e.tenant_id AND a.id=e.authorization_id AND a.request_id=e.service_request_id
+           AND r.request_type='PREAUTHORIZATION' AND ai.service_definition_id=$1
+           AND r.person_id=c.person_id AND r.program_id=c.program_id AND r.enrollment_id=c.enrollment_id
+           AND r.provider_tenant_organization_id=s.provider_organization_id
+           AND ri.service_definition_id=ai.service_definition_id AND ri.unit_type='NIGHT'
+           AND (SELECT count(*) FROM service.service_request_item x
+                WHERE x.tenant_id=v.tenant_id AND x.service_request_version_id=v.id)=1) AS matching_item_count
   FROM health.stay_extension e
- WHERE e.tenant_id = $1
-   AND e.stay_id = $2
+  JOIN health.inpatient_stay s ON s.tenant_id=e.tenant_id AND s.id=e.stay_id
+  JOIN health.health_case c ON c.tenant_id=s.tenant_id AND c.id=s.case_id
+ WHERE e.tenant_id = $2
+   AND e.stay_id = $3
    AND e.status = 'APPROVED'
  ORDER BY e.sequence_no
 `
 
 type ClaimInpatientExtensionsParams struct {
-	TenantID uuid.UUID
-	StayID   uuid.UUID
+	ServiceDefinitionID uuid.UUID
+	TenantID            uuid.UUID
+	StayID              uuid.UUID
 }
 
 type ClaimInpatientExtensionsRow struct {
-	AuthorizationID uuid.NullUUID
-	ApprovedDays    string
+	AuthorizationID   uuid.NullUUID
+	ApprovedDays      string
+	ItemCount         int64
+	MatchingItemCount int64
 }
 
 func (q *Queries) ClaimInpatientExtensions(ctx context.Context, arg ClaimInpatientExtensionsParams) ([]ClaimInpatientExtensionsRow, error) {
-	rows, err := q.db.Query(ctx, claimInpatientExtensions, arg.TenantID, arg.StayID)
+	rows, err := q.db.Query(ctx, claimInpatientExtensions, arg.ServiceDefinitionID, arg.TenantID, arg.StayID)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +82,74 @@ func (q *Queries) ClaimInpatientExtensions(ctx context.Context, arg ClaimInpatie
 	var items []ClaimInpatientExtensionsRow
 	for rows.Next() {
 		var i ClaimInpatientExtensionsRow
-		if err := rows.Scan(&i.AuthorizationID, &i.ApprovedDays); err != nil {
+		if err := rows.Scan(
+			&i.AuthorizationID,
+			&i.ApprovedDays,
+			&i.ItemCount,
+			&i.MatchingItemCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const claimInpatientOriginalItems = `-- name: ClaimInpatientOriginalItems :many
+SELECT ai.service_definition_id, ri.unit_type
+  FROM health.inpatient_stay s
+  JOIN health.health_case c ON c.tenant_id=s.tenant_id AND c.id=s.case_id
+  JOIN service.authorization a ON a.tenant_id=s.tenant_id AND a.id=s.authorization_id
+    AND a.request_id=s.service_request_id
+  JOIN service.service_request r ON r.tenant_id=s.tenant_id AND r.id=s.service_request_id
+    AND r.person_id=c.person_id AND r.program_id=c.program_id AND r.enrollment_id=c.enrollment_id
+    AND r.provider_tenant_organization_id=s.provider_organization_id
+  JOIN service.service_request_version v ON v.tenant_id=r.tenant_id AND v.service_request_id=r.id
+    AND v.version_no=r.current_version_no AND v.status='SUBMITTED'
+  JOIN service.authorization_item ai ON ai.tenant_id=a.tenant_id AND ai.authorization_id=a.id
+  JOIN service.service_request_item ri ON ri.tenant_id=ai.tenant_id AND ri.id=ai.request_item_id
+    AND ri.service_request_version_id=v.id AND ri.service_definition_id=ai.service_definition_id
+ WHERE s.tenant_id=$1 AND s.id=$2 AND s.case_id=$3
+   AND s.provider_organization_id=$4 AND s.authorization_id=$5
+   AND r.request_type='PREAUTHORIZATION' AND ri.unit_type='NIGHT'
+   AND (SELECT count(*) FROM service.authorization_item x WHERE x.tenant_id=a.tenant_id AND x.authorization_id=a.id)=1
+   AND (SELECT count(*) FROM service.service_request_item x WHERE x.tenant_id=v.tenant_id AND x.service_request_version_id=v.id)=1
+`
+
+type ClaimInpatientOriginalItemsParams struct {
+	TenantID               uuid.UUID
+	StayID                 uuid.UUID
+	CaseID                 uuid.UUID
+	ProviderOrganizationID uuid.UUID
+	AuthorizationID        uuid.NullUUID
+}
+
+type ClaimInpatientOriginalItemsRow struct {
+	ServiceDefinitionID uuid.UUID
+	UnitType            string
+}
+
+// The one original admitted line and its authorization prove which service the stay
+// reserved, independent of a later program setting or a catalogue code.
+func (q *Queries) ClaimInpatientOriginalItems(ctx context.Context, arg ClaimInpatientOriginalItemsParams) ([]ClaimInpatientOriginalItemsRow, error) {
+	rows, err := q.db.Query(ctx, claimInpatientOriginalItems,
+		arg.TenantID,
+		arg.StayID,
+		arg.CaseID,
+		arg.ProviderOrganizationID,
+		arg.AuthorizationID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClaimInpatientOriginalItemsRow
+	for rows.Next() {
+		var i ClaimInpatientOriginalItemsRow
+		if err := rows.Scan(&i.ServiceDefinitionID, &i.UnitType); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

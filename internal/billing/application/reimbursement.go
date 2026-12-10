@@ -12,6 +12,9 @@ import (
 	"github.com/celikbros/kapsora/internal/audit"
 	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/billing/domain"
+	"github.com/celikbros/kapsora/internal/billing/settings"
+	policyapp "github.com/celikbros/kapsora/internal/healthfinancepolicy/application"
+	policydomain "github.com/celikbros/kapsora/internal/healthfinancepolicy/domain"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/crypto"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
@@ -120,6 +123,11 @@ func (s *Service) CreateReimbursement(ctx context.Context, rc identity.RequestCo
 
 	var out ReimbursementRecord
 	err = s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
+		current, err := s.lockDocumentGraphContext(ctx, tx, rc)
+		if err != nil {
+			return err
+		}
+		rc = current
 		if err := s.requireSettlements(); err != nil {
 			return err
 		}
@@ -134,6 +142,9 @@ func (s *Service) CreateReimbursement(ctx context.Context, rc identity.RequestCo
 			// which check failed could disclose another member's request or its status.
 			return ErrRequestUnusable
 		}
+		if !reimbursementPersonGrant(rc, PermissionServiceRequestCreate, request.PersonID) {
+			return ErrRequestUnusable
+		}
 		if request.ProviderOrganizationID == nil {
 			// `claim.claim.provider_organization_id` is NOT NULL, so an approved reimbursement
 			// against a provider the directory has never heard of is a claim that cannot be
@@ -141,6 +152,9 @@ func (s *Service) CreateReimbursement(ctx context.Context, rc identity.RequestCo
 			return ErrRequestUnusable
 		}
 		if !request.ReceiptClean {
+			return ErrReceiptUnusable
+		}
+		if request.ReceiptOwnerPersonID == nil || *request.ReceiptOwnerPersonID != request.PersonID {
 			return ErrReceiptUnusable
 		}
 		if request.ServiceDefinitionID == uuid.Nil {
@@ -159,9 +173,22 @@ func (s *Service) CreateReimbursement(ctx context.Context, rc identity.RequestCo
 			return ErrNotEligibleOnDate
 		}
 
-		values, err := s.settingsFor(ctx, tx, rc.TenantID)
+		now := s.now().UTC()
+		windowDecision, err := s.financeDecision(ctx, tx, rc.TenantID, uuid.Nil, uuid.Nil,
+			policydomain.ReimbursementDuplicateWindowDays, "reimbursement.create", "", now)
 		if err != nil {
 			return err
+		}
+		values := settings.Defaults()
+		if !windowDecision.Active {
+			values, err = s.settingsFor(ctx, tx, rc.TenantID)
+			if err != nil {
+				return err
+			}
+		}
+		windowDays := values.ReimbursementWindowDays
+		if windowDecision.Active {
+			windowDays = windowDecision.Decision.Value.Integer
 		}
 		if err := s.checkCeiling(ctx, tx, rc, request, amount, currency); err != nil {
 			return err
@@ -171,7 +198,7 @@ func (s *Service) CreateReimbursement(ctx context.Context, rc identity.RequestCo
 			ReceiptSHA256:          request.ReceiptSHA256,
 			ProviderOrganizationID: *request.ProviderOrganizationID,
 			ServiceDate:            request.ServiceDate, RequestedAmount: amount.String(),
-			WindowFrom: s.now().UTC().AddDate(0, 0, -values.ReimbursementWindowDays),
+			WindowFrom: now.AddDate(0, 0, -windowDays),
 		}); err != nil {
 			return err
 		}
@@ -204,22 +231,39 @@ func (s *Service) CreateReimbursement(ctx context.Context, rc identity.RequestCo
 		// The audit detail carries the mask and never the number. Four characters is what the
 		// member can already see on their own screen; the envelope is not something an audit
 		// log has any use for.
-		if err := s.recordReimbursement(ctx, tx, rc, "reimbursement.create", record.ID,
-			map[string]any{
-				"reference":           record.Reference,
-				"service_request_id":  record.ServiceRequestID.String(),
-				"receipt_document_id": record.ReceiptDocumentID.String(),
-				"service_date":        record.ServiceDate.Format(time.DateOnly),
-				"requested_amount":    record.RequestedAmount,
-				"currency_code":       record.CurrencyCode,
-				"bank_account_masked": record.BankAccountMasked,
-			}); err != nil {
+		detail := map[string]any{
+			"reference":           record.Reference,
+			"service_request_id":  record.ServiceRequestID.String(),
+			"receipt_document_id": record.ReceiptDocumentID.String(),
+			"service_date":        record.ServiceDate.Format(time.DateOnly),
+			"requested_amount":    record.RequestedAmount,
+			"currency_code":       record.CurrencyCode,
+			"bank_account_masked": record.BankAccountMasked,
+		}
+		if s.financeObserver != nil && !windowDecision.Active {
+			shadow, err := s.financeObserver.ObserveFinance(ctx, policyapp.FinanceObservation{
+				Tx: tx, TenantID: rc.TenantID, ResourceID: record.ID,
+				Consumer: "reimbursement.create", FieldKey: policydomain.ReimbursementDuplicateWindowDays,
+				Now: now, ActualValue: fmt.Sprint(windowDays),
+			})
+			if err != nil {
+				return err
+			}
+			for key, value := range shadow.AuditDetail() {
+				detail[key] = value
+			}
+		}
+		mergeFinanceAudit(detail, windowDecision)
+		if err := s.recordReimbursement(ctx, tx, rc, "reimbursement.create", record.ID, detail); err != nil {
 			return err
 		}
 		out = record
 		return nil
 	})
 	if err != nil {
+		if documentReferenceUnavailable(err) {
+			return ReimbursementRecord{}, ErrReceiptUnusable
+		}
 		return ReimbursementRecord{}, err
 	}
 	return out, nil
@@ -338,6 +382,9 @@ func (s *Service) SubmitReimbursement(ctx context.Context, rc identity.RequestCo
 		if err != nil {
 			return err
 		}
+		if !reimbursementPersonGrant(rc, PermissionServiceRequestCreate, record.PersonID) {
+			return ErrReimbursementNotFound
+		}
 		if record.Status != domain.ReimbursementDraft {
 			return ErrReimbursementTransitionInvalid
 		}
@@ -349,9 +396,22 @@ func (s *Service) SubmitReimbursement(ctx context.Context, rc identity.RequestCo
 		// create. Between the two, somebody else's submission may have claimed the same
 		// receipt — a household where two members hold the same account, a member who opened
 		// two drafts — and the moment that matters is the moment it is actually claimed.
-		values, err := s.settingsFor(ctx, tx, rc.TenantID)
+		now := s.now().UTC()
+		windowDecision, err := s.financeDecision(ctx, tx, rc.TenantID, record.ID, uuid.Nil,
+			policydomain.ReimbursementDuplicateWindowDays, "reimbursement.submit", "", now)
 		if err != nil {
 			return err
+		}
+		values := settings.Defaults()
+		if !windowDecision.Active {
+			values, err = s.settingsFor(ctx, tx, rc.TenantID)
+			if err != nil {
+				return err
+			}
+		}
+		windowDays := values.ReimbursementWindowDays
+		if windowDecision.Active {
+			windowDays = windowDecision.Decision.Value.Integer
 		}
 		if err := s.checkDuplicate(ctx, tx, rc, DuplicateProbe{
 			PersonID: record.PersonID, ExcludeID: record.ID,
@@ -359,12 +419,11 @@ func (s *Service) SubmitReimbursement(ctx context.Context, rc identity.RequestCo
 			ProviderOrganizationID: record.ProviderOrganizationID,
 			ServiceDate:            record.ServiceDate,
 			RequestedAmount:        record.RequestedAmount,
-			WindowFrom:             s.now().UTC().AddDate(0, 0, -values.ReimbursementWindowDays),
+			WindowFrom:             now.AddDate(0, 0, -windowDays),
 		}); err != nil {
 			return err
 		}
 
-		now := s.now().UTC()
 		submitted, err := s.settlements.SubmitReimbursement(ctx, tx, rc.TenantID, record.ID,
 			now, actorPtr(rc.Principal.ActorID), expected)
 		if err != nil {
@@ -380,13 +439,27 @@ func (s *Service) SubmitReimbursement(ctx context.Context, rc identity.RequestCo
 		}); err != nil {
 			return err
 		}
-		if err := s.recordReimbursement(ctx, tx, rc, "reimbursement.submit", record.ID,
-			map[string]any{
-				"reference":        record.Reference,
-				"requested_amount": record.RequestedAmount,
-				"service_date":     record.ServiceDate.Format(time.DateOnly),
-				"currency_code":    record.CurrencyCode,
-			}); err != nil {
+		detail := map[string]any{
+			"reference":        record.Reference,
+			"requested_amount": record.RequestedAmount,
+			"service_date":     record.ServiceDate.Format(time.DateOnly),
+			"currency_code":    record.CurrencyCode,
+		}
+		if s.financeObserver != nil && !windowDecision.Active {
+			shadow, err := s.financeObserver.ObserveFinance(ctx, policyapp.FinanceObservation{
+				Tx: tx, TenantID: rc.TenantID, ResourceID: record.ID,
+				Consumer: "reimbursement.submit", FieldKey: policydomain.ReimbursementDuplicateWindowDays,
+				Now: now, ActualValue: fmt.Sprint(windowDays),
+			})
+			if err != nil {
+				return err
+			}
+			for key, value := range shadow.AuditDetail() {
+				detail[key] = value
+			}
+		}
+		mergeFinanceAudit(detail, windowDecision)
+		if err := s.recordReimbursement(ctx, tx, rc, "reimbursement.submit", record.ID, detail); err != nil {
 			return err
 		}
 		out, err = s.settlements.GetReimbursement(ctx, tx, rc.TenantID, record.ID, person)
@@ -474,6 +547,9 @@ func (s *Service) DecideReimbursement(ctx context.Context, rc identity.RequestCo
 			nil)
 		if err != nil {
 			return err
+		}
+		if !reimbursementFinanceGrant(rc, record.ProviderOrganizationID, PermissionClaimFinancialReview) {
+			return ErrReimbursementNotFound
 		}
 		// A reviewer may not decide a refund to their own person.
 		if err := identity.RefuseOwnFile(rc, record.PersonID); err != nil {
@@ -676,6 +752,10 @@ func (s *Service) RecordReimbursementPayment(ctx context.Context, rc identity.Re
 		if err != nil {
 			return err
 		}
+		if !reimbursementFinanceGrant(rc, record.ProviderOrganizationID,
+			PermissionSettlementRecordPayment, PermissionClaimFinancialReview) {
+			return ErrReimbursementNotFound
+		}
 		switch record.Status {
 		case domain.ReimbursementApproved, domain.ReimbursementPartiallyApproved,
 			domain.ReimbursementPaymentOrdered:
@@ -722,9 +802,8 @@ func (s *Service) RecordReimbursementPayment(ctx context.Context, rc identity.Re
 	return out, nil
 }
 
-// GetReimbursement answers one reimbursement. `personID` is the PERSON scope: the member's own
-// screens pass it and another member's row is simply not found, which is the same answer as a
-// row that does not exist — and it is the same answer on purpose.
+// GetReimbursement answers one reimbursement. personID narrows the lookup;
+// permission-linked authority is checked against the stored person/provider.
 func (s *Service) GetReimbursement(ctx context.Context, rc identity.RequestContext,
 	personID *uuid.UUID, reimbursementID uuid.UUID,
 ) (ReimbursementRecord, error) {
@@ -736,7 +815,13 @@ func (s *Service) GetReimbursement(ctx context.Context, rc identity.RequestConte
 		var err error
 		out, err = s.settlements.GetReimbursement(ctx, tx, rc.TenantID, reimbursementID,
 			personID)
-		return err
+		if err != nil {
+			return err
+		}
+		if !reimbursementReadGrant(rc, out) {
+			return ErrReimbursementNotFound
+		}
+		return nil
 	})
 	if err != nil {
 		return ReimbursementRecord{}, err
@@ -748,8 +833,10 @@ func (s *Service) GetReimbursement(ctx context.Context, rc identity.RequestConte
 type ReimbursementFilter struct {
 	Cursor string
 	Limit  int
-	// PersonID is the PERSON scope on the member's own list, and nil on the back-office one.
+	// PersonID is a narrowing filter; permission-linked scope is resolved separately.
 	PersonID *uuid.UUID
+	// OwnOnly is set by /me; a finance grant cannot substitute for its personal read grant.
+	OwnOnly  bool
 	Status   string
 	DateFrom *time.Time
 	DateTo   *time.Time
@@ -762,6 +849,18 @@ func (s *Service) ListReimbursements(ctx context.Context, rc identity.RequestCon
 	ve := &domain.ValidationError{}
 	query := ReimbursementQuery{
 		PersonID: f.PersonID, DateFrom: f.DateFrom, DateTo: f.DateTo,
+	}
+	query.FinanceScope = Scope{OrganizationIDs: []uuid.UUID{}}
+	if f.OwnOnly {
+		if rc.PersonID.Valid && reimbursementPersonGrant(rc, PermissionServiceRequestRead, rc.PersonID.UUID) {
+			person := rc.PersonID.UUID
+			query.OwnPersonID = &person
+		}
+		if query.OwnPersonID == nil {
+			return ReimbursementPage{}, identity.ErrPersonScope
+		}
+	} else {
+		query.FinanceScope = settlementOperationScope(rc, PermissionClaimFinancialReview)
 	}
 	if f.Status != "" {
 		if !domain.ValidReimbursementStatus(f.Status) {

@@ -96,6 +96,7 @@ func TestInpatientSourceRejectsForeignAndUndischargedCases(t *testing.T) {
 	rc := f.providerRC()
 	other := rc
 	other.Scopes = []identity.Scope{{Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.otherOrg, Valid: true}}}
+	other.PermissionScopes = map[string][]identity.Scope{application.PermissionCreate: other.Scopes}
 	for _, foreign := range []identity.RequestContext{other, {TenantID: uuid.New(), Principal: rc.Principal, Permissions: rc.Permissions, Scopes: rc.Scopes}} {
 		rows, _, err := f.claims.ListCaseSources(ctx, foreign, "", 20)
 		if err != nil || len(rows) != 0 {

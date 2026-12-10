@@ -202,6 +202,7 @@ type inpatientStay struct {
 	ServiceRequestID        uuid.UUID
 	AuthorizationID         uuid.NullUUID
 	AdmissionDiagnosisID    uuid.NullUUID
+	MedicalReportID         uuid.NullUUID
 	AuthorizedDays          string
 	ActualDays              string
 	ReleasedDays            string
@@ -231,6 +232,7 @@ func stayOf(r inpatientStay) application.StayRecord {
 		Status: r.Status, ServiceRequestID: r.ServiceRequestID,
 		AuthorizationID:      uuidPtr(r.AuthorizationID),
 		AdmissionDiagnosisID: uuidPtr(r.AdmissionDiagnosisID),
+		MedicalReportID:      uuidPtr(r.MedicalReportID),
 		AuthorizedDays:       r.AuthorizedDays, ActualDays: r.ActualDays,
 		ReleasedDays: r.ReleasedDays, OverAuthorization: r.OverAuthorization,
 		CancelReasonCode: r.CancelReasonCode, CreatedAt: r.CreatedAt,

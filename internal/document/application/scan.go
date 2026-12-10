@@ -89,11 +89,36 @@ func (s *Service) ScanObject(ctx context.Context, tenantID, objectID uuid.UUID) 
 	if object.ScanStatus == domain.ScanPending {
 		return ScanReport{}, fmt.Errorf("%w: %s has not finished uploading", ErrObjectNotFound, objectID)
 	}
+	if s.storage.Local {
+		// A process can crash after the atomic move but before the CLEAN row commits.
+		// The secure file is never considered a verdict; move it back and scan again.
+		quarantined, err := s.store.Exists(ctx, s.storage.QuarantineBucket, object.ObjectKey)
+		if err != nil {
+			return ScanReport{}, storeError("inspect quarantine", err)
+		}
+		if !quarantined {
+			secured, err := s.store.Exists(ctx, s.storage.SecureBucket, object.ObjectKey)
+			if err != nil {
+				return ScanReport{}, storeError("inspect secure", err)
+			}
+			if secured {
+				recovery, ok := s.store.(interface {
+					Recover(context.Context, string) error
+				})
+				if !ok {
+					return ScanReport{}, ErrStoreUnavailable
+				}
+				if err := recovery.Recover(ctx, object.ObjectKey); err != nil {
+					return ScanReport{}, storeError("restore uncommitted promotion", err)
+				}
+			}
+		}
+	}
 
 	result, digest, size, err := s.scanQuarantined(ctx, object)
 	if err != nil {
-		// The verdict could not be reached. Recording the attempt and leaving the object
-		// FAILED is what stops it being promoted; the error travels on so the worker
+		// The verdict could not be reached. Recording the attempt leaves the object
+		// pending in quarantine; the error travels on so the worker
 		// retries with backoff.
 		if recErr := s.recordScanFailure(ctx, tenantID, object, version, result, err); recErr != nil {
 			return ScanReport{}, recErr
@@ -162,43 +187,38 @@ func (s *Service) promoteClean(ctx context.Context, tenantID uuid.UUID, object O
 ) (ScanReport, error) {
 	report := ScanReport{ObjectID: object.ID, Outcome: antivirus.OutcomeClean}
 
-	var canonical *ObjectRecord
+	// Resolve the canonical row and copy bytes while holding the same tenant graph
+	// lock as retention. A stale earlier digest lookup could otherwise point this
+	// row at bytes retention removed between transactions.
 	err := s.withSystemTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		existing, err := s.repo.FindCleanByDigest(ctx, tx, tenantID, digest, Scope{})
-		switch {
-		case err == nil && existing.ID != object.ID:
-			canonical = &existing
-		case err == nil, errors.Is(err, ErrObjectNotFound):
-		default:
+		if err := s.repo.LockRetentionGraph(ctx, tx, tenantID); err != nil {
 			return err
 		}
-		return nil
-	})
-	if err != nil {
-		return report, err
-	}
-
-	// The one copy in this package, and it is downstream of a CLEAN verdict. A duplicate
-	// is not copied at all: its bytes are already in the secure bucket under the canonical
-	// key, and writing them again would be a second copy of one file.
-	if canonical == nil {
-		if err := s.store.Copy(ctx, s.storage.QuarantineBucket, object.ObjectKey,
-			s.storage.SecureBucket, object.ObjectKey); err != nil {
-			return report, storeError("promote to secure", err)
+		current, err := s.repo.LockObject(ctx, tx, tenantID, object.ID)
+		if err != nil {
+			return err
 		}
-	}
-
-	err = s.withSystemTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if current.PurgedAt != nil || current.ScanStatus != domain.ScanScanning {
+			return ErrObjectNotFound
+		}
+		canonical, err := s.repo.FindCleanByDigest(ctx, tx, tenantID, digest, Scope{})
+		if err != nil && !errors.Is(err, ErrObjectNotFound) {
+			return err
+		}
 		if _, err := s.repo.CreateScanResult(ctx, tx, tenantID, NewScanResultRow{
 			ObjectID: object.ID, VersionID: version.ID, Engine: engineOf(result),
 			SignatureVersion: optionalPtr(result.SignatureVersion), Outcome: string(antivirus.OutcomeClean),
 		}); err != nil {
 			return err
 		}
-		if canonical != nil {
+		if err == nil && canonical.ID != object.ID {
 			report.Deduplicated = true
 			return s.repo.MarkDuplicate(ctx, tx, tenantID, object.ID, canonical.ID,
 				canonical.ObjectKey, digest, size)
+		}
+		if err := s.store.Copy(ctx, s.storage.QuarantineBucket, object.ObjectKey,
+			s.storage.SecureBucket, object.ObjectKey); err != nil {
+			return storeError("promote to secure", err)
 		}
 		promoted, err := s.repo.Promote(ctx, tx, tenantID, PromotionRow{
 			ObjectID: object.ID, SHA256: digest, ByteSize: size, SecureKey: object.ObjectKey,
@@ -245,6 +265,9 @@ func (s *Service) resolveRace(ctx context.Context, tenantID uuid.UUID, object Ob
 ) (ScanReport, error) {
 	report := ScanReport{ObjectID: object.ID, Outcome: antivirus.OutcomeClean, Deduplicated: true}
 	err := s.withSystemTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := s.repo.LockRetentionGraph(ctx, tx, tenantID); err != nil {
+			return err
+		}
 		canonical, err := s.repo.FindCleanByDigest(ctx, tx, tenantID, digest, Scope{})
 		if err != nil {
 			return err
@@ -310,7 +333,7 @@ func (s *Service) quarantineInfected(ctx context.Context, tenantID uuid.UUID, ob
 	return report, nil
 }
 
-// recordScanFailure writes an ERROR verdict and leaves the object FAILED. A file that
+// recordScanFailure writes an ERROR attempt and leaves the object pending. A file that
 // cannot be scanned is never promoted, so this path never touches a bucket.
 func (s *Service) recordScanFailure(ctx context.Context, tenantID uuid.UUID, object ObjectRecord,
 	version VersionRecord, result antivirus.Result, cause error,
@@ -329,7 +352,9 @@ func (s *Service) recordScanFailure(ctx context.Context, tenantID uuid.UUID, obj
 				return err
 			}
 		}
-		return s.repo.MarkFailed(ctx, tx, tenantID, object.ID)
+		// Keep the uploaded object in SCANNING: an unavailable scanner has not
+		// reached a verdict, and the outbox delivery remains retryable.
+		return nil
 	})
 }
 

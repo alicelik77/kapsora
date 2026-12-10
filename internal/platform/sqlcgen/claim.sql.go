@@ -105,8 +105,6 @@ func (q *Queries) CountClaimLineDecisionHistory(ctx context.Context, arg CountCl
 }
 
 const createClaim = `-- name: CreateClaim :one
-
-
 INSERT INTO claim.claim (
     tenant_id, reference, person_id, program_id, enrollment_id, provider_organization_id,
     domain_code, source_type, source_id, case_id, fulfilment_id, authorization_id,
@@ -171,29 +169,6 @@ type CreateClaimRow struct {
 	RowVersion             int64
 }
 
-// Claim, version, line, line decision and adjustment queries (WP-I5-04, v1.2 9.14, 10.3
-// steps 5-7, 12.5, 16.8).
-//
-// Three properties shape this file.
-//
-// **No statement here decides what a caller may see.** Every read returns the whole row,
-// including `description`, `diagnosis_id`, `medical_report_id` and `review_comment_medical`,
-// and the application service drops what the caller may not have before the record reaches
-// the wire. The projection is one decision made in one place, and a second copy of it in SQL
-// would be a second place for it to disagree.
-//
-// **The provider boundary is applied here rather than above.** `scope_ids` is a nullable
-// uuid[] of tenant organization ids: NULL means the caller sees every claim of the tenant,
-// and a non-null array binds it to the claims those organizations raised. It is applied in
-// every read including the single-row ones, so a claim outside it is answered 404 rather
-// than 403 — that such a claim exists at all is somebody else's business.
-//
-// **Every precondition is a predicate.** A status a command may not run from, or a
-// `row_version` somebody else has moved, matches no row and updates nothing; the caller
-// reads the affected count and answers 409 or 412 without ever having half-written anything.
-// ---------------------------------------------------------------------------
-// claim.claim
-// ---------------------------------------------------------------------------
 func (q *Queries) CreateClaim(ctx context.Context, arg CreateClaimParams) (CreateClaimRow, error) {
 	row := q.db.QueryRow(ctx, createClaim,
 		arg.TenantID,
@@ -1935,6 +1910,113 @@ func (q *Queries) LockClaim(ctx context.Context, arg LockClaimParams) (LockClaim
 		&i.RowVersion,
 	)
 	return i, err
+}
+
+const lockClaimAuthorizationLineage = `-- name: LockClaimAuthorizationLineage :one
+
+
+SELECT a.id
+  FROM service.authorization a
+  JOIN service.service_request r ON r.tenant_id = a.tenant_id AND r.id = a.request_id
+ WHERE a.tenant_id = $1
+   AND a.id = $2
+   AND r.person_id = $3
+   AND r.enrollment_id = $4
+   AND r.program_id = $5
+   AND (r.provider_tenant_organization_id IS NULL
+        OR r.provider_tenant_organization_id = $6)
+   AND CASE $7::text
+       WHEN 'HEALTH_CASE' THEN EXISTS (
+           SELECT 1 FROM health.health_case hc
+            WHERE hc.tenant_id = a.tenant_id AND hc.id = $8::uuid
+              AND hc.person_id = $3
+              AND hc.enrollment_id = $4
+              AND hc.program_id = $5
+              AND hc.provider_organization_id = $6
+              AND (hc.service_request_id IS NULL OR hc.service_request_id = a.request_id)
+            FOR SHARE OF hc)
+       WHEN 'INPATIENT_STAY' THEN EXISTS (
+           SELECT 1 FROM health.inpatient_stay s
+           JOIN health.health_case hc ON hc.tenant_id = s.tenant_id AND hc.id = s.case_id
+            WHERE s.tenant_id = a.tenant_id AND s.id = $8::uuid
+              AND s.case_id = $9::uuid
+              AND hc.person_id = $3
+              AND hc.enrollment_id = $4
+              AND hc.program_id = $5
+              AND s.provider_organization_id = $6
+              AND s.service_request_id = a.request_id AND s.authorization_id = a.id
+            FOR SHARE OF s, hc)
+       WHEN 'BOOKING' THEN EXISTS (
+           SELECT 1 FROM accommodation.booking b
+           JOIN accommodation.property p ON p.tenant_id = b.tenant_id AND p.id = b.property_id
+            WHERE b.tenant_id = a.tenant_id AND b.id = $8::uuid
+              AND b.person_id = $3
+              AND b.enrollment_id = $4
+              AND b.program_id = $5
+              AND p.provider_organization_id = $6
+              AND (b.service_request_id IS NULL OR b.service_request_id = a.request_id)
+            FOR SHARE OF b, p)
+       WHEN 'REIMBURSEMENT' THEN $8::uuid = a.request_id
+       ELSE TRUE
+       END
+ FOR UPDATE OF a
+ FOR SHARE OF r
+`
+
+type LockClaimAuthorizationLineageParams struct {
+	TenantID        uuid.UUID
+	AuthorizationID uuid.UUID
+	PersonID        uuid.UUID
+	EnrollmentID    uuid.UUID
+	ProgramID       uuid.UUID
+	ProviderID      uuid.NullUUID
+	SourceType      *string
+	SourceID        uuid.NullUUID
+	CaseID          uuid.NullUUID
+}
+
+// Claim, version, line, line decision and adjustment queries (WP-I5-04, v1.2 9.14, 10.3
+// steps 5-7, 12.5, 16.8).
+//
+// Three properties shape this file.
+//
+// **No statement here decides what a caller may see.** Every read returns the whole row,
+// including `description`, `diagnosis_id`, `medical_report_id` and `review_comment_medical`,
+// and the application service drops what the caller may not have before the record reaches
+// the wire. The projection is one decision made in one place, and a second copy of it in SQL
+// would be a second place for it to disagree.
+//
+// **The provider boundary is applied here rather than above.** `scope_ids` is a nullable
+// uuid[] of tenant organization ids: NULL means the caller sees every claim of the tenant,
+// and a non-null array binds it to the claims those organizations raised. It is applied in
+// every read including the single-row ones, so a claim outside it is answered 404 rather
+// than 403 — that such a claim exists at all is somebody else's business.
+//
+// **Every precondition is a predicate.** A status a command may not run from, or a
+// `row_version` somebody else has moved, matches no row and updates nothing; the caller
+// reads the affected count and answers 409 or 412 without ever having half-written anything.
+// ---------------------------------------------------------------------------
+// claim.claim
+// ---------------------------------------------------------------------------
+// A claim can consume only a hold raised for its own member and plan. A request
+// without an assigned provider may be fulfilled by the claim's provider; once
+// assigned, that provider must match. Source links are checked only when the
+// claim actually has that source and the source carries a request.
+func (q *Queries) LockClaimAuthorizationLineage(ctx context.Context, arg LockClaimAuthorizationLineageParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockClaimAuthorizationLineage,
+		arg.TenantID,
+		arg.AuthorizationID,
+		arg.PersonID,
+		arg.EnrollmentID,
+		arg.ProgramID,
+		arg.ProviderID,
+		arg.SourceType,
+		arg.SourceID,
+		arg.CaseID,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const providerHasTaxIdentity = `-- name: ProviderHasTaxIdentity :one

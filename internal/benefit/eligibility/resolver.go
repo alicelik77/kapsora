@@ -19,17 +19,18 @@ import (
 // Explanation codes (WP-I2-04 section 2.1). They are stable, machine-readable and part
 // of the stored evaluation snapshot; the message beside them is for people.
 const (
-	CodePersonNotFound          = "PERSON_NOT_FOUND"
-	CodePersonInactive          = "PERSON_INACTIVE"
-	CodeMembershipNone          = "MEMBERSHIP_NONE"
-	CodeMembershipSuspended     = "MEMBERSHIP_SUSPENDED"
-	CodeEnrollmentNone          = "ENROLLMENT_NONE"
-	CodeEnrollmentSuspended     = "ENROLLMENT_SUSPENDED"
-	CodeEnrollmentMultiple      = "ENROLLMENT_MULTIPLE"
-	CodePlanVersionNone         = "PLAN_VERSION_NONE"
-	CodeBalanceInsufficient     = "BALANCE_INSUFFICIENT"
-	CodeBalanceOverdraftAllowed = "BALANCE_OVERDRAFT_ALLOWED"
-	CodeServiceMappingPending   = "SERVICE_MAPPING_PENDING"
+	CodePersonNotFound           = "PERSON_NOT_FOUND"
+	CodePersonInactive           = "PERSON_INACTIVE"
+	CodeMembershipNone           = "MEMBERSHIP_NONE"
+	CodeMembershipSuspended      = "MEMBERSHIP_SUSPENDED"
+	CodeEnrollmentNone           = "ENROLLMENT_NONE"
+	CodeEnrollmentSuspended      = "ENROLLMENT_SUSPENDED"
+	CodeEnrollmentMultiple       = "ENROLLMENT_MULTIPLE"
+	CodePlanVersionNone          = "PLAN_VERSION_NONE"
+	CodeBalanceInsufficient      = "BALANCE_INSUFFICIENT"
+	CodeBalanceOverdraftAllowed  = "BALANCE_OVERDRAFT_ALLOWED"
+	CodeServiceMappingPending    = "SERVICE_MAPPING_PENDING"
+	CodeHistoricalWindowExceeded = "HISTORICAL_WINDOW_EXCEEDED"
 )
 
 // Severities of the contract's explanation objects.
@@ -63,33 +64,35 @@ const (
 // severities fixes the severity of every code, so two evaluations of the same situation
 // never differ in wording or weight.
 var severities = map[string]string{
-	CodePersonNotFound:          SeverityError,
-	CodePersonInactive:          SeverityError,
-	CodeMembershipNone:          SeverityError,
-	CodeMembershipSuspended:     SeverityError,
-	CodeEnrollmentNone:          SeverityError,
-	CodeEnrollmentSuspended:     SeverityError,
-	CodeEnrollmentMultiple:      SeverityWarning,
-	CodePlanVersionNone:         SeverityError,
-	CodeBalanceInsufficient:     SeverityError,
-	CodeBalanceOverdraftAllowed: SeverityWarning,
-	CodeServiceMappingPending:   SeverityInfo,
+	CodePersonNotFound:           SeverityError,
+	CodePersonInactive:           SeverityError,
+	CodeMembershipNone:           SeverityError,
+	CodeMembershipSuspended:      SeverityError,
+	CodeEnrollmentNone:           SeverityError,
+	CodeEnrollmentSuspended:      SeverityError,
+	CodeEnrollmentMultiple:       SeverityWarning,
+	CodePlanVersionNone:          SeverityError,
+	CodeBalanceInsufficient:      SeverityError,
+	CodeBalanceOverdraftAllowed:  SeverityWarning,
+	CodeServiceMappingPending:    SeverityInfo,
+	CodeHistoricalWindowExceeded: SeverityError,
 }
 
 // messages are the user-facing texts (handbook section 3: Turkish for people, English
 // for code).
 var messages = map[string]string{
-	CodePersonNotFound:          "Hak sahibi bulunamadı",
-	CodePersonInactive:          "Hak sahibi kaydı aktif değil",
-	CodeMembershipNone:          "Hizmet tarihinde geçerli sponsor üyeliği yok",
-	CodeMembershipSuspended:     "Sponsor üyeliği askıya alınmış",
-	CodeEnrollmentNone:          "Hizmet tarihinde geçerli plan kaydı yok",
-	CodeEnrollmentSuspended:     "Plan kaydı askıya alınmış",
-	CodeEnrollmentMultiple:      "Hizmet tarihinde birden fazla geçerli plan kaydı var",
-	CodePlanVersionNone:         "Hizmet tarihinde yayınlanmış plan sürümü yok",
-	CodeBalanceInsufficient:     "Hak bakiyesi yetersiz",
-	CodeBalanceOverdraftAllowed: "Bakiye yetersiz, plan eksi bakiyeye izin veriyor",
-	CodeServiceMappingPending:   "Hizmet tanımı bir hak koduna eşlenemedi",
+	CodePersonNotFound:           "Hak sahibi bulunamadı",
+	CodePersonInactive:           "Hak sahibi kaydı aktif değil",
+	CodeMembershipNone:           "Hizmet tarihinde geçerli sponsor üyeliği yok",
+	CodeMembershipSuspended:      "Sponsor üyeliği askıya alınmış",
+	CodeEnrollmentNone:           "Hizmet tarihinde geçerli plan kaydı yok",
+	CodeEnrollmentSuspended:      "Plan kaydı askıya alınmış",
+	CodeEnrollmentMultiple:       "Hizmet tarihinde birden fazla geçerli plan kaydı var",
+	CodePlanVersionNone:          "Hizmet tarihinde yayınlanmış plan sürümü yok",
+	CodeBalanceInsufficient:      "Hak bakiyesi yetersiz",
+	CodeBalanceOverdraftAllowed:  "Bakiye yetersiz, plan eksi bakiyeye izin veriyor",
+	CodeServiceMappingPending:    "Hizmet tanımı bir hak koduna eşlenemedi",
+	CodeHistoricalWindowExceeded: "Geçmiş hizmet tarihi izin verilen sorgulama aralığının dışında",
 }
 
 // Explanation is one reason behind an outcome.
@@ -251,13 +254,14 @@ type Balance struct {
 // Result is the deterministic answer: the outcome, the versions it was taken against and
 // every reason behind it.
 type Result struct {
-	Outcome       string
-	Eligible      bool
-	EnrollmentID  uuid.UUID
-	PlanVersionID uuid.UUID
-	Explanations  []Explanation
-	Items         []ItemResult
-	Balances      []Balance
+	HistoricalPolicy *HistoricalDecision
+	Outcome          string
+	Eligible         bool
+	EnrollmentID     uuid.UUID
+	PlanVersionID    uuid.UUID
+	Explanations     []Explanation
+	Items            []ItemResult
+	Balances         []Balance
 	// EnrollmentCandidates is filled only when ENROLLMENT_MULTIPLE was raised. It is
 	// empty otherwise, so the presence of the field is itself the answer to "was there a
 	// choice to make".

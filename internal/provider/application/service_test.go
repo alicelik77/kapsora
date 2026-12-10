@@ -507,6 +507,7 @@ func TestPractitionerRegistrationRoundTripAndPlaintextNeverEscapes(t *testing.T)
 
 	practitioner, err := f.svc.CreatePractitioner(ctx, rc, provider.ID, domain.NewPractitioner{
 		FullName: "Dr. Ayşe Yılmaz", Title: "Uzm. Dr.", BranchCode: "FTR",
+		DiplomaNumber:         "DIP-0042",
 		RegistrationAuthority: "TTB", RegistrationNumber: number, ValidFrom: dayPtr(t, "2026-01-01"),
 	})
 	if err != nil {
@@ -515,6 +516,9 @@ func TestPractitionerRegistrationRoundTripAndPlaintextNeverEscapes(t *testing.T)
 	normalized := domain.NormalizeRegistrationNumber(number)
 	if practitioner.MaskedRegistration != domain.MaskRegistrationNumber(normalized) {
 		t.Fatalf("masked = %q", practitioner.MaskedRegistration)
+	}
+	if practitioner.DiplomaNumber == nil || *practitioner.DiplomaNumber != "DIP-0042" {
+		t.Fatalf("diploma number not persisted: %v", practitioner.DiplomaNumber)
 	}
 
 	// The same number cannot be registered twice within its issuing body.
@@ -589,6 +593,45 @@ func TestPractitionerRegistrationRoundTripAndPlaintextNeverEscapes(t *testing.T)
 	}
 	if !strings.Contains(haystacks["provider.practitioner"], "TTB") {
 		t.Fatal("the issuing authority should be visible, only the number is secret")
+	}
+}
+
+func TestPractitionerDiplomaRequirementIsProviderScoped(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	rc := f.rc(f.tenantA)
+	provider, _ := f.activeProvider(t, f.tenantA, "Diploma Hastanesi")
+	required := true
+	updated, err := f.svc.UpdateProvider(ctx, rc, provider.ID, domain.ProviderPatch{
+		RequirePractitionerDiplomaNumber: &required, ExpectedVersion: provider.RowVersion,
+	})
+	if err != nil || !updated.RequirePractitionerDiplomaNumber {
+		t.Fatalf("configure diploma requirement: %v, %+v", err, updated)
+	}
+	if _, err := f.svc.CreatePractitioner(ctx, rc, provider.ID, domain.NewPractitioner{
+		FullName: "Dr. A", RegistrationAuthority: "TTB", RegistrationNumber: "D-1001",
+	}); err == nil {
+		t.Fatal("configured provider accepted missing diploma number")
+	}
+	created, err := f.svc.CreatePractitioner(ctx, rc, provider.ID, domain.NewPractitioner{
+		FullName: "Dr. A", DiplomaNumber: "DIP-1001", RegistrationAuthority: "TTB", RegistrationNumber: "D-1001",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.DiplomaNumber == nil || *created.DiplomaNumber != "DIP-1001" {
+		t.Fatalf("diploma = %v", created.DiplomaNumber)
+	}
+	if _, err := f.svc.UpdatePractitioner(ctx, rc, created.ID, domain.PractitionerPatch{
+		ClearDiplomaNumber: true, ExpectedVersion: created.RowVersion,
+	}); err == nil {
+		t.Fatal("configured provider accepted cleared diploma number")
+	}
+	corrected := "DIP-1002"
+	if _, err := f.svc.UpdatePractitioner(ctx, rc, created.ID, domain.PractitionerPatch{
+		DiplomaNumber: &corrected, ExpectedVersion: created.RowVersion,
+	}); err != nil {
+		t.Fatalf("correct diploma: %v", err)
 	}
 }
 

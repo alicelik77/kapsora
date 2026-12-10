@@ -45,14 +45,20 @@ func TestDeskBookingEvidenceLinkBoundary(t *testing.T) {
 		{"other provider document", 404}, {"tenant-owned document", 404},
 		{"health document", 404}, {"restricted existing link", 404}, {"purged document", 404},
 		{"foreign canonical", 404}, {"purged canonical", 404}, {"health canonical", 404},
-		{"restricted canonical", 404}, {"absent scope", 404}, {"empty scope", 404},
+		{"restricted canonical", 404}, {"absent scope", 403}, {"empty scope", 403},
 		{"wrong type", 403}, {"wrong aggregate", 403}, {"sets permission", 403}, {"missing grant", 403},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			evidence := s.linkCleanBookingDocument(t, uuid.New())
 			rc := s.providerContext(s.actor)
+			rc.App = identity.AppProvider
 			rc.Permissions = map[string]struct{}{documentapp.PermissionBookingEvidenceLink: {}}
+			rc.PermissionScopes = map[string][]identity.Scope{
+				documentapp.PermissionBookingEvidenceLink: {{
+					Type: "ORGANIZATION", ID: uuid.NullUUID{UUID: s.providerOr, Valid: true},
+				}},
+			}
 			in := documentapp.NewLinkInput{AggregateType: "BOOKING", AggregateID: booking.Booking.ID, DocumentTypeCode: "NO_SHOW_EVIDENCE"}
 			switch tc.name {
 			case "scanning own evidence":
@@ -91,9 +97,9 @@ func TestDeskBookingEvidenceLinkBoundary(t *testing.T) {
 					s.h.AdminExec(`UPDATE document.link SET required_permission='health.clinical.read' WHERE tenant_id=$1 AND object_id=$2`, s.tenant, canonical)
 				}
 			case "absent scope":
-				rc.Scopes = nil
+				rc.PermissionScopes = nil
 			case "empty scope":
-				rc.Scopes = []identity.Scope{{Type: "ORGANIZATION"}}
+				rc.PermissionScopes[documentapp.PermissionBookingEvidenceLink] = []identity.Scope{{Type: "ORGANIZATION"}}
 			case "wrong type":
 				in.DocumentTypeCode = "INVOICE"
 			case "wrong aggregate":

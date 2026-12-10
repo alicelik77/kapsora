@@ -203,7 +203,7 @@ func (s *Service) withdrawPendingRequest(ctx context.Context, rc identity.Reques
 	if err != nil || requestID == nil {
 		return err
 	}
-	return s.requests.CancelReservation(ctx, rc, *requestID, reasonCode)
+	return s.requests.CancelReservation(ctx, rc, id, *requestID, reasonCode)
 }
 
 func (s *Service) cancel(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,

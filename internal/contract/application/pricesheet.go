@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -67,6 +68,12 @@ func (s *Service) ListPriceItems(ctx context.Context, rc identity.RequestContext
 	err = db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
 		list, err := s.repo.GetPriceList(ctx, tx, rc.TenantID, priceListID)
 		if err != nil {
+			return err
+		}
+		if _, err := s.readableVersion(ctx, tx, rc, list.ContractVersionID); err != nil {
+			if errors.Is(err, ErrVersionNotFound) {
+				return ErrPriceListNotFound
+			}
 			return err
 		}
 		out.ListID, out.RowVersion = list.ID, list.RowVersion
@@ -161,7 +168,7 @@ func (s *Service) ReplacePriceItems(ctx context.Context, rc identity.RequestCont
 func (s *Service) ListPackages(ctx context.Context, rc identity.RequestContext, versionID uuid.UUID) (PackageResult, error) {
 	var out PackageResult
 	err := db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
-		version, err := s.repo.GetVersion(ctx, tx, rc.TenantID, versionID)
+		version, err := s.readableVersion(ctx, tx, rc, versionID)
 		if err != nil {
 			return err
 		}
@@ -227,7 +234,7 @@ func (s *Service) ReplacePackages(ctx context.Context, rc identity.RequestContex
 func (s *Service) ListQuotas(ctx context.Context, rc identity.RequestContext, versionID uuid.UUID) (QuotaResult, error) {
 	var out QuotaResult
 	err := db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
-		version, err := s.repo.GetVersion(ctx, tx, rc.TenantID, versionID)
+		version, err := s.readableVersion(ctx, tx, rc, versionID)
 		if err != nil {
 			return err
 		}
@@ -291,7 +298,7 @@ func (s *Service) ReplaceQuotas(ctx context.Context, rc identity.RequestContext,
 func (s *Service) GetPaymentTerm(ctx context.Context, rc identity.RequestContext, versionID uuid.UUID) (PaymentTermResult, error) {
 	var out PaymentTermResult
 	err := db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
-		version, err := s.repo.GetVersion(ctx, tx, rc.TenantID, versionID)
+		version, err := s.readableVersion(ctx, tx, rc, versionID)
 		if err != nil {
 			return err
 		}

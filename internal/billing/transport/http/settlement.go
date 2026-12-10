@@ -301,7 +301,7 @@ func (h *Handler) GetMyReimbursements(w http.ResponseWriter, r *http.Request) {
 	var fields []domain.FieldError
 	filter := application.ReimbursementFilter{
 		Cursor: r.URL.Query().Get("cursor"), Limit: queryLimit(r),
-		PersonID: &personID, Status: r.URL.Query().Get("status"),
+		PersonID: &personID, OwnOnly: true, Status: r.URL.Query().Get("status"),
 	}
 	if len(fields) > 0 {
 		writeValidation(w, r, fields)
@@ -317,6 +317,10 @@ func (h *Handler) writeReimbursementPage(w http.ResponseWriter, r *http.Request,
 ) {
 	page, err := h.svc.ListReimbursements(r.Context(), rc, filter)
 	if err != nil {
+		if filter.OwnOnly && errors.Is(err, identity.ErrPersonScope) {
+			h.writePersonError(w, r, err, PermissionServiceRequestRead)
+			return
+		}
 		h.writeError(w, r, err)
 		return
 	}

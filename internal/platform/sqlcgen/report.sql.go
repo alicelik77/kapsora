@@ -466,7 +466,16 @@ SELECT count(*) AS batch_count,
           JOIN workflow.work_queue q ON q.tenant_id = w.tenant_id AND q.id = w.queue_id
          WHERE w.tenant_id = $1
            AND q.code = $2
-           AND w.status IN ('OPEN', 'CLAIMED', 'ESCALATED')) AS oldest_sla_due_at
+           AND w.status IN ('OPEN', 'CLAIMED', 'ESCALATED')
+           AND (cardinality($3::uuid[]) = 0
+                OR (w.aggregate_type = 'BATCH'
+                    AND EXISTS (
+                        SELECT 1 FROM billing.batch linked
+                         WHERE linked.tenant_id = w.tenant_id
+                           AND linked.id = w.aggregate_id
+                           AND linked.status IN ('SUBMITTED', 'UNDER_REVIEW')
+                           AND linked.provider_organization_id = ANY($3::uuid[])
+                    )))) AS oldest_sla_due_at
   FROM billing.batch b
  WHERE b.tenant_id = $1
    AND b.status IN ('SUBMITTED', 'UNDER_REVIEW')
@@ -1190,13 +1199,16 @@ SELECT e.id, e.kind, e.parameters, e.format, e.status, e.provider_organization_i
   FROM report.export e
  WHERE e.tenant_id = $1
    AND e.id = $2
-   AND ($3::uuid IS NULL
-        OR e.requested_by = $3::uuid)
+    AND (cardinality($3::uuid[]) = 0
+         OR e.provider_organization_id = ANY($3::uuid[]))
+   AND ($4::uuid IS NULL
+        OR e.requested_by = $4::uuid)
 `
 
 type GetExportParams struct {
 	TenantID    uuid.UUID
 	ID          uuid.UUID
+	ScopeIds    []uuid.UUID
 	RequestedBy uuid.NullUUID
 }
 
@@ -1222,11 +1234,15 @@ type GetExportRow struct {
 	RowVersion             int64
 }
 
-// One export. A caller reads its own unless it holds the tenant-wide grant: an export is a file
-// with somebody's name stamped on every row of it, and "who else pulled the settlement list this
-// morning" is not a question a colleague gets to ask by id.
+// One export. Permission-specific scope is applied before the row is returned;
+// requested_by can narrow that authority to the caller's own rows.
 func (q *Queries) GetExport(ctx context.Context, arg GetExportParams) (GetExportRow, error) {
-	row := q.db.QueryRow(ctx, getExport, arg.TenantID, arg.ID, arg.RequestedBy)
+	row := q.db.QueryRow(ctx, getExport,
+		arg.TenantID,
+		arg.ID,
+		arg.ScopeIds,
+		arg.RequestedBy,
+	)
 	var i GetExportRow
 	err := row.Scan(
 		&i.ID,
@@ -1600,18 +1616,21 @@ SELECT e.id, e.kind, e.parameters, e.format, e.status, e.provider_organization_i
  WHERE e.tenant_id = $1
    AND ($2::uuid IS NULL
         OR e.requested_by = $2::uuid)
-   AND ($3::text IS NULL OR e.kind = $3::text)
-   AND ($4::text IS NULL OR e.status = $4::text)
-   AND ($5::timestamptz IS NULL
-        OR (e.created_at, e.id) < ($5::timestamptz,
-                                   $6::uuid))
+    AND (cardinality($3::uuid[]) = 0
+         OR e.provider_organization_id = ANY($3::uuid[]))
+   AND ($4::text IS NULL OR e.kind = $4::text)
+   AND ($5::text IS NULL OR e.status = $5::text)
+   AND ($6::timestamptz IS NULL
+        OR (e.created_at, e.id) < ($6::timestamptz,
+                                   $7::uuid))
  ORDER BY e.created_at DESC, e.id DESC
- LIMIT $7
+ LIMIT $8
 `
 
 type ListExportsParams struct {
 	TenantID       uuid.UUID
 	RequestedBy    uuid.NullUUID
+	ScopeIds       []uuid.UUID
 	Kind           *string
 	Status         *string
 	AfterCreatedAt *time.Time
@@ -1641,11 +1660,13 @@ type ListExportsRow struct {
 	RowVersion             int64
 }
 
-// The exports, newest first, on the usual keyset. `requested_by` narrows it to one person's own.
+// The exports, newest first, on the usual keyset. Scope is filtered before
+// pagination; requested_by can narrow it to one person's own.
 func (q *Queries) ListExports(ctx context.Context, arg ListExportsParams) ([]ListExportsRow, error) {
 	rows, err := q.db.Query(ctx, listExports,
 		arg.TenantID,
 		arg.RequestedBy,
+		arg.ScopeIds,
 		arg.Kind,
 		arg.Status,
 		arg.AfterCreatedAt,

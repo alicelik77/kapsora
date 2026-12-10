@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -27,23 +28,36 @@ const (
 // Config is shared by all three processes. Process-specific settings are added
 // as nested structs when a process needs them.
 type Config struct {
-	ServiceName     string
-	Environment     string
-	Version         string
-	HTTPAddr        string
-	DatabaseURL     string
-	DBMaxConns      int32
-	LogLevel        string
-	ShutdownTimeout time.Duration
-	Session         SessionConfig
-	Documents       DocumentConfig
-	Notifications   NotificationConfig
-	Invitations     InvitationConfig
+	ServiceName       string
+	Environment       string
+	Version           string
+	HTTPAddr          string
+	TrustedProxyCIDRs []netip.Prefix
+	DatabaseURL       string
+	DBMaxConns        int32
+	LogLevel          string
+	ShutdownTimeout   time.Duration
+	TelemetryEnabled  bool
+	Session           SessionConfig
+	Documents         DocumentConfig
+	Notifications     NotificationConfig
+	Invitations       InvitationConfig
+	Demo              DemoConfig
 }
 
-// Invitation delivery is independent from ordinary notifications. Only a deliberately
-// enabled local Mailpit target may receive invitation codes in this increment.
+// DemoConfig enables the self-contained customer demonstration in the panel binary.
+// The password is supplied at startup and is never returned by the API.
+type DemoConfig struct {
+	Enabled         bool
+	LoginMode       string
+	InitialPassword string
+}
+
+// Invitation delivery is independent from ordinary notifications. Manual handoff
+// requires an explicit operator action and never sends mail.
 type InvitationConfig struct {
+	DeliveryMode    string
+	ManualEnabled   bool
 	DeliveryEnabled bool
 	LinkBase        string
 }
@@ -85,6 +99,12 @@ type NotificationConfig struct {
 // Load never fails on it: the API and the worker check Configured themselves and refuse to
 // start without a store, while the scheduler and the tooling do not need one.
 type DocumentConfig struct {
+	Backend               string
+	Home                  string
+	MaxUploadBytes        int64
+	StorageBudgetBytes    int64
+	ScannerSocket         string
+	ScannerMaxStreamBytes int64
 	// Endpoint is the S3-compatible base URL, for example http://127.0.0.1:9000. A bare
 	// host:port is read as http.
 	Endpoint  string
@@ -118,6 +138,9 @@ type DocumentConfig struct {
 // everything else has a local default, and a store nobody gave a key for is a store the
 // process cannot talk to.
 func (d DocumentConfig) Configured() bool {
+	if d.Backend == "local" {
+		return d.Home != ""
+	}
 	return d.Endpoint != "" && d.AccessKey != "" && d.SecretKey != ""
 }
 
@@ -146,6 +169,22 @@ func Load(serviceName string) (Config, error) {
 		LogLevel:        strings.ToLower(envOr("KAPSORA_LOG_LEVEL", "info")),
 		ShutdownTimeout: 15 * time.Second,
 	}
+	if raw := strings.TrimSpace(os.Getenv("KAPSORA_TELEMETRY_ENABLED")); raw != "" {
+		enabled, parseErr := strconv.ParseBool(raw)
+		if parseErr != nil {
+			return cfg, errors.New("KAPSORA_TELEMETRY_ENABLED must be true or false")
+		}
+		cfg.TelemetryEnabled = enabled
+	}
+	if serviceName == "kapsora-server" {
+		panelURL := os.Getenv("DATABASE_URL")
+		if panelURL != "" {
+			if cfg.DatabaseURL != "" && cfg.DatabaseURL != panelURL {
+				return cfg, errors.New("DATABASE_URL and KAPSORA_DATABASE_URL conflict")
+			}
+			cfg.DatabaseURL = panelURL
+		}
+	}
 
 	maxConns, err := envInt("KAPSORA_DB_MAX_CONNS", 10)
 	if err != nil {
@@ -155,6 +194,9 @@ func Load(serviceName string) (Config, error) {
 		return cfg, fmt.Errorf("KAPSORA_DB_MAX_CONNS must be between 1 and 1000, got %d", maxConns)
 	}
 	cfg.DBMaxConns = int32(maxConns)
+	if cfg.TrustedProxyCIDRs, err = loadTrustedProxyCIDRs(); err != nil {
+		return cfg, err
+	}
 
 	switch cfg.Environment {
 	case EnvLocal, EnvDevelopment, EnvTest, EnvStaging, EnvProduction:
@@ -162,12 +204,12 @@ func Load(serviceName string) (Config, error) {
 		return cfg, fmt.Errorf("KAPSORA_ENV %q is not one of local, development, test, staging, production", cfg.Environment)
 	}
 	if cfg.DatabaseURL == "" {
-		return cfg, errors.New("KAPSORA_DATABASE_URL is required")
+		return cfg, errors.New("DATABASE_URL or KAPSORA_DATABASE_URL is required")
 	}
 	if cfg.Session, err = loadSession(cfg); err != nil {
 		return cfg, err
 	}
-	if cfg.Documents, err = loadDocuments(); err != nil {
+	if cfg.Documents, err = loadDocuments(serviceName == "kapsora-server"); err != nil {
 		return cfg, err
 	}
 	if cfg.Notifications, err = loadNotifications(); err != nil {
@@ -176,7 +218,39 @@ func Load(serviceName string) (Config, error) {
 	if cfg.Invitations, err = loadInvitations(cfg); err != nil {
 		return cfg, err
 	}
+	if cfg.Demo, err = loadDemo(serviceName); err != nil {
+		return cfg, err
+	}
+	if cfg.Demo.Enabled && cfg.DBMaxConns < 3 {
+		return cfg, errors.New("KAPSORA_DB_MAX_CONNS must be at least 3 for panel demo initialization")
+	}
 	return cfg, nil
+}
+
+func loadDemo(serviceName string) (DemoConfig, error) {
+	d := DemoConfig{LoginMode: "password"}
+	raw := strings.TrimSpace(os.Getenv("KAPSORA_DEMO_ENABLED"))
+	if raw != "" {
+		v, err := strconv.ParseBool(raw)
+		if err != nil {
+			return d, errors.New("KAPSORA_DEMO_ENABLED must be true or false")
+		}
+		d.Enabled = v
+	}
+	if mode := strings.TrimSpace(os.Getenv("KAPSORA_DEMO_LOGIN_MODE")); mode != "" {
+		if mode != "password" {
+			return d, errors.New("KAPSORA_DEMO_LOGIN_MODE supports password only")
+		}
+		d.LoginMode = mode
+	}
+	if !d.Enabled {
+		return d, nil
+	}
+	if serviceName != "kapsora-server" {
+		return d, errors.New("KAPSORA_DEMO_ENABLED is only supported by kapsora-server")
+	}
+	d.InitialPassword = os.Getenv("KAPSORA_DEMO_PASSWORD")
+	return d, nil
 }
 
 func loadInvitations(cfg Config) (InvitationConfig, error) {
@@ -187,11 +261,16 @@ func loadInvitations(cfg Config) (InvitationConfig, error) {
 	}
 	out.LinkBase = strings.TrimRight(out.LinkBase, "/")
 	mode := envOr("KAPSORA_INVITATION_DELIVERY_MODE", "disabled")
+	out.DeliveryMode = mode
 	if mode == "disabled" {
 		return out, nil
 	}
+	if mode == "manual" {
+		out.ManualEnabled = true
+		return out, nil
+	}
 	if mode != "local-loopback" {
-		return out, errors.New("KAPSORA_INVITATION_DELIVERY_MODE must be disabled or local-loopback")
+		return out, errors.New("KAPSORA_INVITATION_DELIVERY_MODE must be disabled, manual or local-loopback")
 	}
 	if cfg.Environment != EnvLocal && cfg.Environment != EnvTest {
 		return out, errors.New("invitation local-loopback delivery requires local or test environment")
@@ -248,17 +327,52 @@ func loadNotifications() (NotificationConfig, error) {
 // loadDocuments reads the object store and scanner settings. It fails only on a value that
 // is present and unusable: a missing store is a decision the process makes, not a
 // configuration error, because two of the three binaries have no use for one.
-func loadDocuments() (DocumentConfig, error) {
+func loadDocuments(panelServer bool) (DocumentConfig, error) {
 	d := DocumentConfig{
-		Endpoint:         envOr("KAPSORA_MINIO_ADDR", "127.0.0.1:9000"),
-		Region:           envOr("KAPSORA_OBJECT_STORE_REGION", "us-east-1"),
-		AccessKey:        os.Getenv("KAPSORA_MINIO_ROOT_USER"),
-		SecretKey:        os.Getenv("KAPSORA_MINIO_ROOT_PASSWORD"),
-		QuarantineBucket: envOr("KAPSORA_DOCUMENT_QUARANTINE_BUCKET", "quarantine"),
-		SecureBucket:     envOr("KAPSORA_DOCUMENT_SECURE_BUCKET", "secure"),
-		EncryptionKeyRef: envOr("KAPSORA_DOCUMENT_ENCRYPTION_KEY_REF", "objectstore:default"),
-		ScannerAddr:      envOr("KAPSORA_CLAMAV_ADDR", "127.0.0.1:3310"),
+		Endpoint:              envOr("KAPSORA_MINIO_ADDR", "127.0.0.1:9000"),
+		Region:                envOr("KAPSORA_OBJECT_STORE_REGION", "us-east-1"),
+		AccessKey:             os.Getenv("KAPSORA_MINIO_ROOT_USER"),
+		SecretKey:             os.Getenv("KAPSORA_MINIO_ROOT_PASSWORD"),
+		QuarantineBucket:      envOr("KAPSORA_DOCUMENT_QUARANTINE_BUCKET", "quarantine"),
+		SecureBucket:          envOr("KAPSORA_DOCUMENT_SECURE_BUCKET", "secure"),
+		EncryptionKeyRef:      envOr("KAPSORA_DOCUMENT_ENCRYPTION_KEY_REF", "objectstore:default"),
+		ScannerAddr:           envOr("KAPSORA_CLAMAV_ADDR", "127.0.0.1:3310"),
+		ScannerSocket:         envOr("CLAMD_SOCKET", "/run/clamav/clamd.ctl"),
+		ScannerMaxStreamBytes: 25 << 20,
 	}
+	if d.ScannerSocket == "" || !strings.HasPrefix(d.ScannerSocket, "/") {
+		return d, errors.New("CLAMD_SOCKET must be an absolute path")
+	}
+	if panelServer {
+		d.Backend = envOr("STORAGE_BACKEND", "local")
+	} else if os.Getenv("STORAGE_BACKEND") != "" {
+		d.Backend = os.Getenv("STORAGE_BACKEND")
+	}
+	if d.Backend != "" && d.Backend != "local" && d.Backend != "s3" {
+		return d, errors.New("STORAGE_BACKEND must be local or s3")
+	}
+	if d.Backend == "local" {
+		d.Home = os.Getenv("HOME")
+		if d.Home == "" || !strings.HasPrefix(d.Home, "/") {
+			return d, errors.New("HOME must be an absolute path for local storage")
+		}
+	}
+	maxMB, err := envInt("MAX_UPLOAD_MB", 50)
+	if err != nil {
+		return d, err
+	}
+	if maxMB < 1 || maxMB > 1024 {
+		return d, errors.New("MAX_UPLOAD_MB must be between 1 and 1024")
+	}
+	d.MaxUploadBytes = int64(maxMB) << 20
+	budgetMB, err := envInt("STORAGE_BUDGET_MB", 1024)
+	if err != nil {
+		return d, err
+	}
+	if budgetMB < 1 || budgetMB > 10240 {
+		return d, errors.New("STORAGE_BUDGET_MB must be between 1 and 10240")
+	}
+	d.StorageBudgetBytes = int64(budgetMB) << 20
 
 	upload, err := envInt("KAPSORA_DOCUMENT_UPLOAD_URL_MINUTES", 15)
 	if err != nil {
@@ -364,4 +478,30 @@ func envInt(key string, fallback int) (int, error) {
 		return 0, fmt.Errorf("%s must be an integer: %w", key, err)
 	}
 	return n, nil
+}
+
+func loadTrustedProxyCIDRs() ([]netip.Prefix, error) {
+	raw := strings.TrimSpace(os.Getenv("KAPSORA_TRUSTED_PROXY_CIDRS"))
+	if raw == "" {
+		return nil, nil
+	}
+	var prefixes []netip.Prefix
+	for _, field := range strings.Split(raw, ",") {
+		value := strings.TrimSpace(field)
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil || prefix.Addr().Zone() != "" || prefix.Bits() == 0 {
+			return nil, fmt.Errorf("KAPSORA_TRUSTED_PROXY_CIDRS contains invalid or overly broad CIDR %q", value)
+		}
+		if prefix.Addr().Is4In6() {
+			if prefix.Bits() < 96 {
+				return nil, fmt.Errorf("KAPSORA_TRUSTED_PROXY_CIDRS contains invalid mapped IPv4 CIDR %q", value)
+			}
+			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+			if prefix.Bits() == 0 {
+				return nil, fmt.Errorf("KAPSORA_TRUSTED_PROXY_CIDRS contains overly broad CIDR %q", value)
+			}
+		}
+		prefixes = append(prefixes, prefix.Masked())
+	}
+	return prefixes, nil
 }

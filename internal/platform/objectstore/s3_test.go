@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -56,6 +57,41 @@ func liveStore(t *testing.T) (*objectstore.S3, string, string) {
 		t.Skipf("MinIO on %s is not answering (scripts/native/up.*): %v", addr, err)
 	}
 	return store, "quarantine", "secure"
+}
+
+func TestS3OpenStreamsSecureObjectWithRequestContext(t *testing.T) {
+	const key = "tenant/2026/11/canonical"
+	content := []byte("synthetic secure object")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/secure/"+key || r.Header.Get("Authorization") == "" {
+			t.Errorf("unexpected signed store request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write(content)
+	}))
+	defer server.Close()
+	store, err := objectstore.NewS3(objectstore.S3Options{Endpoint: server.URL, AccessKey: "test", SecretKey: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := store.Open(t.Context(), "secure", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, readErr := io.ReadAll(stream)
+	closeErr := stream.Close()
+	if readErr != nil || closeErr != nil || !bytes.Equal(got, content) {
+		t.Fatalf("secure stream read=%v close=%v", readErr, closeErr)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if stream, err := store.Open(ctx, "secure", key); !errors.Is(err, context.Canceled) {
+		if stream != nil {
+			_ = stream.Close()
+		}
+		t.Fatalf("cancelled open: %v", err)
+	}
 }
 
 // TestS3RoundTripAgainstLiveStore is the whole of what the document pipeline asks of the

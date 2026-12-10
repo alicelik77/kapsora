@@ -76,7 +76,8 @@ func RoleTemplates() []RoleTemplate {
 			Description: "Fiyat, fatura, kesinti, icmal, e-Belge eşleştirme ve mutabakat; klinik belge görmez.",
 			Permissions: []string{"member.read", "service_request.read", "claim.read", "claim.financial.review", "invoice.read",
 				"invoice.manage", "batch.review", "settlement.read", "settlement.record_payment",
-				"fiscal.edocument.read", "fiscal.edocument.match",
+				"fiscal.edocument.read", "fiscal.edocument.match", "fiscal.edocument.import",
+				"provider.read", "document.upload",
 				"accounting.posting.read", "document.read", "document.link", "pricing.quote", "report.read",
 				// The two halves of migration 000047. The mali degerlendirici is the person who
 				// takes the numbers out of the building -- the cari ekstre a provider disputes, the
@@ -117,8 +118,8 @@ func RoleTemplates() []RoleTemplate {
 		{Code: "PROVIDER_STAFF", Name: "Sağlayıcı Kayıt/Klinik", Scope: ScopeOrganization,
 			Description: "Hak sorgusu, hizmet talebi, sağlık vakası, belge ve hizmet kaydı.",
 			// Service selection and ICD-10 lookup need catalog read access; no maintenance grant.
-			Permissions: []string{"member.read", "eligibility.check", "catalog.read", "service_request.read", "service_request.create",
-				"service_request.submit", "service_request.cancel", "fulfilment.record", "voucher.redeem",
+			Permissions: []string{"member.read", "eligibility.check", "catalog.read", "provider.read", "service_request.read", "service_request.create",
+				"service_request.submit", "service_request.cancel", "fulfilment.record", "voucher.redeem", "provision.generate", "provision.sign",
 				"health.case.read", "health.case.manage", "health.clinical.read", "health.medical_report.manage",
 				"document.upload", "document.read", "document.link", "pricing.quote"}},
 		{Code: "PROVIDER_BILLING", Name: "Sağlayıcı Faturalama", Scope: ScopeOrganization,

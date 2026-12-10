@@ -50,6 +50,7 @@ func TestCaseSourceHTTPProjectionAndPermission(t *testing.T) {
 	}
 	foreign := rc
 	foreign.Scopes = []identity.Scope{{Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.otherOrg, Valid: true}}}
+	foreign.PermissionScopes = map[string][]identity.Scope{application.PermissionCreate: foreign.Scopes}
 	if out := call(foreign, "GET", path, "", ""); out.Code != 404 {
 		t.Fatalf("foreign detail %d", out.Code)
 	}

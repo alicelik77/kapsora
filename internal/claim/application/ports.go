@@ -139,25 +139,17 @@ type Scope struct {
 	OrganizationIDs []uuid.UUID
 }
 
+// AuthorizationLineage is the immutable claim identity and actual source against
+// which a held authorization is checked before any claim write or consumption.
+type AuthorizationLineage struct {
+	AuthorizationID, PersonID, EnrollmentID, ProgramID, ProviderOrganizationID uuid.UUID
+	SourceType                                                                 *string
+	SourceID                                                                   *uuid.UUID
+	CaseID                                                                     *uuid.UUID
+}
+
 // Restricted reports whether the caller is bound to a set of organizations.
 func (s Scope) Restricted() bool { return s.OrganizationIDs != nil }
-
-// scopeOf reads the caller's organization grants. A tenant-wide actor has none.
-func scopeOf(rc identity.RequestContext) Scope {
-	var ids []uuid.UUID
-	for _, s := range rc.Scopes {
-		if s.Type != ScopeOrganization {
-			continue
-		}
-		if ids == nil {
-			ids = []uuid.UUID{}
-		}
-		if s.ID.Valid {
-			ids = append(ids, s.ID.UUID)
-		}
-	}
-	return Scope{OrganizationIDs: ids}
-}
 
 // ClaimRecord is one claim.claim row, as the database holds it. Every read returns the whole
 // row including ReviewCommentMedical; the projection drops what the caller may not have.
@@ -227,6 +219,8 @@ type LineRecord struct {
 	MedicalReportID     *uuid.UUID
 	PractitionerID      *uuid.UUID
 	Description         *string
+	DeviceItem          *DeviceItem
+	Surgery             *SurgeryItem
 	CreatedAt           time.Time
 	RowVersion          int64
 }
@@ -335,6 +329,8 @@ type NewLineRow struct {
 	MedicalReportID     *uuid.UUID
 	PractitionerID      *uuid.UUID
 	Description         *string
+	DeviceItem          *DeviceItem
+	Surgery             *SurgeryItem
 	ActorID             *uuid.UUID
 }
 
@@ -524,6 +520,7 @@ type EarningClaimRecord struct {
 // boundary is a repository concern too: the scope is passed down rather than checked above,
 // so a claim outside it is genuinely not there rather than fetched and then hidden.
 type Repository interface {
+	LockAuthorizationLineage(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in AuthorizationLineage) (bool, error)
 	ListCaseSources(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, q CaseSourceQuery) ([]CaseSourceSummary, error)
 	LockCaseSource(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope, now time.Time) (CaseSource, error)
 	CaseSourceLines(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, source CaseSource) ([]CaseSourceLine, error)
@@ -559,6 +556,7 @@ type Repository interface {
 
 	ReplaceLines(ctx context.Context, tx pgx.Tx, tenantID, versionID uuid.UUID, rows []NewLineRow) error
 	ListLines(ctx context.Context, tx pgx.Tx, tenantID, versionID uuid.UUID) ([]LineRecord, error)
+	BindRequiredReport(ctx context.Context, tx pgx.Tx, tenantID, versionID, lineID, reportID uuid.UUID) error
 
 	CreateDecision(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewDecisionRow) (DecisionRecord, error)
 	// ListLatestDecisions returns the head of each line's append-only decision history.
@@ -634,6 +632,7 @@ type PricingItem struct {
 	ServiceDefinitionID uuid.UUID
 	Quantity            benefitdomain.Quantity
 	RequestedAmount     benefitdomain.Quantity
+	SurgicalCriteria    []string
 	// EntitlementCode names the balance this line draws on, resolved from WP-I5-05's
 	// service-to-entitlement mapping. It is what caps the payer's share: a line whose
 	// entitlement nobody named has no balance to be capped by, and the member would be told
@@ -643,8 +642,10 @@ type PricingItem struct {
 
 // PricingResult is what the ladder answered, one LineResult per item in order.
 type PricingResult struct {
-	CurrencyCode string
-	Lines        []pricing.LineResult
+	CurrencyCode      string
+	Lines             []pricing.LineResult
+	PriceItemIDs      []*uuid.UUID
+	RuleSetVersionIDs []uuid.UUID
 }
 
 // NoPricing is the default PricingPort: it prices nothing and says so. Every line comes back
@@ -733,7 +734,19 @@ type InpatientHold struct {
 type InpatientStayPlan struct {
 	Found, Discharged, OverAuthorization bool
 	ActualDays                           benefitdomain.Quantity
+	ServiceDefinitionID                  uuid.UUID
+	UnitType                             string
 	Holds                                []InpatientHold
+	BillableRows                         []StayBillablePlanRow
+}
+
+type StayBillablePlanRow struct {
+	ID, ServiceDefinitionID, ProfileID, AuthorizationID uuid.UUID
+	UnitType, Basis, TenantZone, SourceHash             string
+	ProfileVersionNo                                    int
+	BillingQuantity, EntitlementQuantity                benefitdomain.Quantity
+	StartDate, EndDate                                  *time.Time
+	SourceRevision                                      int64
 }
 
 type ConsumeAllocationsRequest struct {
@@ -807,6 +820,8 @@ func (NoAuthorizations) ReleaseUnused(context.Context, pgx.Tx, ReleaseRequest) (
 // lean on this report for this service on this day, and write the usage row that says it did.
 type ReportCoveragePort interface {
 	ReportCoverage(ctx context.Context, tx pgx.Tx, in healthapp.CoverageRequest) (healthapp.Coverage, error)
+	ResolveRequiredReport(ctx context.Context, tx pgx.Tx, in healthapp.RequiredReportRequest) (healthapp.RequiredReportResolution, error)
+	RequiredReportAtSubmit(ctx context.Context, tx pgx.Tx, in healthapp.RequiredReportRequest, submittedAt time.Time) (bool, error)
 }
 
 // NoReportCoverage is the default ReportCoveragePort. It answers "not usable" with a reason
@@ -817,6 +832,12 @@ type NoReportCoverage struct{}
 // ReportCoverage implements ReportCoveragePort.
 func (NoReportCoverage) ReportCoverage(context.Context, pgx.Tx, healthapp.CoverageRequest) (healthapp.Coverage, error) {
 	return healthapp.Coverage{Usable: false, ReasonCode: "REPORT_COVERAGE_UNAVAILABLE"}, nil
+}
+func (NoReportCoverage) ResolveRequiredReport(context.Context, pgx.Tx, healthapp.RequiredReportRequest) (healthapp.RequiredReportResolution, error) {
+	return healthapp.RequiredReportResolution{}, nil
+}
+func (NoReportCoverage) RequiredReportAtSubmit(context.Context, pgx.Tx, healthapp.RequiredReportRequest, time.Time) (bool, error) {
+	return false, nil
 }
 
 // PolicyPort is WP-I4-03 section 2.4's approval policy: for this action, at this amount, on

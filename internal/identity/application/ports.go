@@ -68,6 +68,9 @@ type CredentialRepository interface {
 	RegisterSuccess(ctx context.Context, actorID uuid.UUID, now time.Time) error
 	// SetPassword replaces the hash, clears must-change and unlocks the account.
 	SetPassword(ctx context.Context, actorID uuid.UUID, hash string, now time.Time) error
+	// ChangePasswordPreservingSession rechecks the verified credential and caller
+	// under locks, then updates the password and revokes only other sessions.
+	ChangePasswordPreservingSession(ctx context.Context, actorID uuid.UUID, callerID, expectedHash, nextHash string, now func() time.Time, policy domain.Policy, lockout domain.Lockout) error
 	CreateHumanAccount(ctx context.Context, in NewAccount) (uuid.UUID, error)
 }
 
@@ -81,6 +84,9 @@ type SessionMeta struct {
 type SessionRepository interface {
 	identity.SessionStore
 	CreateWithMeta(ctx context.Context, s identity.Session, meta SessionMeta) error
+	// CreateReplacingWithMeta atomically creates a fresh session and removes the
+	// previous cookie session. deleted reports whether the old row existed.
+	CreateReplacingWithMeta(ctx context.Context, s identity.Session, meta SessionMeta, previousID, expectedHash, rehashHash string, lockout domain.Lockout, now func() time.Time) (deleted bool, err error)
 }
 
 // AuditSink records an authentication event. The wiring supplies an implementation that

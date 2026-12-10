@@ -28,7 +28,7 @@ func (s *Service) UndoConsumption(ctx context.Context, tx pgx.Tx, in ConsumeInpu
 	if in.Key == "" || in.ReasonCode != "CLAIM" || !in.Quantity.IsPositive() {
 		return ErrConsumeNoReason
 	}
-	auth, err := s.repo.LockAuthorization(ctx, tx, in.TenantID, in.AuthorizationID, Scope{})
+	auth, err := s.repo.LockAuthorization(ctx, tx, in.TenantID, in.AuthorizationID, systemScope())
 	if err != nil {
 		return err
 	}

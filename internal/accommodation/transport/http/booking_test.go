@@ -142,7 +142,7 @@ func (s *server) contextFor(person uuid.UUID) identity.RequestContext {
 			"service_request.read":          {},
 			"service_request.create":        {},
 			"service_request.submit":        {},
-			"service_request.approve":       {},
+			"service_request.review":        {},
 			"authorization.manage":          {},
 			"contract.lodging_terms.manage": {},
 			"contract.read":                 {},
@@ -150,13 +150,17 @@ func (s *server) contextFor(person uuid.UUID) identity.RequestContext {
 		PersonID: uuid.NullUUID{UUID: person, Valid: true},
 	}
 	rc.Scopes = append(rc.Scopes, identity.Scope{Type: identity.ScopePerson, ID: rc.PersonID})
+	rc.PermissionScopes = make(map[string][]identity.Scope, len(rc.Permissions))
+	for permission := range rc.Permissions {
+		rc.PermissionScopes[permission] = []identity.Scope{{Type: identity.ScopePerson, ID: rc.PersonID}}
+	}
 	return rc
 }
 
 // deskContext is a back-office caller: no person binding, no provider scope. It is what the
 // outbox subscriber and the sweeps act as, and what a reservation desk holds.
 func (s *server) deskContext() identity.RequestContext {
-	return identity.RequestContext{
+	rc := identity.RequestContext{
 		TenantID: s.tenant, MembershipID: s.membership,
 		Principal:   identity.Principal{ActorID: s.actor},
 		StepUpValid: true,
@@ -165,10 +169,15 @@ func (s *server) deskContext() identity.RequestContext {
 			"accommodation.booking.create": {},
 			"accommodation.booking.manage": {},
 			"service_request.read":         {},
-			"service_request.approve":      {},
+			"service_request.review":       {},
 			"authorization.manage":         {},
 		},
 	}
+	rc.PermissionScopes = make(map[string][]identity.Scope, len(rc.Permissions))
+	for permission := range rc.Permissions {
+		rc.PermissionScopes[permission] = []identity.Scope{{Type: "TENANT"}}
+	}
+	return rc
 }
 
 // holdInput is the standard hold: three nights for two adults in the seeded room type.

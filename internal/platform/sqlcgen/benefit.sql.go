@@ -596,6 +596,39 @@ func (q *Queries) GetProgramType(ctx context.Context, arg GetProgramTypeParams) 
 	return i, err
 }
 
+const listActiveProgramTypes = `-- name: ListActiveProgramTypes :many
+SELECT code, display_name, status
+  FROM benefit.program_type
+ WHERE tenant_id = $1 AND status = 'ACTIVE'
+ ORDER BY display_name, code
+`
+
+type ListActiveProgramTypesRow struct {
+	Code        string
+	DisplayName string
+	Status      string
+}
+
+func (q *Queries) ListActiveProgramTypes(ctx context.Context, tenantID uuid.UUID) ([]ListActiveProgramTypesRow, error) {
+	rows, err := q.db.Query(ctx, listActiveProgramTypes, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveProgramTypesRow
+	for rows.Next() {
+		var i ListActiveProgramTypesRow
+		if err := rows.Scan(&i.Code, &i.DisplayName, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEnrollments = `-- name: ListEnrollments :many
 SELECT e.id, e.sponsor_membership_id, e.plan_id, e.status,
        lower(e.valid_period)::date AS valid_from, upper(e.valid_period)::date AS valid_to,

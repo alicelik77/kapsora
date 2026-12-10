@@ -29,6 +29,7 @@ import (
 	"github.com/celikbros/kapsora/internal/health/domain"
 	healthgw "github.com/celikbros/kapsora/internal/health/infrastructure/gateway"
 	healthpg "github.com/celikbros/kapsora/internal/health/infrastructure/postgres"
+	healthfinancepolicypg "github.com/celikbros/kapsora/internal/healthfinancepolicy/infrastructure/postgres"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/db"
 	"github.com/celikbros/kapsora/internal/platform/dbtest"
@@ -120,8 +121,10 @@ func newStayFixture(t *testing.T) *stayFixture {
 	health, err := application.New(application.Deps{
 		Pool: pool, Repo: healthpg.New(), Reports: healthpg.NewReports(),
 		StayRepo: healthpg.NewStays(), Requests: healthgw.NewRequests(requests),
-		Authorizations: healthgw.NewAuthorizations(authorizations),
-		Audit:          auditpg.New(), Cursors: cursors, Logger: logger, Now: clock,
+		Authorizations:    healthgw.NewAuthorizations(authorizations),
+		AdmissionObserver: healthfinancepolicypg.AdmissionObserver{},
+		AdmissionPolicy:   healthfinancepolicypg.AdmissionPolicyResolver{},
+		Audit:             auditpg.New(), Cursors: cursors, Logger: logger, Now: clock,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -156,8 +159,9 @@ func (f *stayFixture) seed(t *testing.T) { //nolint:funlen // one linear fixture
 		}
 	}
 
-	f.tenant = h.CreateTenant("INPATIENT")
-	f.actor = h.CreateActor("inpatient-clerk", "Inpatient Clerk")
+	fixtureSuffix := uuid.NewString()[:8]
+	f.tenant = h.CreateTenant("INPATIENT_" + fixtureSuffix)
+	f.actor = h.CreateActor("inpatient-clerk-"+fixtureSuffix, "Inpatient Clerk")
 	sponsor := h.CreateTenantOrganization(f.tenant, "Stay Sponsor", "SPONSOR")
 	payer := h.CreateTenantOrganization(f.tenant, "Stay Payer", "PAYER")
 	f.provider = h.CreateTenantOrganization(f.tenant, "Stay Hospital", "PROVIDER")
@@ -255,6 +259,11 @@ func (f *stayFixture) rc() identity.RequestContext {
 			application.PermissionCaseRead: {}, application.PermissionCaseManage: {},
 			application.PermissionClinicalRead: {},
 		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionCaseRead:     {{Type: "TENANT"}},
+			application.PermissionCaseManage:   {{Type: "TENANT"}},
+			application.PermissionClinicalRead: {{Type: "TENANT"}},
+		},
 	}
 }
 
@@ -276,11 +285,68 @@ func (f *stayFixture) mustCreateStay(t *testing.T, caseID uuid.UUID, days int) a
 	return view
 }
 
+func TestConfiguredAdmissionReportDateMatchesBeforeRequestCreation(t *testing.T) {
+	f := newStayFixture(t)
+	caseID := f.newCase(t, f.provider)
+	reportID := uuid.New()
+	day := f.clock().Format("2006-01-02")
+	f.h.AdminExec(`INSERT INTO platform.tenant_setting(tenant_id,setting_key,value_json)
+		VALUES($1,'health.inpatient.admission_service',$2::jsonb)`, f.tenant,
+		`{"programs":{},"reportAdmissionRequiredPrograms":{"`+f.program.String()+`":true}}`)
+	if _, err := f.health.CreateStay(context.Background(), f.rc(), application.NewStayInput{
+		CaseID: caseID, ProviderOrganizationID: f.provider, AdmissionAt: f.clock(), EstimatedDays: 3,
+	}, application.AccessRequest{}); !errors.Is(err, application.ErrAdmissionReportRequired) {
+		t.Fatalf("missing report = %v", err)
+	}
+	f.h.AdminExec(`INSERT INTO health.medical_report(id,tenant_id,person_id,case_id,reference,root_report_id,report_type,
+		issuing_provider_organization_id,issued_at,valid_from,valid_to,status)
+		VALUES($1,$2,$3,$4,'MR-20260615-ABCDEFGH',$1,'INPATIENT',$5,$6::date,$6::date,($6::date + 5),'DRAFT')`,
+		reportID, f.tenant, f.person, caseID, f.provider, day)
+	f.h.AdminExec(`INSERT INTO health.medical_report_detail(tenant_id,report_id,specialty_details)
+		VALUES($1,$2,$3::jsonb)`, f.tenant, reportID,
+		`{"schemaVersion":"test","plannedAdmissionDate":"2026-06-16"}`)
+	f.h.AdminExec(`UPDATE health.medical_report SET status='APPROVED', submitted_at=clock_timestamp(),
+		reviewed_at=clock_timestamp(), reviewed_by=$2 WHERE id=$1`, reportID, f.actor)
+	create := func() (application.StayView, error) {
+		return f.health.CreateStay(context.Background(), f.rc(), application.NewStayInput{
+			CaseID: caseID, ProviderOrganizationID: f.provider, AdmissionAt: f.clock(), EstimatedDays: 3,
+			MedicalReportID: &reportID,
+		}, application.AccessRequest{})
+	}
+	if _, err := create(); !errors.Is(err, application.ErrAdmissionReportMismatch) {
+		t.Fatalf("mismatched date = %v", err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM service.service_request WHERE tenant_id=$1`, f.tenant); n != 0 {
+		t.Fatalf("rejected create left %d requests", n)
+	}
+	reportID = uuid.New()
+	f.h.AdminExec(`INSERT INTO health.medical_report(id,tenant_id,person_id,case_id,reference,root_report_id,report_type,
+		issuing_provider_organization_id,issued_at,valid_from,valid_to,status)
+		VALUES($1,$2,$3,$4,'MR-20260615-BCDEFGHI',$1,'INPATIENT',$5,$6::date,$6::date,($6::date + 5),'DRAFT')`,
+		reportID, f.tenant, f.person, caseID, f.provider, day)
+	f.h.AdminExec(`INSERT INTO health.medical_report_detail(tenant_id,report_id,specialty_details)
+		VALUES($1,$2,$3::jsonb)`, f.tenant, reportID,
+		`{"schemaVersion":"test","plannedAdmissionDate":"2026-06-15"}`)
+	f.h.AdminExec(`UPDATE health.medical_report SET status='APPROVED', submitted_at=clock_timestamp(),
+		reviewed_at=clock_timestamp(), reviewed_by=$2 WHERE id=$1`, reportID, f.actor)
+	created, err := create()
+	if err != nil {
+		t.Fatalf("matching report: %v", err)
+	}
+	if created.Stay.MedicalReportID == nil || *created.Stay.MedicalReportID != reportID {
+		t.Fatalf("report link = %v", created.Stay.MedicalReportID)
+	}
+}
+
 // reviewerRC is the medical reviewer: they decide requests and know nothing about stays.
 func (f *stayFixture) reviewerRC() identity.RequestContext {
 	rc := f.rc()
 	rc.Permissions = map[string]struct{}{
 		servicerequestapp.PermissionRead: {}, servicerequestapp.PermissionReview: {},
+	}
+	rc.PermissionScopes = map[string][]identity.Scope{
+		servicerequestapp.PermissionRead:   {{Type: "TENANT"}},
+		servicerequestapp.PermissionReview: {{Type: "TENANT"}},
 	}
 	return rc
 }

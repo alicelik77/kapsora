@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -26,7 +27,8 @@ const (
 	// ReasonPriceReview is a line the pricing ladder could not price. It is never guessed
 	// at: a number that looked like a price and was nobody's decision is worse than no
 	// number.
-	ReasonPriceReview = "PRICE_REVIEW_REQUIRED"
+	ReasonPriceReview              = "PRICE_REVIEW_REQUIRED"
+	ReasonSurgeryCriterionUnpriced = "SURGERY_CRITERION_UNPRICED"
 	// ReasonRuleRejected and ReasonRuleCut are what a rule decided about a line when it
 	// named no reason of its own.
 	ReasonRuleRejected = "RULE_REJECTED"
@@ -67,6 +69,8 @@ const consumeReason = "CLAIM"
 // snapshotVersion labels the frozen document, so a reader years from now knows which shape it
 // is looking at.
 const snapshotVersion = 1
+
+var ErrRequiredTreatmentReport = errors.New("claim: required approved treatment report missing or ambiguous")
 
 // ClaimException is one thing the pipeline found that a person has to look at. It is not a
 // decision — the line is still undecided — it is the answer to "why is this claim in front of
@@ -119,7 +123,7 @@ func (s *Service) Submit(ctx context.Context, rc identity.RequestContext, id uui
 		if err := s.validateAccess(ctx, tx, req); err != nil {
 			return err
 		}
-		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, scopeForPermission(rc, PermissionSubmit))
 		if err != nil {
 			return err
 		}
@@ -128,6 +132,9 @@ func (s *Service) Submit(ctx context.Context, rc identity.RequestContext, id uui
 		}
 		if current.RowVersion != expected {
 			return ErrVersionMismatch
+		}
+		if err := s.checkStoredAuthorizationLineage(ctx, tx, rc.TenantID, current); err != nil {
+			return err
 		}
 		version, err := s.repo.GetDraftVersion(ctx, tx, rc.TenantID, id)
 		if err != nil {
@@ -140,6 +147,9 @@ func (s *Service) Submit(ctx context.Context, rc identity.RequestContext, id uui
 		if len(lines) == 0 {
 			return ErrLineRequired
 		}
+		if err := s.validateStoredSpecialties(ctx, tx, rc.TenantID, current.ProviderOrganizationID, current.ServiceDateFrom, lines); err != nil {
+			return err
+		}
 
 		outcomes, err := s.runPipeline(ctx, tx, rc, current, version, lines)
 		if err != nil {
@@ -148,20 +158,29 @@ func (s *Service) Submit(ctx context.Context, rc identity.RequestContext, id uui
 		if err := s.freezeAndRoute(ctx, tx, rc, current, version, lines, outcomes, expected); err != nil {
 			return err
 		}
-		out, err = s.reload(ctx, tx, rc, id)
+		out, err = s.reloadWithAccess(ctx, tx, rc, id, PermissionSubmit, req)
 		return err
 	})
 	if err != nil {
 		return ClaimView{}, err
 	}
+	recordClaimResult(ctx, "claim.submit", out, uuid.Nil)
 	return out, nil
 }
 
 // lineOutcome is one line's way through the pipeline: what it was priced at, whether anything
 // decided it, and what still needs a person.
 type lineOutcome struct {
-	line   LineRecord
-	priced pricing.LineResult
+	line                     LineRecord
+	reportRequirementChecked bool
+	serviceDateFrom          time.Time
+	serviceDateTo            time.Time
+	stayBilling              *StayBillablePlanRow
+	requiredReport           *healthapp.RequiredReportResolution
+	priced                   pricing.LineResult
+	priceItemID              *uuid.UUID
+	appliedCriteria          []string
+	unpricedCriteria         []string
 	// contract is the contract amount as exact decimal text, or nil when the ladder found no
 	// contracted price — which is itself the reason the line goes to review.
 	contract *string
@@ -184,6 +203,7 @@ func (o lineOutcome) decided() bool { return o.decision != "" }
 type pipeline struct {
 	lines             []lineOutcome
 	currency          string
+	ruleSetVersionIDs []uuid.UUID
 	medicalRequired   bool
 	financialRequired bool
 	exceptions        []ClaimException
@@ -196,20 +216,54 @@ func (s *Service) runPipeline(ctx context.Context, tx pgx.Tx, rc identity.Reques
 	record ClaimRecord, version VersionRecord, lines []LineRecord,
 ) (pipeline, error) {
 	out := pipeline{lines: make([]lineOutcome, 0, len(lines)), exceptions: []ClaimException{}}
+	serviceDates, err := s.stayLineServiceDates(ctx, tx, rc, record)
+	if err != nil {
+		return pipeline{}, err
+	}
 
 	// ---- 1. Price -------------------------------------------------------
-	priced, err := s.priceLines(ctx, tx, rc, record, lines)
+	priced, err := s.priceLines(ctx, tx, rc, record, lines, serviceDates)
 	if err != nil {
 		return pipeline{}, err
 	}
 	out.currency = priced.CurrencyCode
+	out.ruleSetVersionIDs = priced.RuleSetVersionIDs
 	for i, line := range lines {
 		outcome := lineOutcome{
 			line: line, approvedQuantity: zero(), approvedAmount: zero(),
 			payerAmount: zero(), memberAmount: zero(), exceptions: []ClaimException{},
 		}
+		outcome.serviceDateFrom, outcome.serviceDateTo = record.ServiceDateFrom, record.ServiceDateTo
+		if dates, ok := serviceDates[line.ServiceDefinitionID]; ok {
+			outcome.serviceDateFrom, outcome.serviceDateTo = dates.from, dates.to
+		}
 		if i < len(priced.Lines) {
 			outcome.priced = priced.Lines[i]
+		}
+		if i < len(priced.PriceItemIDs) {
+			outcome.priceItemID = priced.PriceItemIDs[i]
+		}
+		criteria := []string{}
+		if line.Surgery != nil {
+			criteria = line.Surgery.SpecialCircumstanceCodes
+		}
+		tokens := surgeryCriteria(line)
+		for j, criterion := range criteria {
+			matched := false
+			for _, explanation := range outcome.priced.Explanations {
+				if j < len(tokens) && explanation.Code == pricing.ExplanationPriceAdjusted && explanation.Source == tokens[j] {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				outcome.appliedCriteria = append(outcome.appliedCriteria, criterion)
+			} else {
+				outcome.unpricedCriteria = append(outcome.unpricedCriteria, criterion)
+				outcome.needsFinancial = true
+				outcome.exceptions = append(outcome.exceptions, ClaimException{LineNo: line.LineNo,
+					Code: ReasonSurgeryCriterionUnpriced, Stage: domain.StageFinancial})
+			}
 		}
 		if outcome.priced.Outcome == pricing.OutcomeReviewRequired {
 			// The pricing explanation travels with the exception, so a financial reviewer
@@ -232,12 +286,23 @@ func (s *Service) runPipeline(ctx context.Context, tx pgx.Tx, rc identity.Reques
 	}
 
 	// ---- 3. Cross-checks that are not rules -----------------------------
+	if err := s.resolveRequiredReports(ctx, tx, rc, record, out.lines); err != nil {
+		return pipeline{}, err
+	}
 	if err := s.crossCheck(ctx, tx, rc, record, out.lines); err != nil {
 		return pipeline{}, err
 	}
 
 	for i := range out.lines {
 		outcome := &out.lines[i]
+		if len(outcome.unpricedCriteria) > 0 {
+			// An adjudication rule cannot supply the missing contracted price.
+			// Keep this line open for a financial decision, including when an
+			// unrelated rule would otherwise cut or reject it.
+			outcome.decision = ""
+			outcome.reasonCode = ""
+			outcome.needsFinancial = true
+		}
 		if outcome.decided() {
 			// A line the rules decided needs nobody, whatever it was decided as.
 			outcome.needsMedical, outcome.needsFinancial = false, false
@@ -259,15 +324,121 @@ func (s *Service) runPipeline(ctx context.Context, tx pgx.Tx, rc identity.Reques
 	return out, nil
 }
 
+type stayServiceDates struct{ from, to time.Time }
+
+func (s *Service) stayLineServiceDates(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	record ClaimRecord) (map[uuid.UUID]stayServiceDates, error) {
+	out := map[uuid.UUID]stayServiceDates{}
+	if !isInpatientStayClaim(record) {
+		return out, nil
+	}
+	plan, err := s.inpatientPlan(ctx, tx, rc, record)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range plan.BillableRows {
+		from := record.ServiceDateFrom
+		if row.StartDate != nil {
+			from = *row.StartDate
+		}
+		to := from
+		if row.EndDate != nil {
+			to = *row.EndDate
+		}
+		out[row.ServiceDefinitionID] = stayServiceDates{from: from, to: to}
+	}
+	return out, nil
+}
+
+func (s *Service) resolveRequiredReports(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	record ClaimRecord, outcomes []lineOutcome) error {
+	for i := range outcomes {
+		o := &outcomes[i]
+		o.reportRequirementChecked = true
+		resolution, err := s.reports.ResolveRequiredReport(ctx, tx, healthapp.RequiredReportRequest{
+			TenantID: rc.TenantID, ProgramID: record.ProgramID, PersonID: record.PersonID,
+			ServiceDefinitionID: o.line.ServiceDefinitionID, ServiceDate: o.serviceDateFrom,
+			CaseID: record.CaseID, ProviderOrganizationID: &record.ProviderOrganizationID,
+			SelectedReportID: o.line.MedicalReportID})
+		if err != nil {
+			return err
+		}
+		if !resolution.Required {
+			continue
+		}
+		if resolution.ReportID == nil || resolution.ReasonCode != "" || resolution.RequirementID == nil {
+			return ErrRequiredTreatmentReport
+		}
+		if o.line.MedicalReportID == nil {
+			if err := s.repo.BindRequiredReport(ctx, tx, rc.TenantID, o.line.VersionID, o.line.ID, *resolution.ReportID); err != nil {
+				return err
+			}
+			o.line.MedicalReportID = resolution.ReportID
+		}
+		o.requiredReport = &resolution
+	}
+	return nil
+}
+
 // priceLines runs WP-I3-05's ladder over the claim's lines. The provider profile is looked up
 // here because a contract is signed with a profile and a claim names an organization; this is
 // the one place the two meet.
 func (s *Service) priceLines(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	record ClaimRecord, lines []LineRecord,
+	record ClaimRecord, lines []LineRecord, serviceDates map[uuid.UUID]stayServiceDates,
 ) (PricingResult, error) {
 	profile, err := s.repo.ProviderProfile(ctx, tx, rc.TenantID, record.ProviderOrganizationID)
 	if err != nil {
 		return PricingResult{}, err
+	}
+	if len(serviceDates) > 0 {
+		out := PricingResult{Lines: make([]pricing.LineResult, 0, len(lines)), PriceItemIDs: make([]*uuid.UUID, 0, len(lines))}
+		seenVersions := map[uuid.UUID]bool{}
+		for _, line := range lines {
+			asOf := record.ServiceDateFrom
+			if dates, ok := serviceDates[line.ServiceDefinitionID]; ok {
+				asOf = dates.from
+			}
+			codes, err := s.repo.EntitlementCodes(ctx, tx, rc.TenantID, record.EnrollmentID, asOf, []uuid.UUID{line.ServiceDefinitionID})
+			if err != nil {
+				return PricingResult{}, err
+			}
+			quantity, err := quantityOf(line.Quantity, "quantity")
+			if err != nil {
+				return PricingResult{}, err
+			}
+			requested, err := quantityOf(line.LineAmount, "lineAmount")
+			if err != nil {
+				return PricingResult{}, err
+			}
+			priced, err := s.pricing.PriceLines(ctx, tx, rc.TenantID, PricingRequest{
+				PersonID: record.PersonID, ProgramID: record.ProgramID, ProviderProfileID: profile.ID,
+				ServiceDate: asOf, Items: []PricingItem{{ServiceDefinitionID: line.ServiceDefinitionID,
+					Quantity: quantity, RequestedAmount: requested, EntitlementCode: codes[line.ServiceDefinitionID],
+					SurgicalCriteria: surgeryCriteria(line)}}})
+			if err != nil {
+				return PricingResult{}, err
+			}
+			if len(priced.Lines) != 1 {
+				return PricingResult{}, fmt.Errorf("claim: configured stay line price receipt incomplete")
+			}
+			if out.CurrencyCode != "" && out.CurrencyCode != priced.CurrencyCode {
+				return PricingResult{}, fmt.Errorf("claim: configured stay currency mismatch")
+			}
+			out.CurrencyCode = priced.CurrencyCode
+			out.Lines = append(out.Lines, priced.Lines[0])
+			var priceItemID *uuid.UUID
+			if len(priced.PriceItemIDs) > 0 {
+				priceItemID = priced.PriceItemIDs[0]
+			}
+			out.PriceItemIDs = append(out.PriceItemIDs, priceItemID)
+			for _, id := range priced.RuleSetVersionIDs {
+				if !seenVersions[id] {
+					out.RuleSetVersionIDs = append(out.RuleSetVersionIDs, id)
+					seenVersions[id] = true
+				}
+			}
+		}
+		return out, nil
 	}
 	wanted := make([]uuid.UUID, 0, len(lines))
 	for _, line := range lines {
@@ -294,6 +465,7 @@ func (s *Service) priceLines(ctx context.Context, tx pgx.Tx, rc identity.Request
 		items = append(items, PricingItem{
 			ServiceDefinitionID: line.ServiceDefinitionID, Quantity: quantity,
 			RequestedAmount: requested, EntitlementCode: codes[line.ServiceDefinitionID],
+			SurgicalCriteria: surgeryCriteria(line),
 		})
 	}
 	return s.pricing.PriceLines(ctx, tx, rc.TenantID, PricingRequest{
@@ -314,12 +486,17 @@ func (s *Service) applyRules(ctx context.Context, tx pgx.Tx, rc identity.Request
 	for i := range outcomes {
 		outcome := &outcomes[i]
 		result, err := s.rules.EvaluateClaimLine(ctx, tx, rc.TenantID, record.ID,
-			record.ServiceDateFrom, ruleInput(record, version, *outcome))
+			outcome.serviceDateFrom, ruleInput(record, version, *outcome))
 		if err != nil {
 			return err
 		}
 		for _, action := range result.Actions {
 			s.applyAction(outcome, action)
+		}
+		if len(outcome.unpricedCriteria) > 0 {
+			// A rule decision cannot certify an unpriced specialty criterion.
+			outcome.decision, outcome.reasonCode = "", ""
+			outcome.needsFinancial = true
 		}
 	}
 	return nil
@@ -495,7 +672,7 @@ func (s *Service) checkReport(ctx context.Context, tx pgx.Tx, rc identity.Reques
 	coverage, err := s.reports.ReportCoverage(ctx, tx, healthapp.CoverageRequest{
 		TenantID: rc.TenantID, ReportID: *outcome.line.MedicalReportID,
 		ServiceDefinitionID: outcome.line.ServiceDefinitionID,
-		ServiceDate:         record.ServiceDateFrom,
+		ServiceDate:         outcome.serviceDateFrom,
 		UsedByType:          "CLAIM", UsedByID: record.ID,
 		ActorID: actorPtr(rc.Principal.ActorID),
 	})
@@ -523,7 +700,7 @@ func (s *Service) checkDuplicate(ctx context.Context, tx pgx.Tx, rc identity.Req
 	record ClaimRecord, outcome *lineOutcome,
 ) error {
 	other, found, err := s.repo.FindDuplicate(ctx, tx, rc.TenantID, record.ID, record.PersonID,
-		outcome.line.ServiceDefinitionID, record.ServiceDateFrom, record.ServiceDateTo)
+		outcome.line.ServiceDefinitionID, outcome.serviceDateFrom, outcome.serviceDateTo)
 	if err != nil || !found {
 		return err
 	}
@@ -847,7 +1024,7 @@ func ruleInput(record ClaimRecord, version VersionRecord, outcome lineOutcome) m
 	}
 	return map[string]any{
 		"claimReference":         record.Reference,
-		"serviceDate":            record.ServiceDateFrom.UTC().Format(time.DateOnly),
+		"serviceDate":            outcome.serviceDateFrom.Format(time.DateOnly),
 		"channel":                record.Channel,
 		"domainCode":             record.DomainCode,
 		"personId":               record.PersonID.String(),
@@ -886,13 +1063,63 @@ type snapshotLine struct {
 }
 
 type snapshotPricedLine struct {
-	LineNo       int      `json:"lineNo"`
-	Outcome      string   `json:"outcome"`
-	Contract     string   `json:"contractAmount"`
-	Covered      string   `json:"coveredAmount"`
-	Payer        string   `json:"payerAmount"`
-	Member       string   `json:"memberAmount"`
-	Explanations []string `json:"explanations"`
+	LineNo       int              `json:"lineNo"`
+	Outcome      string           `json:"outcome"`
+	BaseContract string           `json:"baseContractAmount,omitempty"`
+	Contract     string           `json:"contractAmount"`
+	Covered      string           `json:"coveredAmount"`
+	Payer        string           `json:"payerAmount"`
+	Member       string           `json:"memberAmount"`
+	Explanations []string         `json:"explanations"`
+	Evidence     *PricingEvidence `json:"evidence,omitempty"`
+}
+
+type snapshotRequiredReport struct {
+	LineNo               int      `json:"lineNo"`
+	RequirementID        string   `json:"requirementId"`
+	RequirementVersion   string   `json:"requirementVersion"`
+	RequirementSourceRef string   `json:"requirementSourceRef"`
+	ReportID             string   `json:"reportId"`
+	ReportVersionNo      int      `json:"reportVersionNo"`
+	ReportDocumentIDs    []string `json:"reportDocumentIds"`
+}
+
+type snapshotReportRequirementDecision struct {
+	LineNo   int  `json:"lineNo"`
+	Required bool `json:"required"`
+}
+
+type snapshotStayBilling struct {
+	LineNo                int    `json:"lineNo"`
+	StayBillableServiceID string `json:"stayBillableServiceId"`
+	ProfileID             string `json:"profileId"`
+	ProfileVersionNo      int    `json:"profileVersionNo"`
+	Basis                 string `json:"basis"`
+	TenantZone            string `json:"tenantZone"`
+	StartDate             string `json:"startDate,omitempty"`
+	EndDate               string `json:"endDate,omitempty"`
+	BillingQuantity       string `json:"billingQuantity"`
+	EntitlementQuantity   string `json:"entitlementQuantity"`
+	AuthorizationID       string `json:"authorizationId"`
+	SourceRevision        int64  `json:"sourceRevision"`
+	SourceHash            string `json:"sourceHash"`
+}
+
+// PricingEvidence is copied from the immutable submit snapshot for clinical reads.
+// A missing price remains a missing price; it is never replaced by the billed amount.
+type PricingEvidence struct {
+	BaseContractAmount      string               `json:"baseContractAmount"`
+	ResultingContractAmount string               `json:"resultingContractAmount"`
+	PriceItemID             *uuid.UUID           `json:"priceItemId,omitempty"`
+	RuleSetVersionIDs       []uuid.UUID          `json:"ruleSetVersionIds"`
+	AppliedCriterionCodes   []string             `json:"appliedCriterionCodes"`
+	UnpricedCriterionCodes  []string             `json:"unpricedCriterionCodes"`
+	Explanations            []PricingExplanation `json:"explanations"`
+}
+
+type PricingExplanation struct {
+	Code   string  `json:"code"`
+	Source *string `json:"source,omitempty"`
 }
 
 type snapshotException struct {
@@ -909,16 +1136,20 @@ type snapshotRouting struct {
 }
 
 type claimSnapshot struct {
-	SnapshotVersion int                  `json:"snapshotVersion"`
-	ClaimID         string               `json:"claimId"`
-	Reference       string               `json:"reference"`
-	VersionNo       int                  `json:"versionNo"`
-	ServiceDateFrom string               `json:"serviceDateFrom"`
-	ServiceDateTo   string               `json:"serviceDateTo"`
-	CurrencyCode    string               `json:"currencyCode"`
-	Lines           []snapshotLine       `json:"lines"`
-	Pricing         []snapshotPricedLine `json:"pricing"`
-	Routing         snapshotRouting      `json:"routing"`
+	SnapshotVersion            int                                 `json:"snapshotVersion"`
+	ClaimID                    string                              `json:"claimId"`
+	Reference                  string                              `json:"reference"`
+	VersionNo                  int                                 `json:"versionNo"`
+	ServiceDateFrom            string                              `json:"serviceDateFrom"`
+	ServiceDateTo              string                              `json:"serviceDateTo"`
+	CurrencyCode               string                              `json:"currencyCode"`
+	Lines                      []snapshotLine                      `json:"lines"`
+	Pricing                    []snapshotPricedLine                `json:"pricing"`
+	Routing                    snapshotRouting                     `json:"routing"`
+	RequiredReports            []snapshotRequiredReport            `json:"requiredReports,omitempty"`
+	ReportRequirementsChecked  bool                                `json:"reportRequirementsChecked,omitempty"`
+	ReportRequirementDecisions []snapshotReportRequirementDecision `json:"reportRequirementDecisions,omitempty"`
+	StayBilling                []snapshotStayBilling               `json:"stayBilling,omitempty"`
 }
 
 // buildSnapshot freezes the version: what was sent, what it was priced at, and what still
@@ -941,6 +1172,7 @@ func buildSnapshot(record ClaimRecord, version VersionRecord, lines []LineRecord
 			MedicalRequired: result.medicalRequired, FinancialRequired: result.financialRequired,
 			Exceptions: make([]snapshotException, 0, len(result.exceptions)),
 		},
+		ReportRequirementsChecked: true,
 	}
 	for _, line := range lines {
 		row := snapshotLine{
@@ -957,15 +1189,53 @@ func buildSnapshot(record ClaimRecord, version VersionRecord, lines []LineRecord
 		doc.Lines = append(doc.Lines, row)
 	}
 	for _, outcome := range result.lines {
+		doc.ReportRequirementDecisions = append(doc.ReportRequirementDecisions,
+			snapshotReportRequirementDecision{LineNo: outcome.line.LineNo, Required: outcome.requiredReport != nil})
+		if r := outcome.requiredReport; r != nil && r.RequirementID != nil && r.ReportID != nil {
+			frozen := snapshotRequiredReport{LineNo: outcome.line.LineNo,
+				RequirementID: r.RequirementID.String(), RequirementVersion: r.RequirementVersion,
+				RequirementSourceRef: r.RequirementSourceRef, ReportID: r.ReportID.String(),
+				ReportVersionNo: r.ReportVersionNo, ReportDocumentIDs: make([]string, 0, len(r.ReportDocumentIDs))}
+			for _, docID := range r.ReportDocumentIDs {
+				frozen.ReportDocumentIDs = append(frozen.ReportDocumentIDs, docID.String())
+			}
+			doc.RequiredReports = append(doc.RequiredReports, frozen)
+		}
+		if b := outcome.stayBilling; b != nil {
+			frozen := snapshotStayBilling{LineNo: outcome.line.LineNo,
+				StayBillableServiceID: b.ID.String(), ProfileID: b.ProfileID.String(), ProfileVersionNo: b.ProfileVersionNo,
+				Basis: b.Basis, TenantZone: b.TenantZone, BillingQuantity: b.BillingQuantity.String(),
+				EntitlementQuantity: b.EntitlementQuantity.String(), AuthorizationID: b.AuthorizationID.String(),
+				SourceRevision: b.SourceRevision, SourceHash: b.SourceHash}
+			if b.StartDate != nil {
+				frozen.StartDate = b.StartDate.Format(time.DateOnly)
+			}
+			if b.EndDate != nil {
+				frozen.EndDate = b.EndDate.Format(time.DateOnly)
+			}
+			doc.StayBilling = append(doc.StayBilling, frozen)
+		}
 		codes := make([]string, 0, len(outcome.priced.Explanations))
+		explanations := make([]PricingExplanation, 0, len(outcome.priced.Explanations))
 		for _, explanation := range outcome.priced.Explanations {
 			codes = append(codes, explanation.Code)
+			entry := PricingExplanation{Code: explanation.Code}
+			if explanation.Source != "" {
+				source := explanation.Source
+				entry.Source = &source
+			}
+			explanations = append(explanations, entry)
 		}
+		evidence := &PricingEvidence{BaseContractAmount: outcome.priced.BaseContract.String(),
+			ResultingContractAmount: outcome.priced.Contract.String(), PriceItemID: outcome.priceItemID,
+			RuleSetVersionIDs:      append([]uuid.UUID{}, result.ruleSetVersionIDs...),
+			AppliedCriterionCodes:  append([]string{}, outcome.appliedCriteria...),
+			UnpricedCriterionCodes: append([]string{}, outcome.unpricedCriteria...), Explanations: explanations}
 		doc.Pricing = append(doc.Pricing, snapshotPricedLine{
 			LineNo: outcome.line.LineNo, Outcome: string(outcome.priced.Outcome),
 			Contract: outcome.priced.Contract.String(), Covered: outcome.priced.Covered.String(),
 			Payer: outcome.priced.Payer.String(), Member: outcome.priced.Member.String(),
-			Explanations: codes,
+			Explanations: codes, Evidence: evidence,
 		})
 	}
 	for _, exception := range result.exceptions {
@@ -999,6 +1269,23 @@ func readRouting(snapshot []byte) (financialRequired bool, exceptions []ClaimExc
 		exceptions = append(exceptions, ClaimException(row))
 	}
 	return doc.Routing.FinancialRequired, exceptions
+}
+
+func attachPricingEvidence(views []LineView, snapshot []byte, p Projection) {
+	if p != ProjectionClinical || len(snapshot) == 0 {
+		return
+	}
+	var doc claimSnapshot
+	if json.Unmarshal(snapshot, &doc) != nil {
+		return
+	}
+	byLine := make(map[int]*PricingEvidence, len(doc.Pricing))
+	for _, priced := range doc.Pricing {
+		byLine[priced.LineNo] = priced.Evidence
+	}
+	for i := range views {
+		views[i].PricingEvidence = byLine[views[i].Line.LineNo]
+	}
 }
 
 // projectExceptions drops the exceptions the financial projection may not carry. The three

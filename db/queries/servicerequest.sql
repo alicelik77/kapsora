@@ -6,11 +6,10 @@
 -- reason columns the transition owes. A generic "set the status to whatever was sent" is
 -- exactly the statement this package exists to not have.
 --
--- The second is the provider boundary. `scope_ids` is a nullable uuid[]: NULL means the
--- caller is tenant-wide, a non-null array binds it to those organizations. It is applied
--- in every read of a request, including the single-row ones, so a provider asking for
--- another provider's request finds no row and is answered 404 rather than 403 — that such
--- a request exists at all is somebody else's business.
+-- The second is the operation boundary. Each request read takes the union of tenant,
+-- provider and trusted person branches from that operation's grants, plus a mandatory
+-- member-person cap. The zero scope denies; no nullable argument means tenant-wide.
+-- It is applied before child loads and pagination so a foreign row answers 404.
 --
 -- Quantities and amounts are read as `::text` and written as `::text::numeric`, so an
 -- exact decimal never passes through a float in either direction (handbook section 3).
@@ -46,8 +45,11 @@ SELECT r.id, r.request_reference, r.request_type, r.person_id, r.program_id, r.e
   LEFT JOIN directory.organization o ON o.id = po.organization_id
  WHERE r.tenant_id = sqlc.arg('tenant_id')
    AND r.id = sqlc.arg('id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]));
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid);
 
 -- name: LockServiceRequest :one
 -- The same read taken FOR UPDATE, so two commands on one request serialise instead of
@@ -67,8 +69,11 @@ SELECT r.id, r.request_reference, r.request_type, r.person_id, r.program_id, r.e
   LEFT JOIN directory.organization o ON o.id = po.organization_id
  WHERE r.tenant_id = sqlc.arg('tenant_id')
    AND r.id = sqlc.arg('id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid)
    -- `OF r` and not a bare FOR UPDATE: two commands on one request must serialise, and
    -- nothing about that should take a lock on the member's own row or on an organization
    -- every other request in the tenant also names.
@@ -91,8 +96,11 @@ SELECT r.id, r.request_reference, r.request_type, r.person_id, r.program_id, r.e
        ON po.tenant_id = r.tenant_id AND po.id = r.provider_tenant_organization_id
   LEFT JOIN directory.organization o ON o.id = po.organization_id
  WHERE r.tenant_id = sqlc.arg('tenant_id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid)
    AND (sqlc.narg('status')::text IS NULL OR r.status = sqlc.narg('status')::text)
    AND (sqlc.narg('person_id')::uuid IS NULL OR r.person_id = sqlc.narg('person_id')::uuid)
    AND (sqlc.narg('program_id')::uuid IS NULL OR r.program_id = sqlc.narg('program_id')::uuid)
@@ -107,10 +115,31 @@ SELECT r.id, r.request_reference, r.request_type, r.person_id, r.program_id, r.e
         OR r.created_at >= sqlc.narg('created_from')::timestamptz)
    AND (sqlc.narg('created_to')::timestamptz IS NULL
         OR r.created_at <= sqlc.narg('created_to')::timestamptz)
+   AND (sqlc.narg('created_date_from')::date IS NULL OR r.created_at >=
+        (sqlc.narg('created_date_from')::date::timestamp AT TIME ZONE
+         (SELECT default_time_zone FROM platform.tenant WHERE id=sqlc.arg('tenant_id'))))
+   AND (sqlc.narg('created_date_to')::date IS NULL OR r.created_at <
+        ((sqlc.narg('created_date_to')::date+1)::timestamp AT TIME ZONE
+         (SELECT default_time_zone FROM platform.tenant WHERE id=sqlc.arg('tenant_id'))))
+   AND (sqlc.narg('creator_id')::uuid IS NULL OR r.created_by=sqlc.narg('creator_id')::uuid)
    AND (sqlc.narg('cursor_created_at')::timestamptz IS NULL
         OR (r.created_at, r.id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
  ORDER BY r.created_at DESC, r.id DESC
  LIMIT sqlc.arg('page_size');
+
+-- name: ListServiceRequestCreators :many
+-- Creator choices come only from rows the caller can read; no tenant-wide IAM directory leak.
+SELECT DISTINCT a.id AS actor_id, a.display_name
+  FROM service.service_request r JOIN iam.actor a ON a.id=r.created_by
+ WHERE r.tenant_id=sqlc.arg('tenant_id')
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id=ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id=sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL OR r.person_id=sqlc.narg('member_person_id')::uuid)
+   AND (sqlc.arg('creator_q')::text='' OR a.id::text=sqlc.arg('creator_q')::text
+        OR strpos(lower(a.display_name),lower(sqlc.arg('creator_q')::text))>0)
+ ORDER BY a.display_name,a.id
+ OFFSET sqlc.arg('creator_offset')::int LIMIT sqlc.arg('creator_page_size')::int;
 
 -- name: UpdateServiceRequestDraftHeader :execrows
 -- The merge-patch of a DRAFT request's header. `status` is absent on purpose and there is

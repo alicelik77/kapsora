@@ -23,6 +23,58 @@
 -- claim.claim
 -- ---------------------------------------------------------------------------
 
+-- name: LockClaimAuthorizationLineage :one
+-- A claim can consume only a hold raised for its own member and plan. A request
+-- without an assigned provider may be fulfilled by the claim's provider; once
+-- assigned, that provider must match. Source links are checked only when the
+-- claim actually has that source and the source carries a request.
+SELECT a.id
+  FROM service.authorization a
+  JOIN service.service_request r ON r.tenant_id = a.tenant_id AND r.id = a.request_id
+ WHERE a.tenant_id = sqlc.arg('tenant_id')
+   AND a.id = sqlc.arg('authorization_id')
+   AND r.person_id = sqlc.arg('person_id')
+   AND r.enrollment_id = sqlc.arg('enrollment_id')
+   AND r.program_id = sqlc.arg('program_id')
+   AND (r.provider_tenant_organization_id IS NULL
+        OR r.provider_tenant_organization_id = sqlc.arg('provider_id'))
+   AND CASE sqlc.narg('source_type')::text
+       WHEN 'HEALTH_CASE' THEN EXISTS (
+           SELECT 1 FROM health.health_case hc
+            WHERE hc.tenant_id = a.tenant_id AND hc.id = sqlc.narg('source_id')::uuid
+              AND hc.person_id = sqlc.arg('person_id')
+              AND hc.enrollment_id = sqlc.arg('enrollment_id')
+              AND hc.program_id = sqlc.arg('program_id')
+              AND hc.provider_organization_id = sqlc.arg('provider_id')
+              AND (hc.service_request_id IS NULL OR hc.service_request_id = a.request_id)
+            FOR SHARE OF hc)
+       WHEN 'INPATIENT_STAY' THEN EXISTS (
+           SELECT 1 FROM health.inpatient_stay s
+           JOIN health.health_case hc ON hc.tenant_id = s.tenant_id AND hc.id = s.case_id
+            WHERE s.tenant_id = a.tenant_id AND s.id = sqlc.narg('source_id')::uuid
+              AND s.case_id = sqlc.narg('case_id')::uuid
+              AND hc.person_id = sqlc.arg('person_id')
+              AND hc.enrollment_id = sqlc.arg('enrollment_id')
+              AND hc.program_id = sqlc.arg('program_id')
+              AND s.provider_organization_id = sqlc.arg('provider_id')
+              AND s.service_request_id = a.request_id AND s.authorization_id = a.id
+            FOR SHARE OF s, hc)
+       WHEN 'BOOKING' THEN EXISTS (
+           SELECT 1 FROM accommodation.booking b
+           JOIN accommodation.property p ON p.tenant_id = b.tenant_id AND p.id = b.property_id
+            WHERE b.tenant_id = a.tenant_id AND b.id = sqlc.narg('source_id')::uuid
+              AND b.person_id = sqlc.arg('person_id')
+              AND b.enrollment_id = sqlc.arg('enrollment_id')
+              AND b.program_id = sqlc.arg('program_id')
+              AND p.provider_organization_id = sqlc.arg('provider_id')
+              AND (b.service_request_id IS NULL OR b.service_request_id = a.request_id)
+            FOR SHARE OF b, p)
+       WHEN 'REIMBURSEMENT' THEN sqlc.narg('source_id')::uuid = a.request_id
+       ELSE TRUE
+       END
+ FOR UPDATE OF a
+ FOR SHARE OF r;
+
 -- name: CreateClaim :one
 INSERT INTO claim.claim (
     tenant_id, reference, person_id, program_id, enrollment_id, provider_organization_id,

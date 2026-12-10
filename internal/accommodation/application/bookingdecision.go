@@ -159,6 +159,7 @@ func (s *Service) approveBooking(ctx context.Context, rc identity.RequestContext
 		return outbox.Permanent(fmt.Errorf("accommodation: booking %s cannot confirm: %w", record.ID, err))
 	}
 	var timeZone string
+	var providerOrganizationID uuid.UUID
 	var conversion *NightConversion
 	err = s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		conversion, err = s.verifiedNightConversion(ctx, tx, rc, record, snapshot, true)
@@ -170,6 +171,7 @@ func (s *Service) approveBooking(ctx context.Context, rc identity.RequestContext
 			return err
 		}
 		timeZone = room.PropertyTimezone
+		providerOrganizationID = room.ProviderOrganizationID
 		return nil
 	})
 	if err != nil {
@@ -184,9 +186,11 @@ func (s *Service) approveBooking(ctx context.Context, rc identity.RequestContext
 	}
 	hold, err := s.auths.CreateForRequest(ctx, rc, BookingAuthorizationInput{
 		RequestID: *record.ServiceRequestID,
-		BookingID: record.ID, ServiceDefinitionID: snapshot.ServiceDefinitionID,
-		NightConversion: conversion,
-		ValidFrom:       domain.Day(record.CheckIn), ValidTo: validTo,
+		BookingID: record.ID, PersonID: record.PersonID,
+		ProviderOrganizationID: providerOrganizationID,
+		ServiceDefinitionID:    snapshot.ServiceDefinitionID,
+		NightConversion:        conversion,
+		ValidFrom:              domain.Day(record.CheckIn), ValidTo: validTo,
 		IdempotencyKey:            bookingAuthorizationKey(record.ID),
 		AdoptReservationID:        record.EntitlementReservationID,
 		AdoptReservationExpiresAt: &validTo,
@@ -217,8 +221,8 @@ func (s *Service) approveBooking(ctx context.Context, rc identity.RequestContext
 		if err != nil {
 			return err
 		}
-		if room.PropertyTimezone != timeZone {
-			return fmt.Errorf("accommodation: booking %s property timezone changed after policy preparation", current.ID)
+		if room.PropertyTimezone != timeZone || room.ProviderOrganizationID != providerOrganizationID {
+			return fmt.Errorf("accommodation: booking %s property identity changed after policy preparation", current.ID)
 		}
 		// The nights, in stay_date order and under the same lock every hold takes. The
 		// room stops being held and starts being taken in one statement, so no transaction
@@ -251,8 +255,11 @@ func (s *Service) approveBooking(ctx context.Context, rc identity.RequestContext
 		// somebody to collect later would be a usable voucher sitting in storage, which is
 		// the one thing this system does not do. The member picks up a token they can use
 		// through the booking's own voucher command, which rotates this digest out.
-		issued, err := s.auths.IssueVoucher(ctx, tx, rc, BookingVoucherInput{
+		issued, err := s.auths.IssueInitialVoucher(ctx, tx, rc, BookingVoucherInput{
 			AuthorizationID: hold.ID, ValidFrom: domain.Day(current.CheckIn), ValidTo: validTo,
+		}, BookingDecisionSource{
+			BookingID: current.ID, RequestID: *current.ServiceRequestID,
+			PersonID: current.PersonID, ProviderOrganizationID: providerOrganizationID,
 		})
 		if err != nil {
 			return err

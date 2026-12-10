@@ -116,7 +116,8 @@ func (Repository) GetAuthorization(ctx context.Context, tx pgx.Tx, tenantID, id 
 	scope application.Scope,
 ) (application.AuthorizationRecord, error) {
 	row, err := sqlcgen.New(tx).GetAuthorization(ctx, sqlcgen.GetAuthorizationParams{
-		TenantID: tenantID, ID: id, ScopeIds: scope.OrganizationIDs,
+		TenantID: tenantID, ID: id, AllowTenant: scope.AllowTenant, ScopeIds: scope.OrganizationIDs,
+		AllowedPersonID: optUUID(scope.AllowedPersonID), MemberPersonID: optUUID(scope.MemberPersonID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.AuthorizationRecord{}, application.ErrAuthorizationNotFound
@@ -132,7 +133,8 @@ func (Repository) LockAuthorization(ctx context.Context, tx pgx.Tx, tenantID, id
 	scope application.Scope,
 ) (application.AuthorizationRecord, error) {
 	row, err := sqlcgen.New(tx).LockAuthorization(ctx, sqlcgen.LockAuthorizationParams{
-		TenantID: tenantID, ID: id, ScopeIds: scope.OrganizationIDs,
+		TenantID: tenantID, ID: id, AllowTenant: scope.AllowTenant, ScopeIds: scope.OrganizationIDs,
+		AllowedPersonID: optUUID(scope.AllowedPersonID), MemberPersonID: optUUID(scope.MemberPersonID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.AuthorizationRecord{}, application.ErrAuthorizationNotFound
@@ -183,7 +185,8 @@ func (Repository) ListAuthorizations(ctx context.Context, tx pgx.Tx, tenantID uu
 	q application.AuthorizationQuery,
 ) ([]application.AuthorizationRecord, error) {
 	params := sqlcgen.ListAuthorizationsParams{
-		TenantID: tenantID, ScopeIds: q.Scope.OrganizationIDs,
+		TenantID: tenantID, AllowTenant: q.Scope.AllowTenant, ScopeIds: q.Scope.OrganizationIDs,
+		AllowedPersonID: optUUID(q.Scope.AllowedPersonID), MemberPersonID: optUUID(q.Scope.MemberPersonID),
 		Status: optionalString(q.Status), RequestID: optUUID(q.RequestID),
 		PersonID: optUUID(q.PersonID), ProviderID: optUUID(q.ProviderOrganizationID),
 		ValidFrom: q.ValidFrom, ValidTo: q.ValidTo, PageSize: pageSize(q.PageSize),
@@ -401,7 +404,8 @@ func (Repository) GetFulfilment(ctx context.Context, tx pgx.Tx, tenantID, id uui
 	scope application.Scope,
 ) (application.FulfilmentRecord, error) {
 	row, err := sqlcgen.New(tx).GetFulfilment(ctx, sqlcgen.GetFulfilmentParams{
-		TenantID: tenantID, ID: id, ScopeIds: scope.OrganizationIDs,
+		TenantID: tenantID, ID: id, AllowTenant: scope.AllowTenant, ScopeIds: scope.OrganizationIDs,
+		AllowedPersonID: optUUID(scope.AllowedPersonID), MemberPersonID: optUUID(scope.MemberPersonID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.FulfilmentRecord{}, application.ErrFulfilmentNotFound
@@ -417,7 +421,8 @@ func (Repository) LockFulfilment(ctx context.Context, tx pgx.Tx, tenantID, id uu
 	scope application.Scope,
 ) (application.FulfilmentRecord, error) {
 	row, err := sqlcgen.New(tx).LockFulfilment(ctx, sqlcgen.LockFulfilmentParams{
-		TenantID: tenantID, ID: id, ScopeIds: scope.OrganizationIDs,
+		TenantID: tenantID, ID: id, AllowTenant: scope.AllowTenant, ScopeIds: scope.OrganizationIDs,
+		AllowedPersonID: optUUID(scope.AllowedPersonID), MemberPersonID: optUUID(scope.MemberPersonID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.FulfilmentRecord{}, application.ErrFulfilmentNotFound
@@ -433,7 +438,8 @@ func (Repository) ListFulfilments(ctx context.Context, tx pgx.Tx, tenantID uuid.
 	q application.FulfilmentQuery,
 ) ([]application.FulfilmentRecord, error) {
 	params := sqlcgen.ListFulfilmentsParams{
-		TenantID: tenantID, ScopeIds: q.Scope.OrganizationIDs,
+		TenantID: tenantID, AllowTenant: q.Scope.AllowTenant, ScopeIds: q.Scope.OrganizationIDs,
+		AllowedPersonID: optUUID(q.Scope.AllowedPersonID), MemberPersonID: optUUID(q.Scope.MemberPersonID),
 		Status: optionalString(q.Status), AuthorizationID: optUUID(q.AuthorizationID),
 		ProviderProfileID: optUUID(q.ProviderProfileID),
 		PerformedFrom:     q.PerformedFrom, PerformedTo: q.PerformedTo,
@@ -562,7 +568,8 @@ func (Repository) LockVoucherByTokenHash(ctx context.Context, tx pgx.Tx, tenantI
 	hash []byte, scope application.Scope,
 ) (application.VoucherRecord, error) {
 	row, err := sqlcgen.New(tx).GetVoucherByTokenHash(ctx, sqlcgen.GetVoucherByTokenHashParams{
-		TenantID: tenantID, TokenHash: hash, ScopeIds: scope.OrganizationIDs,
+		TenantID: tenantID, TokenHash: hash, AllowTenant: scope.AllowTenant, ScopeIds: scope.OrganizationIDs,
+		AllowedPersonID: optUUID(scope.AllowedPersonID), MemberPersonID: optUUID(scope.MemberPersonID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.VoucherRecord{}, application.ErrVoucherNotFound
@@ -622,7 +629,8 @@ func (Repository) GetRequest(ctx context.Context, tx pgx.Tx, tenantID, id uuid.U
 	scope application.Scope,
 ) (application.RequestRecord, error) {
 	row, err := sqlcgen.New(tx).GetServiceRequest(ctx, sqlcgen.GetServiceRequestParams{
-		TenantID: tenantID, ID: id, ScopeIds: scope.OrganizationIDs,
+		TenantID: tenantID, ID: id, AllowTenant: scope.AllowTenant, ScopeIds: scope.OrganizationIDs,
+		AllowedPersonID: optUUID(scope.AllowedPersonID), MemberPersonID: optUUID(scope.MemberPersonID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.RequestRecord{}, application.ErrRequestNotFound
@@ -632,7 +640,8 @@ func (Repository) GetRequest(ctx context.Context, tx pgx.Tx, tenantID, id uuid.U
 	}
 	return application.RequestRecord{
 		ID: row.ID, Reference: row.RequestReference, PersonID: row.PersonID,
-		ProgramID: row.ProgramID, EnrollmentID: row.EnrollmentID,
+		ProviderOrganizationID: uuidPtr(row.ProviderTenantOrganizationID),
+		ProgramID:              row.ProgramID, EnrollmentID: row.EnrollmentID,
 		ServiceDate: dateValue(row.ServiceDate), Status: row.Status,
 		CurrentVersionNo: int(row.CurrentVersionNo),
 	}, nil

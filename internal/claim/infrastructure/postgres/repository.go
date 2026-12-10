@@ -53,6 +53,26 @@ func New() *Repository { return &Repository{} }
 
 var _ application.Repository = (*Repository)(nil)
 
+// LockAuthorizationLineage checks the actual request behind a hold and locks it
+// before claim processing can consume or undo any of its balance.
+func (Repository) LockAuthorizationLineage(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
+	in application.AuthorizationLineage,
+) (bool, error) {
+	_, err := sqlcgen.New(tx).LockClaimAuthorizationLineage(ctx, sqlcgen.LockClaimAuthorizationLineageParams{
+		TenantID: tenantID, AuthorizationID: in.AuthorizationID,
+		PersonID: in.PersonID, EnrollmentID: in.EnrollmentID, ProgramID: in.ProgramID,
+		ProviderID: uuid.NullUUID{UUID: in.ProviderOrganizationID, Valid: true},
+		SourceType: in.SourceType, SourceID: optUUID(in.SourceID), CaseID: optUUID(in.CaseID),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("claim: lock authorization lineage: %w", err)
+	}
+	return true, nil
+}
+
 // CreateClaim implements application.Repository.
 func (Repository) CreateClaim(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	in application.NewClaimRow,
@@ -331,6 +351,9 @@ func (Repository) ReplaceLines(ctx context.Context, tx pgx.Tx, tenantID, version
 		}); err != nil {
 			return fmt.Errorf("claim: create line: %w", err)
 		}
+		if err := saveClaimLineSpecialty(ctx, tx, tenantID, versionID, row.LineNo, row.DeviceItem, row.Surgery); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -356,6 +379,9 @@ func (Repository) ListLines(ctx context.Context, tx pgx.Tx, tenantID, versionID 
 			PractitionerID:  uuidPtr(row.PractitionerID), Description: row.Description,
 			CreatedAt: row.CreatedAt, RowVersion: row.RowVersion,
 		})
+	}
+	if err := loadClaimLineSpecialties(ctx, tx, tenantID, versionID, out); err != nil {
+		return nil, fmt.Errorf("claim: list line specialty: %w", err)
 	}
 	return out, nil
 }
@@ -814,6 +840,18 @@ func (Repository) InpatientStayPlan(ctx context.Context, tx pgx.Tx, tenantID, st
 		return application.InpatientStayPlan{}, fmt.Errorf("claim: inpatient stay plan: %w", err)
 	}
 	out := application.InpatientStayPlan{Found: true, Discharged: row.Status == "DISCHARGED", OverAuthorization: row.OverAuthorization}
+	original, err := q.ClaimInpatientOriginalItems(ctx, sqlcgen.ClaimInpatientOriginalItemsParams{
+		TenantID: tenantID, StayID: stayID, CaseID: caseID, ProviderOrganizationID: providerID,
+		AuthorizationID: uuid.NullUUID{UUID: originalID, Valid: true},
+	})
+	if err != nil {
+		return application.InpatientStayPlan{}, fmt.Errorf("claim: original inpatient service: %w", err)
+	}
+	if len(original) != 1 || original[0].ServiceDefinitionID == uuid.Nil || original[0].UnitType != "NIGHT" {
+		out.OverAuthorization = true
+		return out, nil
+	}
+	out.ServiceDefinitionID, out.UnitType = original[0].ServiceDefinitionID, original[0].UnitType
 	if row.ActualDays != "" {
 		out.ActualDays, err = benefitdomain.ParseQuantity(row.ActualDays)
 		if err != nil {
@@ -827,12 +865,12 @@ func (Repository) InpatientStayPlan(ctx context.Context, tx pgx.Tx, tenantID, st
 		}
 		out.Holds = append(out.Holds, application.InpatientHold{AuthorizationID: originalID, Days: days})
 	}
-	extensions, err := q.ClaimInpatientExtensions(ctx, sqlcgen.ClaimInpatientExtensionsParams{TenantID: tenantID, StayID: stayID})
+	extensions, err := q.ClaimInpatientExtensions(ctx, sqlcgen.ClaimInpatientExtensionsParams{TenantID: tenantID, StayID: stayID, ServiceDefinitionID: out.ServiceDefinitionID})
 	if err != nil {
 		return application.InpatientStayPlan{}, fmt.Errorf("claim: inpatient extensions: %w", err)
 	}
 	for _, extension := range extensions {
-		if !extension.AuthorizationID.Valid || extension.ApprovedDays == "" {
+		if !extension.AuthorizationID.Valid || extension.ApprovedDays == "" || extension.ItemCount != 1 || extension.MatchingItemCount != 1 {
 			out.OverAuthorization = true
 			continue
 		}
@@ -848,7 +886,73 @@ func (Repository) InpatientStayPlan(ctx context.Context, tx pgx.Tx, tenantID, st
 	if len(out.Holds) == 0 || !out.Holds[0].Days.IsPositive() {
 		out.OverAuthorization = true
 	}
+	billingRows, err := tx.Query(ctx, `SELECT id,service_definition_id,profile_id,profile_version_no,
+	 unit_type,basis,tenant_zone,billing_quantity::text,entitlement_quantity::text,
+	 authorization_id,start_date,end_date,source_revision,source_hash
+	 FROM health.stay_billable_service WHERE tenant_id=$1 AND stay_id=$2 AND state='FROZEN'
+	 ORDER BY service_definition_id`, tenantID, stayID)
+	if err != nil {
+		return application.InpatientStayPlan{}, fmt.Errorf("claim: stay billing rows: %w", err)
+	}
+	for billingRows.Next() {
+		var item application.StayBillablePlanRow
+		var billing, debit string
+		if err := billingRows.Scan(&item.ID, &item.ServiceDefinitionID, &item.ProfileID, &item.ProfileVersionNo,
+			&item.UnitType, &item.Basis, &item.TenantZone, &billing, &debit, &item.AuthorizationID,
+			&item.StartDate, &item.EndDate, &item.SourceRevision, &item.SourceHash); err != nil {
+			return application.InpatientStayPlan{}, err
+		}
+		item.BillingQuantity, err = benefitdomain.ParseQuantity(billing)
+		if err != nil {
+			return application.InpatientStayPlan{}, err
+		}
+		item.EntitlementQuantity, err = benefitdomain.ParseQuantity(debit)
+		if err != nil {
+			return application.InpatientStayPlan{}, err
+		}
+		out.BillableRows = append(out.BillableRows, item)
+	}
+	if err := billingRows.Err(); err != nil {
+		billingRows.Close()
+		return application.InpatientStayPlan{}, err
+	}
+	billingRows.Close()
+	for _, item := range out.BillableRows {
+		if item.ServiceDefinitionID != out.ServiceDefinitionID {
+			var usable bool
+			err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM service.authorization a
+		  JOIN service.service_request r ON r.tenant_id=a.tenant_id AND r.id=a.request_id
+		  JOIN service.authorization_item ai ON ai.tenant_id=a.tenant_id AND ai.authorization_id=a.id
+		  JOIN health.health_case c ON c.tenant_id=r.tenant_id AND c.id=$3
+		  WHERE a.tenant_id=$1 AND a.id=$2
+		   AND r.person_id=c.person_id AND r.enrollment_id=c.enrollment_id AND r.program_id=c.program_id
+		   AND r.provider_tenant_organization_id=$4 AND ai.service_definition_id=$5
+		   AND ai.approved_quantity>=$6::numeric)`,
+				tenantID, item.AuthorizationID, caseID, providerID, item.ServiceDefinitionID, item.EntitlementQuantity.String()).Scan(&usable)
+			if err != nil {
+				return application.InpatientStayPlan{}, err
+			}
+			if !usable {
+				out.OverAuthorization = true
+			}
+		}
+	}
 	return out, nil
+}
+
+func (Repository) BindRequiredReport(ctx context.Context, tx pgx.Tx, tenantID, versionID, lineID, reportID uuid.UUID) error {
+	tag, err := tx.Exec(ctx, `UPDATE claim.claim_line l SET medical_report_id=$4
+  FROM claim.claim_version v
+  WHERE l.tenant_id=$1 AND l.id=$2 AND l.version_id=$3
+   AND v.tenant_id=l.tenant_id AND v.id=l.version_id AND v.status='DRAFT'
+   AND l.medical_report_id IS NULL`, tenantID, lineID, versionID, reportID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return application.ErrRequiredTreatmentReport
+	}
+	return nil
 }
 
 func (Repository) CreateLineAllocation(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, row application.LineAllocation) error {

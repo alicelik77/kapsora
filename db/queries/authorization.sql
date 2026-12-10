@@ -2,12 +2,13 @@
 --
 -- Three properties shape this file.
 --
--- The provider boundary is the same one the service request queries apply: `scope_ids` is
--- a nullable uuid[], NULL means the caller is tenant-wide and a non-null array binds it to
--- those organizations. An authorization has no provider column of its own, so the boundary
--- is read from the request it was granted against; it is applied in every read, including
--- the single-row ones, so a caller outside it finds no row and is answered 404 rather than
--- 403 — that such an authorization exists at all is somebody else's business.
+-- The operation boundary is the same tenant/provider/person union used by service requests.
+-- Authorization and child ownership comes from the approved parent request, never an
+-- optional fulfilment provider profile. A zero scope denies, and predicates precede
+-- child loads and pagination.
+--
+-- A separate member-person cap binds even an accidentally broad constructed member
+-- context; a zero UUID denies every row for a member without a valid binding.
 --
 -- Quantities and amounts are read as `::text` and written as `::text::numeric`, so an
 -- exact decimal never passes through a float in either direction (handbook section 3).
@@ -41,8 +42,11 @@ SELECT a.id, a.request_id, a.authorization_reference, a.valid_from, a.valid_to, 
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE a.tenant_id = sqlc.arg('tenant_id')
    AND a.id = sqlc.arg('id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]));
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid);
 
 -- name: LockAuthorization :one
 -- The same read taken FOR UPDATE, so two commands on one authorization serialise instead
@@ -57,8 +61,11 @@ SELECT a.id, a.request_id, a.authorization_reference, a.valid_from, a.valid_to, 
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE a.tenant_id = sqlc.arg('tenant_id')
    AND a.id = sqlc.arg('id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid)
    FOR UPDATE OF a;
 
 -- name: GetAuthorizationByIdempotencyKey :one
@@ -103,8 +110,11 @@ SELECT a.id, a.request_id, a.authorization_reference, a.valid_from, a.valid_to, 
   JOIN service.service_request r
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE a.tenant_id = sqlc.arg('tenant_id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid)
    AND (sqlc.narg('status')::text IS NULL OR a.status = sqlc.narg('status')::text)
    AND (sqlc.narg('request_id')::uuid IS NULL OR a.request_id = sqlc.narg('request_id')::uuid)
    AND (sqlc.narg('person_id')::uuid IS NULL OR r.person_id = sqlc.narg('person_id')::uuid)
@@ -253,8 +263,11 @@ SELECT f.id, f.fulfilment_reference, f.authorization_id, f.provider_profile_id, 
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE f.tenant_id = sqlc.arg('tenant_id')
    AND f.id = sqlc.arg('id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]));
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid);
 
 -- name: LockFulfilment :one
 SELECT f.id, f.fulfilment_reference, f.authorization_id, f.provider_profile_id, f.location_id,
@@ -267,8 +280,11 @@ SELECT f.id, f.fulfilment_reference, f.authorization_id, f.provider_profile_id, 
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE f.tenant_id = sqlc.arg('tenant_id')
    AND f.id = sqlc.arg('id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid)
    FOR UPDATE OF f;
 
 -- name: ListFulfilments :many
@@ -281,8 +297,11 @@ SELECT f.id, f.fulfilment_reference, f.authorization_id, f.provider_profile_id, 
   JOIN service.service_request r
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE f.tenant_id = sqlc.arg('tenant_id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid)
    AND (sqlc.narg('status')::text IS NULL OR f.status = sqlc.narg('status')::text)
    AND (sqlc.narg('authorization_id')::uuid IS NULL
         OR f.authorization_id = sqlc.narg('authorization_id')::uuid)
@@ -356,8 +375,11 @@ SELECT v.id, v.authorization_id, v.token_masked, v.valid_from, v.valid_to, v.sta
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE v.tenant_id = sqlc.arg('tenant_id')
    AND v.token_hash = sqlc.arg('token_hash')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid)
    FOR UPDATE OF v;
 
 -- name: ListVouchers :many

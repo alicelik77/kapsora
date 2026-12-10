@@ -63,16 +63,17 @@ type BalanceView struct {
 
 // ResultView is the contract's EligibilityCheckResult.
 type ResultView struct {
-	EvaluationID      uuid.UUID         `json:"evaluationId"`
-	EnrollmentID      *uuid.UUID        `json:"enrollmentId,omitempty"`
-	Items             []ItemView        `json:"items"`
-	Eligible          bool              `json:"eligible"`
-	Outcome           string            `json:"outcome"`
-	EvaluatedAt       time.Time         `json:"evaluatedAt"`
-	PlanVersionID     *uuid.UUID        `json:"planVersionId,omitempty"`
-	RuleSetVersionIDs []uuid.UUID       `json:"ruleSetVersionIds"`
-	Explanations      []ExplanationView `json:"explanations"`
-	Balances          []BalanceView     `json:"balances"`
+	HistoricalPolicy  *HistoricalDecision `json:"historicalPolicy,omitempty"`
+	EvaluationID      uuid.UUID           `json:"evaluationId"`
+	EnrollmentID      *uuid.UUID          `json:"enrollmentId,omitempty"`
+	Items             []ItemView          `json:"items"`
+	Eligible          bool                `json:"eligible"`
+	Outcome           string              `json:"outcome"`
+	EvaluatedAt       time.Time           `json:"evaluatedAt"`
+	PlanVersionID     *uuid.UUID          `json:"planVersionId,omitempty"`
+	RuleSetVersionIDs []uuid.UUID         `json:"ruleSetVersionIds"`
+	Explanations      []ExplanationView   `json:"explanations"`
+	Balances          []BalanceView       `json:"balances"`
 	// EnrollmentCandidates is present only alongside an ENROLLMENT_MULTIPLE explanation.
 	EnrollmentCandidates []EnrollmentCandidateView `json:"enrollmentCandidates,omitempty"`
 }
@@ -117,7 +118,8 @@ type EvaluationView struct {
 func newResultView(id uuid.UUID, evaluatedAt time.Time, r Result) ResultView {
 	out := ResultView{
 		EvaluationID: id, Eligible: r.Eligible, Outcome: r.Outcome,
-		EvaluatedAt: evaluatedAt.UTC(), RuleSetVersionIDs: []uuid.UUID{},
+		HistoricalPolicy: r.HistoricalPolicy,
+		EvaluatedAt:      evaluatedAt.UTC(), RuleSetVersionIDs: []uuid.UUID{},
 		Explanations: explanationViews(r.Explanations),
 		Items:        make([]ItemView, 0, len(r.Items)),
 		Balances:     make([]BalanceView, 0, len(r.Balances)),

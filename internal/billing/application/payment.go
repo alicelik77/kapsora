@@ -81,11 +81,12 @@ func (s *Service) CreatePaymentRecord(ctx context.Context, rc identity.RequestCo
 		// writes one derived from it, and two callers doing that at once is exactly how a
 		// settlement comes to be paid twice.
 		record, err := s.settlements.LockSettlement(ctx, tx, rc.TenantID, settlementID,
-			scopeOf(rc))
+			settlementOperationScope(rc, PermissionSettlementRecordPayment, PermissionSettlementApprove))
 		if err != nil {
 			return err
 		}
-		if err := checkProviderScope(rc, record.ProviderOrganizationID); err != nil {
+		if err := checkSettlementOperationScope(rc, record.ProviderOrganizationID,
+			PermissionSettlementRecordPayment, PermissionSettlementApprove); err != nil {
 			return err
 		}
 		if !domain.CanRecordPayment(record.Status) {
@@ -152,7 +153,8 @@ func (s *Service) CreatePaymentRecord(ctx context.Context, rc identity.RequestCo
 			}); err != nil {
 			return err
 		}
-		out, err = s.loadSettlement(ctx, tx, rc, record.ID)
+		out, err = s.loadSettlement(ctx, tx, rc, record.ID,
+			PermissionSettlementRecordPayment, PermissionSettlementApprove)
 		return err
 	})
 	if err != nil {
@@ -175,12 +177,12 @@ func (s *Service) ListPaymentRecords(ctx context.Context, rc identity.RequestCon
 			return err
 		}
 		record, err := s.settlements.GetSettlement(ctx, tx, rc.TenantID, settlementID,
-			scopeOf(rc))
+			settlementOperationScope(rc, PermissionSettlementRead))
 		if err != nil {
 			return err
 		}
 		rows, err := s.settlements.ListPaymentRecords(ctx, tx, rc.TenantID, record.ID,
-			scopeOf(rc))
+			settlementOperationScope(rc, PermissionSettlementRead))
 		if err != nil {
 			return err
 		}

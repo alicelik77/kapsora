@@ -29,6 +29,7 @@ const (
 	permsHeader    = "X-Test-Permissions"
 	actorHeader    = "X-Test-Actor"
 	readOnly       = "contract.read"
+	publishPerms   = "contract.read,contract.publish"
 	managePerms    = "contract.read,contract.manage"
 	allPermissions = "contract.read,contract.manage,contract.publish"
 	patchType      = "application/merge-patch+json"
@@ -402,6 +403,93 @@ func TestDraftPriceSheetNeedsManagePermission(t *testing.T) {
 	res = s.do(t, http.MethodGet, "/api/v1/contract-versions/"+versionID, managePerms, "", nil)
 	if res.code != http.StatusOK {
 		t.Fatalf("reading a draft with contract.manage: %d %v", res.code, res.body)
+	}
+}
+
+func TestContractPublisherCanInspectSubmittedSheetButNotDraft(t *testing.T) {
+	s := newServer(t)
+	versionID, tag := s.draftSheet(t, "PUBLISH_REVIEW")
+	versionPath := "/api/v1/contract-versions/" + versionID
+	res := s.do(t, http.MethodGet, versionPath, managePerms, "", nil)
+	lists, _ := res.body["priceLists"].([]any)
+	if len(lists) != 1 {
+		t.Fatalf("price lists: %v", res.body)
+	}
+	listID, _ := lists[0].(map[string]any)["id"].(string)
+	res = s.do(t, http.MethodPut, versionPath+"/payment-term", managePerms,
+		`{"dueDays":45,"settlementMethod":"BANK_TRANSFER","taxBehaviour":"EXEMPT"}`, ifMatch(tag))
+	if res.code != http.StatusOK {
+		t.Fatalf("payment term setup: %d %v", res.code, res.body)
+	}
+	tag = res.etag
+	res = s.do(t, http.MethodPut, versionPath+"/lodging-terms", lodgingPerms, nightsBody, ifMatch(tag))
+	if res.code != http.StatusOK {
+		t.Fatalf("lodging terms setup: %d %v", res.code, res.body)
+	}
+	tag = res.etag
+
+	paths := []string{versionPath, "/api/v1/price-lists/" + listID + "/items",
+		versionPath + "/package-definitions", versionPath + "/provider-quotas",
+		versionPath + "/payment-term", versionPath + "/lodging-terms", versionPath + "/lodging-policy"}
+	for _, path := range paths {
+		hiddenCode := "CONTRACT_VERSION_NOT_FOUND"
+		if path == "/api/v1/price-lists/"+listID+"/items" {
+			hiddenCode = "PRICE_LIST_NOT_FOUND"
+		}
+		for _, perms := range []string{readOnly, publishPerms} {
+			res = s.do(t, http.MethodGet, path, perms, "", nil)
+			if res.code != http.StatusNotFound || problemCode(t, res) != hiddenCode {
+				t.Fatalf("draft %s with %s: %d %v", path, perms, res.code, res.body)
+			}
+		}
+	}
+	res = s.do(t, http.MethodGet, "/api/v1/price-lists/"+uuid.NewString()+"/items", readOnly, "", nil)
+	if res.code != http.StatusNotFound || problemCode(t, res) != "PRICE_LIST_NOT_FOUND" {
+		t.Fatalf("unknown list disclosure differs from hidden draft: %d %v", res.code, res.body)
+	}
+
+	res = s.do(t, http.MethodPost, versionPath+"/submit", managePerms, "", ifMatch(tag))
+	if res.code != http.StatusOK || res.body["status"] != "UNDER_REVIEW" {
+		t.Fatalf("submit: %d %v", res.code, res.body)
+	}
+	for _, path := range paths {
+		hiddenCode := "CONTRACT_VERSION_NOT_FOUND"
+		if path == "/api/v1/price-lists/"+listID+"/items" {
+			hiddenCode = "PRICE_LIST_NOT_FOUND"
+		}
+		res = s.do(t, http.MethodGet, path, readOnly, "", nil)
+		if res.code != http.StatusNotFound || problemCode(t, res) != hiddenCode {
+			t.Fatalf("read-only review %s: %d %v", path, res.code, res.body)
+		}
+		res = s.do(t, http.MethodGet, path, publishPerms, "", nil)
+		if res.code != http.StatusOK {
+			t.Fatalf("publisher review %s: %d %v", path, res.code, res.body)
+		}
+		if path == versionPath {
+			tag = res.etag
+		}
+		if path == "/api/v1/price-lists/"+listID+"/items" {
+			items, _ := res.body["items"].([]any)
+			if len(items) != 1 || items[0].(map[string]any)["amount"] != "250.5" {
+				t.Fatalf("publisher cannot inspect exact price: %v", res.body)
+			}
+		}
+	}
+	res = s.do(t, http.MethodPut, versionPath+"/price-lists", publishPerms,
+		`{"items":[]}`, ifMatch(tag))
+	if res.code != http.StatusForbidden {
+		t.Fatalf("publisher edited submitted sheet: %d %v", res.code, res.body)
+	}
+	res = s.do(t, http.MethodPost, versionPath+"/publish", publishPerms, "",
+		map[string]string{"If-Match": tag, actorHeader: "checker"})
+	if res.code != http.StatusOK || res.body["status"] != "PUBLISHED" {
+		t.Fatalf("publisher publish: %d %v", res.code, res.body)
+	}
+	for _, path := range paths {
+		res = s.do(t, http.MethodGet, path, readOnly, "", nil)
+		if res.code != http.StatusOK {
+			t.Fatalf("published %s: %d %v", path, res.code, res.body)
+		}
 	}
 }
 

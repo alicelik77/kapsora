@@ -4,14 +4,17 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/celikbros/kapsora/internal/health/domain"
 	"github.com/celikbros/kapsora/internal/identity"
 )
 
 func contextWith(permissions ...string) identity.RequestContext {
-	rc := identity.RequestContext{Permissions: map[string]struct{}{}}
+	rc := identity.RequestContext{Permissions: map[string]struct{}{}, PermissionScopes: map[string][]identity.Scope{}}
 	for _, p := range permissions {
 		rc.Permissions[p] = struct{}{}
+		rc.PermissionScopes[p] = []identity.Scope{{Type: "TENANT"}}
 	}
 	return rc
 }
@@ -92,7 +95,7 @@ func TestDecideIsTheWholeVisibilityRule(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := decide(contextWith(tc.permissions...), tc.sensitivity,
-				AccessRequest{PurposeCode: tc.purpose})
+				AccessRequest{PurposeCode: tc.purpose}, ClinicalResource{PersonID: uuid.New()})
 			if tc.err != nil && !errors.Is(err, tc.err) {
 				t.Fatalf("error = %v, want %v", err, tc.err)
 			}
@@ -106,6 +109,38 @@ func TestDecideIsTheWholeVisibilityRule(t *testing.T) {
 				t.Fatalf("refusedSensitive = %t, want %t", got.refusedSensitive, tc.refused)
 			}
 		})
+	}
+}
+
+func TestClinicalGrantTracksPermissionAndStoredResource(t *testing.T) {
+	a, b, person := uuid.New(), uuid.New(), uuid.New()
+	resource := ClinicalResource{PersonID: person, ProviderOrganizationID: &a}
+	rc := contextWith(PermissionClinicalRead, PermissionSensitiveRead)
+	rc.Scopes = []identity.Scope{{Type: "ORGANIZATION", ID: uuid.NullUUID{UUID: a, Valid: true}}}
+	rc.PermissionScopes[PermissionClinicalRead] = []identity.Scope{{Type: "ORGANIZATION", ID: uuid.NullUUID{UUID: a, Valid: true}}}
+	rc.PermissionScopes[PermissionSensitiveRead] = []identity.Scope{{Type: "ORGANIZATION", ID: uuid.NullUUID{UUID: b, Valid: true}}}
+	if d, err := decide(rc, domain.SensitivitySensitive, AccessRequest{PurposeCode: "MEDICAL_REVIEW"}, resource); err != nil || d.projection != ProjectionFinancial || !d.refusedSensitive {
+		t.Fatalf("unrelated sensitive grant: decision=%+v err=%v", d, err)
+	}
+	rc.PermissionScopes[PermissionClinicalRead] = []identity.Scope{{Type: "ORGANIZATION", ID: uuid.NullUUID{UUID: b, Valid: true}}}
+	if d, err := decide(rc, domain.SensitivityStandard, AccessRequest{}, resource); err != nil || d.projection != ProjectionFinancial || d.refusedSensitive {
+		t.Fatalf("unrelated clinical grant: decision=%+v err=%v", d, err)
+	}
+	rc.PermissionScopes[PermissionClinicalRead] = []identity.Scope{{Type: "TENANT"}}
+	if d, err := decide(rc, domain.SensitivitySensitive, AccessRequest{PurposeCode: "MEDICAL_REVIEW"}, resource); err != nil || d.projection != ProjectionFinancial {
+		t.Fatalf("tenant clinical with unrelated sensitive grant: decision=%+v err=%v", d, err)
+	}
+	rc.PermissionScopes[PermissionSensitiveRead] = []identity.Scope{{Type: "PERSON", ID: uuid.NullUUID{UUID: person, Valid: true}}}
+	if ClinicalGrantFor(rc, PermissionSensitiveRead, resource) {
+		t.Fatal("PERSON grant without resolved person binding widened access")
+	}
+	rc.PersonID = uuid.NullUUID{UUID: person, Valid: true}
+	if !ClinicalGrantFor(rc, PermissionSensitiveRead, resource) {
+		t.Fatal("exact PERSON grant and binding should authorize the stored person")
+	}
+	rc.PersonID = uuid.NullUUID{UUID: b, Valid: true}
+	if ClinicalGrantFor(rc, PermissionSensitiveRead, resource) {
+		t.Fatal("mismatched resolved person widened access")
 	}
 }
 

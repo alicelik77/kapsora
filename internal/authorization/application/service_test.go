@@ -213,6 +213,12 @@ func (f *fixture) rc() identity.RequestContext {
 			application.PermissionManage: {}, application.PermissionRecord: {},
 			application.PermissionRedeem: {}, application.PermissionRequestRead: {},
 		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionManage:      {{Type: "TENANT"}},
+			application.PermissionRecord:      {{Type: "TENANT"}},
+			application.PermissionRedeem:      {{Type: "TENANT"}},
+			application.PermissionRequestRead: {{Type: "TENANT"}},
+		},
 	}
 }
 
@@ -222,6 +228,9 @@ func (f *fixture) providerRC(scope uuid.UUID) identity.RequestContext {
 	rc.Scopes = []identity.Scope{{
 		Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: scope, Valid: true},
 	}}
+	for permission := range rc.Permissions {
+		rc.PermissionScopes[permission] = rc.Scopes
+	}
 	return rc
 }
 
@@ -950,6 +959,9 @@ func TestProviderBoundaryHidesOtherProvidersAuthorization(t *testing.T) {
 	// A grant of ORGANIZATION scope that names no organization restricts to nothing.
 	rc := f.rc()
 	rc.Scopes = []identity.Scope{{Type: application.ScopeOrganization}}
+	for permission := range rc.Permissions {
+		rc.PermissionScopes[permission] = rc.Scopes
+	}
 	if _, err := f.svc.Get(context.Background(), rc, view.Authorization.ID); !errors.Is(err, application.ErrAuthorizationNotFound) {
 		t.Fatalf("an empty organization grant: %v, want ErrAuthorizationNotFound", err)
 	}

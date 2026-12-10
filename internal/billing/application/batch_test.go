@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -13,6 +14,8 @@ import (
 	"github.com/celikbros/kapsora/internal/billing/settings"
 	claimdomain "github.com/celikbros/kapsora/internal/claim/domain"
 	"github.com/celikbros/kapsora/internal/identity"
+	workflowapp "github.com/celikbros/kapsora/internal/workflow/application"
+	workflowpg "github.com/celikbros/kapsora/internal/workflow/infrastructure/postgres"
 )
 
 // WP-I7-03 section 3, driven end to end: real invoices, real claims, the real claim ledger
@@ -477,6 +480,9 @@ func TestTheSubmitterCannotDecideAndTheSecondPersonRule(t *testing.T) {
 	// question, and being the submitter is.
 	submitter := f.providerBatchRC()
 	submitter.Permissions[application.PermissionBatchReview] = struct{}{}
+	submitter.PermissionScopes[application.PermissionBatchReview] = []identity.Scope{{
+		Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.provider, Valid: true},
+	}}
 	reviewer := f.reviewerRC(f.reviewer)
 
 	invoice := f.submittedInvoice(t, "ICM0801", map[uuid.UUID]string{
@@ -587,6 +593,47 @@ func TestTheWorkItemFollowsTheBatch(t *testing.T) {
 	if item.Status != "COMPLETED" || item.Outcome == nil || *item.Outcome != "DECIDED" {
 		t.Fatalf("the work item is %s with outcome %v, want COMPLETED/DECIDED",
 			item.Status, item.Outcome)
+	}
+}
+
+func TestEscalatedBatchWorkClosesOnAuthoritativeDecision(t *testing.T) {
+	f := newFixture(t)
+	f.createReviewQueue(t) // no escalation destination
+	reviewer := f.reviewerRC(f.reviewer)
+	approver := f.reviewerRC(f.approver)
+	invoice := f.submittedInvoice(t, "ICM-ESC-01", map[uuid.UUID]string{
+		f.approvedClaim(t, "CLM-ESC-01", "300"): "300",
+	})
+	batch := f.submittedBatch(t, invoice.Invoice.ID)
+	workflow, err := workflowapp.New(workflowapp.Deps{Pool: f.h.App, Repo: workflowpg.New()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := workflow.EscalateOverdue(context.Background(), time.Now().UTC().Add(72*time.Hour)); err != nil || n != 1 {
+		t.Fatalf("escalate = %d, %v", n, err)
+	}
+	if item, _ := f.batchWorkItem(t, batch.Batch.ID); item.Status != "ESCALATED" {
+		t.Fatalf("escalated item status = %s", item.Status)
+	}
+	view := f.approveAll(t, reviewer, batch)
+	if _, err := f.invoices.DecideBatch(context.Background(), approver, view.Batch.ID, view.Batch.RowVersion); err != nil {
+		t.Fatal(err)
+	}
+	if item, _ := f.batchWorkItem(t, batch.Batch.ID); item.Status != "COMPLETED" || item.Outcome == nil || *item.Outcome != "DECIDED" {
+		t.Fatalf("decided item = %+v", item)
+	}
+	var terminalEvents int
+	if err := f.h.Admin.QueryRow(context.Background(), `SELECT count(*) FROM workflow.status_event e
+		JOIN workflow.work_item i ON i.tenant_id=e.tenant_id AND i.id=e.aggregate_id
+		WHERE i.tenant_id=$1 AND i.aggregate_type='BATCH' AND i.aggregate_id=$2 AND e.transition_code='SOURCE_DECISION'`,
+		f.tenant, batch.Batch.ID).Scan(&terminalEvents); err != nil {
+		t.Fatal(err)
+	}
+	if terminalEvents != 1 {
+		t.Fatalf("terminal events = %d", terminalEvents)
+	}
+	if n, err := workflow.EscalateOverdue(context.Background(), time.Now().UTC().Add(96*time.Hour)); err != nil || n != 0 {
+		t.Fatalf("repeat escalation = %d, %v", n, err)
 	}
 }
 

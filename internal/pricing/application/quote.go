@@ -29,6 +29,7 @@ type QuoteItemInput struct {
 	ServiceDefinitionID *uuid.UUID
 	PackageDefinitionID *uuid.UUID
 	Quantity            benefitdomain.Quantity
+	SurgicalCriteria    []string
 	// RequestedAmount is what the provider asked for, if anything. A PERCENT_OF_LIST
 	// price is a percentage of it.
 	RequestedAmount *benefitdomain.Quantity
@@ -275,6 +276,7 @@ func (s *Service) price(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 			PackageDefinitionID: requested.PackageDefinitionID,
 			EntitlementCode:     coverage[i].code, Quantity: requested.Quantity,
 			Requested: item.Requested, Eligible: coverage[i].eligible,
+			SurgicalCriteria: requested.SurgicalCriteria,
 		}
 		if winner == nil {
 			item.NoPriceReason = string(reason)
@@ -328,6 +330,9 @@ func (s *Service) price(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 
 	// Pass two: the answer.
 	out.result = pricing.Calculate(items, minorUnits)
+	for i := range out.result.Items {
+		out.result.Items[i].BaseContract = first.Items[i].Contract
+	}
 	out.lines = lines
 	return out, nil
 }

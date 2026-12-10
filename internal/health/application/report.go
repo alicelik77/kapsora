@@ -6,6 +6,7 @@ import (
 	"encoding/base32"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,6 +16,7 @@ import (
 	"github.com/celikbros/kapsora/internal/health/domain"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
+	"github.com/celikbros/kapsora/internal/platform/idempotency"
 )
 
 // NewReportInput is the create command. `SupersedesReportID` is what makes it a correction:
@@ -33,6 +35,9 @@ type NewReportInput struct {
 	ValidFrom                     *time.Time
 	ValidTo                       *time.Time
 	ClinicalSummary               *string
+	ExternalReportNumber          *string
+	PreparationType               *string
+	SpecialtyDetails              *SpecialtyDetails
 }
 
 // ReportFilter is the API-level list request.
@@ -46,6 +51,9 @@ type ReportFilter struct {
 	Status                 string
 	ReportType             string
 	ValidOn                *time.Time
+	CreatedFrom            *time.Time
+	CreatedTo              *time.Time
+	CreatorID              *uuid.UUID
 }
 
 // ListReports returns a page of reports, each row in the projection the caller has earned.
@@ -56,8 +64,12 @@ type ReportFilter struct {
 func (s *Service) ListReports(ctx context.Context, rc identity.RequestContext, f ReportFilter,
 	req AccessRequest,
 ) (ReportPage, error) {
+	f.ReportType = strings.TrimSpace(f.ReportType)
 	if err := domain.ValidateReportStatusFilter(f.Status); err != nil {
 		return ReportPage{}, err
+	}
+	if f.CreatedFrom != nil && f.CreatedTo != nil && dayOf(f.CreatedFrom).After(dayOf(f.CreatedTo)) {
+		return ReportPage{}, fieldError("createdTo", "DATE_ORDER", "bitiş tarihi başlangıçtan önce olamaz")
 	}
 	after, pageSize, err := s.paging(f.Cursor, f.Limit)
 	if err != nil {
@@ -69,12 +81,19 @@ func (s *Service) ListReports(ctx context.Context, rc identity.RequestContext, f
 		if err := s.validateAccess(ctx, tx, req); err != nil {
 			return err
 		}
-		rows, err := s.reports.ListReports(ctx, tx, rc.TenantID, ReportQuery{
-			Scope: scopeOf(rc), PersonID: f.PersonID, CaseID: f.CaseID,
+		query := ReportQuery{
+			Scope: healthPermissionScopeFor(rc, PermissionCaseRead), PersonID: f.PersonID, CaseID: f.CaseID,
 			RootReportID: f.RootReportID, ProviderOrganizationID: f.ProviderOrganizationID,
 			Status: f.Status, ReportType: f.ReportType, ValidOn: f.ValidOn,
+			CreatedFrom: f.CreatedFrom, CreatedTo: f.CreatedTo, CreatorID: f.CreatorID,
 			After: after, PageSize: pageSize + 1,
-		})
+		}
+		if f.ReportType != "" && !req.FinancialOnly {
+			query.ClinicalTypeScope = reportTypeScopeFor(rc, PermissionClinicalRead)
+			query.SensitiveTypeScope = reportTypeScopeFor(rc, PermissionSensitiveRead)
+			query.SensitiveTypePurpose = req.PurposeCode != ""
+		}
+		rows, err := s.reports.ListReports(ctx, tx, rc.TenantID, query)
 		if err != nil {
 			return err
 		}
@@ -111,7 +130,7 @@ func (s *Service) GetReport(ctx context.Context, rc identity.RequestContext, id 
 		if err := s.validateAccess(ctx, tx, req); err != nil {
 			return err
 		}
-		record, err := s.reports.GetReport(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		record, err := s.reports.GetReport(ctx, tx, rc.TenantID, id, healthPermissionScopeFor(rc, PermissionCaseRead))
 		if err != nil {
 			return err
 		}
@@ -143,7 +162,7 @@ func (s *Service) ListUsages(ctx context.Context, rc identity.RequestContext, id
 	err = s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		// Through the caller's own boundary first, so a report it cannot see has no usage
 		// list either.
-		if _, err := s.reports.GetReport(ctx, tx, rc.TenantID, id, scopeOf(rc)); err != nil {
+		if _, err := s.reports.GetReport(ctx, tx, rc.TenantID, id, healthPermissionScopeFor(rc, PermissionCaseRead)); err != nil {
 			return err
 		}
 		rows, err := s.reports.ListReportUsages(ctx, tx, rc.TenantID, UsageQuery{
@@ -178,13 +197,31 @@ func (s *Service) ListUsages(ctx context.Context, rc identity.RequestContext, id
 func (s *Service) viewReport(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 	record ReportRecord, req AccessRequest, accessType audit.AccessType, mode readMode,
 ) (ReportView, error) {
-	d, err := decide(rc, record.CaseSensitivity, req)
+	d, err := decide(rc, record.CaseSensitivity, req, ClinicalResource{
+		PersonID: record.PersonID, ProviderOrganizationID: record.IssuingProviderOrganizationID,
+	})
+	idempotency.RecordClinicalAuthority(ctx, idempotency.ClinicalAuthority{
+		Kind: "REPORT", ResourceID: record.ID, PersonID: record.PersonID,
+		ProviderOrganizationID: record.IssuingProviderOrganizationID,
+		Projection:             string(d.projection), Sensitive: record.CaseSensitivity == domain.SensitivitySensitive,
+	})
 	if err != nil && mode.demandPurpose {
 		return ReportView{}, err
 	}
 	services, err := s.reports.ListReportServices(ctx, tx, rc.TenantID, record.ID)
 	if err != nil {
 		return ReportView{}, err
+	}
+	if d.projection == ProjectionClinical {
+		if store := reportSpecialtyStore(s.reports); store != nil {
+			detail, err := store.GetReportSpecialty(ctx, tx, rc.TenantID, record.ID)
+			if err != nil {
+				return ReportView{}, err
+			}
+			record.ExternalReportNumber = detail.ExternalReportNumber
+			record.PreparationType = detail.PreparationType
+			record.SpecialtyDetails = detail.SpecialtyDetails
+		}
 	}
 	var documents []ReportDocumentRecord
 	if d.projection == ProjectionClinical {
@@ -194,6 +231,27 @@ func (s *Service) viewReport(ctx context.Context, tx pgx.Tx, rc identity.Request
 		if err != nil {
 			return ReportView{}, err
 		}
+		visible := documents[:0]
+		for _, document := range documents {
+			ids, err := s.reports.ReportDocumentProtectionIDs(ctx, tx, rc.TenantID, document.ObjectID)
+			if err != nil {
+				return ReportView{}, err
+			}
+			allowed := true
+			for _, id := range ids {
+				if id == record.ID {
+					continue
+				}
+				if err := s.AuthorizeReportAttachment(ctx, tx, rc, id, req, true, false); err != nil {
+					allowed = false
+					break
+				}
+			}
+			if allowed {
+				visible = append(visible, document)
+			}
+		}
+		documents = visible
 	}
 	view := ReportView{
 		Projection: d.projection,
@@ -241,11 +299,15 @@ func (s *Service) CreateReport(ctx context.Context, rc identity.RequestContext,
 			VersionNo:                     1,
 			ActorID:                       actorPtr(rc.Principal.ActorID),
 		}
+		detail := ReportSpecialtyRecord{ExternalReportNumber: in.ExternalReportNumber,
+			PreparationType: in.PreparationType, SpecialtyDetails: in.SpecialtyDetails}
 		issuedAt, validFrom, validTo := in.IssuedAt, in.ValidFrom, in.ValidTo
 
 		var copied []NewReportServiceRow
+		inheritedSpecialty := false
 		if in.SupersedesReportID != nil {
-			previous, err := s.reports.LockReport(ctx, tx, rc.TenantID, *in.SupersedesReportID, scopeOf(rc))
+			previous, err := s.reports.LockReport(ctx, tx, rc.TenantID, *in.SupersedesReportID,
+				healthPermissionScopeFor(rc, PermissionReportManage))
 			if err != nil {
 				if errors.Is(err, ErrReportNotFound) {
 					return ErrReportSupersedesInvalid
@@ -256,6 +318,26 @@ func (s *Service) CreateReport(ctx context.Context, rc identity.RequestContext,
 				return err
 			}
 			inheritReport(&row, &issuedAt, &validFrom, &validTo, previous)
+			if store := reportSpecialtyStore(s.reports); store != nil {
+				priorDetail, err := store.GetReportSpecialty(ctx, tx, rc.TenantID, previous.ID)
+				if err != nil {
+					return err
+				}
+				if detail.ExternalReportNumber == nil {
+					detail.ExternalReportNumber = priorDetail.ExternalReportNumber
+				}
+				if detail.PreparationType == nil {
+					detail.PreparationType = priorDetail.PreparationType
+				}
+				if detail.SpecialtyDetails == nil && row.ReportType == previous.ReportType && sameOptionalString(row.ReportSubtype, previous.ReportSubtype) {
+					detail.SpecialtyDetails, err = priorDetail.SpecialtyDetails.clone()
+					if err != nil {
+						return err
+					}
+					detail.SchemaID = priorDetail.SchemaID
+					inheritedSpecialty = true
+				}
+			}
 			copied, err = s.copyReportServices(ctx, tx, rc, previous.ID)
 			if err != nil {
 				return err
@@ -273,8 +355,16 @@ func (s *Service) CreateReport(ctx context.Context, rc identity.RequestContext,
 			return fieldError("personId", "REQUIRED", "hak sahibi zorunlu")
 		}
 		row.IssuedAt, row.ValidFrom, row.ValidTo = dayOf(issuedAt), dayOf(validFrom), dayOf(validTo)
+		if (detail.SpecialtyDetails != nil || detail.ExternalReportNumber != nil || detail.PreparationType != nil) && !inheritedSpecialty {
+			var err error
+			detail, err = s.validateSpecialty(ctx, tx, rc.TenantID, row.ReportType, row.ReportSubtype, row.IssuedAt, detail)
+			if err != nil {
+				return err
+			}
+		}
 
-		if err := s.checkProvider(ctx, tx, rc, row.IssuingProviderOrganizationID); err != nil {
+		if err := s.checkProviderWithScope(ctx, tx, rc, row.IssuingProviderOrganizationID,
+			healthPermissionScopeFor(rc, PermissionReportManage)); err != nil {
 			return err
 		}
 		if err := s.checkReportCase(ctx, tx, rc, row.PersonID, row.CaseID); err != nil {
@@ -302,6 +392,11 @@ func (s *Service) CreateReport(ctx context.Context, rc identity.RequestContext,
 		if err != nil {
 			return err
 		}
+		if detail.SpecialtyDetails != nil || detail.ExternalReportNumber != nil || detail.PreparationType != nil {
+			if err := reportSpecialtyStore(s.reports).SaveReportSpecialty(ctx, tx, rc.TenantID, record.ID, detail); err != nil {
+				return err
+			}
+		}
 		if len(copied) > 0 {
 			if err := s.reports.ReplaceReportServices(ctx, tx, rc.TenantID, record.ID, copied); err != nil {
 				return err
@@ -328,7 +423,7 @@ func (s *Service) CreateReport(ctx context.Context, rc identity.RequestContext,
 		// case, so the record it returned does not know how sensitive the report is, and a
 		// projection decided on a sensitivity nobody read would be a projection decided
 		// wrongly.
-		out, err = s.reloadReport(ctx, tx, rc, record.ID)
+		out, err = s.reloadReport(ctx, tx, rc, record.ID, PermissionReportManage)
 		return err
 	})
 	if err != nil {
@@ -445,7 +540,8 @@ func (s *Service) PatchReportDraft(ctx context.Context, rc identity.RequestConte
 
 	var out ReportView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		current, err := s.reports.LockReport(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		current, err := s.reports.LockReport(ctx, tx, rc.TenantID, id,
+			healthPermissionScopeFor(rc, PermissionReportManage))
 		if err != nil {
 			return err
 		}
@@ -455,11 +551,46 @@ func (s *Service) PatchReportDraft(ctx context.Context, rc identity.RequestConte
 		if current.RowVersion != expected {
 			return ErrVersionMismatch
 		}
-		if err := s.checkProvider(ctx, tx, rc, in.IssuingProviderOrganizationID); err != nil {
+		if err := s.checkProviderWithScope(ctx, tx, rc, in.IssuingProviderOrganizationID,
+			healthPermissionScopeFor(rc, PermissionReportManage)); err != nil {
 			return err
 		}
 		if err := s.checkReportCase(ctx, tx, rc, current.PersonID, in.CaseID); err != nil {
 			return err
+		}
+		detail := ReportSpecialtyRecord{ExternalReportNumber: in.ExternalReportNumber,
+			PreparationType: in.PreparationType, SpecialtyDetails: in.SpecialtyDetails}
+		if store := reportSpecialtyStore(s.reports); store != nil {
+			prior, err := store.GetReportSpecialty(ctx, tx, rc.TenantID, id)
+			if err != nil {
+				return err
+			}
+			if detail.ExternalReportNumber == nil {
+				detail.ExternalReportNumber = prior.ExternalReportNumber
+			}
+			if detail.PreparationType == nil {
+				detail.PreparationType = prior.PreparationType
+			}
+			if detail.SpecialtyDetails == nil && in.ReportType == current.ReportType && sameOptionalString(in.ReportSubtype, current.ReportSubtype) {
+				detail.SpecialtyDetails = prior.SpecialtyDetails
+				detail.SchemaID = prior.SchemaID
+			}
+		}
+		if detail.SpecialtyDetails != nil || detail.ExternalReportNumber != nil || detail.PreparationType != nil {
+			if detail.SchemaID == nil || in.SpecialtyDetails != nil {
+				detail, err = s.validateSpecialty(ctx, tx, rc.TenantID, in.ReportType,
+					in.ReportSubtype, dayOf(in.IssuedAt), detail)
+				if err != nil {
+					return err
+				}
+			} else if in.ExternalReportNumber != nil || in.PreparationType != nil {
+				// A draft keeps its original schema version. Explicit header edits still
+				// need length/vocabulary checks against that pinned version.
+				detail, err = validatePinnedSpecialtyHeader(ctx, tx, rc.TenantID, reportSpecialtyStore(s.reports), detail)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		if err := s.reports.PatchReportDraft(ctx, tx, rc.TenantID, id, PatchReportRow{
 			CaseID: in.CaseID, ReportType: in.ReportType, ReportSubtype: trimmedPtr(in.ReportSubtype),
@@ -471,6 +602,11 @@ func (s *Service) PatchReportDraft(ctx context.Context, rc identity.RequestConte
 		}, expected); err != nil {
 			return err
 		}
+		if store := reportSpecialtyStore(s.reports); store != nil {
+			if err := store.SaveReportSpecialty(ctx, tx, rc.TenantID, id, detail); err != nil {
+				return err
+			}
+		}
 		if err := s.record(ctx, tx, rc, "medical_report.update", domain.AggregateMedicalReport, id,
 			map[string]any{
 				"reference": current.Reference, "version_no": current.VersionNo,
@@ -478,7 +614,7 @@ func (s *Service) PatchReportDraft(ctx context.Context, rc identity.RequestConte
 			}); err != nil {
 			return err
 		}
-		out, err = s.reloadReport(ctx, tx, rc, id)
+		out, err = s.reloadReport(ctx, tx, rc, id, PermissionReportManage)
 		return err
 	})
 	if err != nil {
@@ -500,7 +636,8 @@ func (s *Service) PutReportServices(ctx context.Context, rc identity.RequestCont
 
 	var out ReportView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		current, err := s.reports.LockReport(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		current, err := s.reports.LockReport(ctx, tx, rc.TenantID, id,
+			healthPermissionScopeFor(rc, PermissionReportManage))
 		if err != nil {
 			return err
 		}
@@ -545,7 +682,7 @@ func (s *Service) PutReportServices(ctx context.Context, rc identity.RequestCont
 			}); err != nil {
 			return err
 		}
-		out, err = s.reloadReport(ctx, tx, rc, id)
+		out, err = s.reloadReport(ctx, tx, rc, id, PermissionReportManage)
 		return err
 	})
 	if err != nil {
@@ -558,9 +695,9 @@ func (s *Service) PutReportServices(ctx context.Context, rc identity.RequestCont
 // caller has earned, recording nothing: the access log answers who *looked* at a person's
 // clinical data, and the person who just wrote it is on the business audit row instead.
 func (s *Service) reloadReport(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	id uuid.UUID,
+	id uuid.UUID, permission string,
 ) (ReportView, error) {
-	record, err := s.reports.GetReport(ctx, tx, rc.TenantID, id, scopeOf(rc))
+	record, err := s.reports.GetReport(ctx, tx, rc.TenantID, id, healthPermissionScopeFor(rc, permission))
 	if err != nil {
 		return ReportView{}, err
 	}

@@ -159,11 +159,21 @@ type RequestContext struct {
 	// whichever app the request came from. PersonID says whom the caller acts for; this says
 	// who the caller is, and it is what refuses a reviewer a decision on their own file.
 	SelfPersonID uuid.NullUUID
-	Permissions  map[string]struct{}
-	Scopes       []Scope
-	Locale       string
-	TimeZone     string
-	StepUpValid  bool
+	// EntitlementReadUnrestricted records an app-eligible, non-PERSON grant that
+	// itself carries entitlement.read. Flattened permissions and scopes cannot
+	// establish that relationship after grant resolution.
+	EntitlementReadUnrestricted bool
+	// NonPersonPermissions records permissions carried by an app-eligible grant whose
+	// scope is not PERSON. It is resolved before permissions and scopes are flattened.
+	NonPersonPermissions map[string]struct{}
+	Permissions          map[string]struct{}
+	Scopes               []Scope
+	// PermissionScopes retains the scope on the same app-eligible grant as each
+	// permission. Flat Permissions and Scopes cannot establish that relationship.
+	PermissionScopes map[string][]Scope
+	Locale           string
+	TimeZone         string
+	StepUpValid      bool
 }
 
 // PermissionCodes are the permissions this caller holds, sorted. It is what a query that
@@ -184,6 +194,27 @@ func (rc RequestContext) Has(permission string) bool {
 	return ok
 }
 
+// CanActForOrganization requires permission and provider scope on the same grant.
+// Missing provenance is a denial, including for constructed or service contexts.
+func (rc RequestContext) CanActForOrganization(permission string, organizationID uuid.UUID) bool {
+	if organizationID == uuid.Nil || !rc.Has(permission) {
+		return false
+	}
+	for _, scope := range rc.PermissionScopes[permission] {
+		switch scope.Type {
+		case "TENANT":
+			if !scope.ID.Valid && scope.ID.UUID == uuid.Nil {
+				return true
+			}
+		case "ORGANIZATION":
+			if scope.ID.Valid && scope.ID.UUID != uuid.Nil && scope.ID.UUID == organizationID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // PersonScope returns the person this caller acts for. It reads the resolved PersonID
 // rather than walking Scopes again, so a caller cannot be bound by a scope the tenant
 // context resolver did not accept.
@@ -192,6 +223,36 @@ func (rc RequestContext) PersonScope() (uuid.UUID, bool) {
 		return uuid.Nil, false
 	}
 	return rc.PersonID.UUID, true
+}
+
+// PersonRestrictionFor returns the trusted person boundary for an operation. Nil
+// means no person restriction; the caller still checks the operation permission.
+// A zero UUID pointer denies every row when a member has no valid person binding.
+func (rc RequestContext) PersonRestrictionFor(permissions ...string) *uuid.UUID {
+	bound := rc.App == AppMember
+	if rc.App == AppAny {
+		_, bound = rc.PersonScope()
+		for _, scope := range rc.Scopes {
+			if scope.Type == ScopePerson {
+				bound = true
+				break
+			}
+		}
+		for _, permission := range permissions {
+			if _, allowed := rc.NonPersonPermissions[permission]; allowed {
+				bound = false
+				break
+			}
+		}
+	}
+	if !bound {
+		return nil
+	}
+	person := uuid.Nil
+	if id, ok := rc.PersonScope(); ok {
+		person = id
+	}
+	return &person
 }
 
 // PersonFromScopes finds the person of a grant set. It is the one place the PERSON scope

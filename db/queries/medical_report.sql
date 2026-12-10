@@ -2,13 +2,13 @@
 --
 -- Three properties shape this file, and two of them are the same ones health.sql carries.
 --
--- **No statement here decides what a caller may see.** Every read returns the whole row,
--- `clinical_summary`, `report_type` and `review_comment` included, and the application
--- service drops what the caller may not have before the record reaches the wire. The
--- projection is one decision made in one place; a second copy of it in SQL would be a
--- second place for it to disagree. Each read carries the report's case sensitivity along
--- with the row, because that is what the projection decides on and a second round trip for
--- it would be a second chance to forget it.
+-- Every read returns the whole row, `clinical_summary`, `report_type` and `review_comment`
+-- included, and the application service decides and applies the projection before the
+-- record reaches the wire. The report list has one additional membership predicate: when
+-- report_type is supplied, it admits only rows whose clinical projection the request can
+-- earn. That predicate runs before keyset pagination so hidden types cannot influence page
+-- membership or cursors. Each read carries case sensitivity with the row so viewReport
+-- still makes the projection decision from the stored case.
 --
 -- The provider boundary is `scope_ids`: a nullable uuid[] of tenant organization ids, NULL
 -- meaning the caller sees every report of the tenant and a non-null array binding it to the
@@ -76,7 +76,8 @@ SELECT r.id, r.person_id, r.case_id, r.reference, r.version_no, r.root_report_id
 
 -- name: ListMedicalReports :many
 -- Keyset pagination on (created_at DESC, id DESC); the caller asks for limit+1 rows to
--- learn whether a next page exists.
+-- learn whether a next page exists. A type-filtered page first restricts rows to the
+-- clinical projection this request can earn for each stored report identity.
 SELECT r.id, r.person_id, r.case_id, r.reference, r.version_no, r.root_report_id,
        r.supersedes_report_id, r.report_type, r.report_subtype, r.issuing_practitioner_id,
        r.issuing_provider_organization_id, r.issued_at, r.valid_from, r.valid_to, r.status,
@@ -85,6 +86,7 @@ SELECT r.id, r.person_id, r.case_id, r.reference, r.version_no, r.root_report_id
        COALESCE(c.sensitivity, 'STANDARD')::text AS case_sensitivity
   FROM health.medical_report r
   LEFT JOIN health.health_case c ON c.tenant_id = r.tenant_id AND c.id = r.case_id
+  JOIN platform.tenant tenant ON tenant.id = r.tenant_id
  WHERE r.tenant_id = sqlc.arg('tenant_id')
    AND (sqlc.narg('scope_ids')::uuid[] IS NULL
         OR r.issuing_provider_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
@@ -96,8 +98,20 @@ SELECT r.id, r.person_id, r.case_id, r.reference, r.version_no, r.root_report_id
         OR r.issuing_provider_organization_id = sqlc.narg('provider_organization_id')::uuid)
    AND (sqlc.narg('status')::text IS NULL OR r.status = sqlc.narg('status')::text)
    AND (sqlc.narg('report_type')::text IS NULL OR r.report_type = sqlc.narg('report_type')::text)
+   AND (sqlc.narg('report_type')::text IS NULL OR (
+        (sqlc.arg('clinical_tenant')::boolean
+         OR r.issuing_provider_organization_id = ANY(sqlc.arg('clinical_scope_ids')::uuid[])
+         OR r.person_id = sqlc.narg('clinical_person_id')::uuid)
+        AND (COALESCE(c.sensitivity, 'STANDARD')::text <> 'SENSITIVE'
+             OR (sqlc.arg('sensitive_purpose')::boolean
+                 AND (sqlc.arg('sensitive_tenant')::boolean
+                      OR r.issuing_provider_organization_id = ANY(sqlc.arg('sensitive_scope_ids')::uuid[])
+                      OR r.person_id = sqlc.narg('sensitive_person_id')::uuid)))))
    AND (sqlc.narg('valid_on')::date IS NULL
         OR sqlc.narg('valid_on')::date BETWEEN r.valid_from AND r.valid_to)
+   AND (sqlc.narg('creator_id')::uuid IS NULL OR r.created_by = sqlc.narg('creator_id')::uuid)
+   AND (sqlc.narg('created_from')::date IS NULL OR (r.created_at AT TIME ZONE tenant.default_time_zone)::date >= sqlc.narg('created_from')::date)
+   AND (sqlc.narg('created_to')::date IS NULL OR (r.created_at AT TIME ZONE tenant.default_time_zone)::date <= sqlc.narg('created_to')::date)
    AND (sqlc.narg('after_at')::timestamptz IS NULL
         OR (r.created_at, r.id) < (sqlc.narg('after_at')::timestamptz, sqlc.narg('after_id')::uuid))
  ORDER BY r.created_at DESC, r.id DESC

@@ -11,6 +11,7 @@ package claimhttp
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -283,6 +284,9 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	case errors.Is(err, application.ErrInpatientAllocationMissing):
 		problem(w, r, http.StatusConflict, "claims/inpatient-allocation-missing",
 			"CLAIM_INPATIENT_ALLOCATION_MISSING", "Yat\u0131\u015f g\u00fcnleri provizyondan kar\u015f\u0131lanmad\u0131", "Provizyon da\u011f\u0131l\u0131m\u0131 tamamlanmadan dosya onaylanamaz.")
+	case errors.Is(err, application.ErrRequiredTreatmentReport):
+		problem(w, r, http.StatusUnprocessableEntity, "claims/required-treatment-report",
+			"REQUIRED_TREATMENT_REPORT", "Onaylı tedavi raporu gerekli", "Klinik ekipten uygun rapor seçimi veya onayı isteyin.")
 	case errors.Is(err, application.ErrTransitionInvalid):
 		problem(w, r, http.StatusConflict, "claims/transition-invalid", "CLAIM_TRANSITION_INVALID",
 			"Dosya bu durumda bu işleme uygun değil", "")
@@ -313,9 +317,8 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		problem(w, r, http.StatusBadRequest, "generic/cursor-invalid", "CURSOR_INVALID",
 			"Sayfa imleci geçersiz", "")
 	default:
-		// A claim error carries no clinical data: this module's errors name ids, codes and
-		// statuses, and no description or diagnosis ever reaches one.
-		h.logger.Error("claim command failed", "error", err)
+		// Wrapped driver errors can carry a diagnosis or line description in their detail.
+		h.logger.Error("claim command failed", "request_id", httpx.RequestIDFrom(r.Context()), "error_type", fmt.Sprintf("%T", err))
 		problem(w, r, http.StatusInternalServerError, "generic/internal-error", "INTERNAL_ERROR",
 			"Beklenmeyen hata", "")
 	}

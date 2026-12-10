@@ -31,33 +31,15 @@ const cancelReasonText = "Konaklama rezervasyonu iptal edildi."
 
 // CancelReservation implements accommodationapp.RequestPort.
 //
-// The request is read first for its row version, because WP-I4-01's cancel is an optimistic
-// write and this caller has no version of its own to send. A request that is already
-// cancelled, or already decided, is not an error: the booking is being cancelled either way,
-// and a member must not be left unable to cancel because a reviewer got there first.
+// The request service verifies the persisted booking/request source, selected booking
+// permission and current locked request version in its own transaction. Only a proven
+// cancelled or decided request is an authorized no-op.
 func (r *Requests) CancelReservation(ctx context.Context, rc identity.RequestContext,
-	requestID uuid.UUID, reasonCode string,
+	bookingID, requestID uuid.UUID, reasonCode string,
 ) error {
-	view, err := r.svc.Get(ctx, rc, requestID)
-	if err != nil {
-		if errors.Is(err, servicerequestapp.ErrRequestNotFound) {
-			return nil
-		}
-		return err
-	}
-	_, err = r.svc.Cancel(ctx, rc, requestID, servicerequestapp.ReasonInput{
-		ReasonCode: reasonCode, ReasonText: reasonTextPtr(),
-		ExpectedVersion: view.Request.RowVersion,
-	})
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, servicerequestapp.ErrTransitionInvalid) {
-		// Somebody decided it while the member was looking at the cancel button. The
-		// booking's own cancellation is what the member asked for and it goes ahead.
-		return nil
-	}
-	return err
+	return r.svc.CancelForBooking(ctx, rc, servicerequestapp.BookingCancellationSource{
+		BookingID: bookingID, RequestID: requestID,
+	}, reasonCode, reasonTextPtr())
 }
 
 func reasonTextPtr() *string {
@@ -77,7 +59,7 @@ func (a *Authorizations) RedeemVoucherToken(ctx context.Context, tx pgx.Tx,
 ) error {
 	_, err := a.svc.RedeemToken(ctx, tx, rc, authorizationapp.RedeemTokenInput{
 		Token: in.Token, AuthorizationID: in.AuthorizationID, RedeemedAt: in.RedeemedAt,
-	})
+	}, accommodationapp.PermissionBookingManage)
 	return voucherRefusal(err)
 }
 
@@ -189,7 +171,7 @@ func (a *Authorizations) RecordStayFulfilment(ctx context.Context, tx pgx.Tx,
 			Items: []authorizationdomain.FulfilmentItemInput{{
 				AuthorizationItemID: line.ID.String(), ActualQuantity: in.Nights,
 			}},
-		})
+		}, accommodationapp.PermissionBookingManage)
 		return err
 	}
 	// The authorization approved no line for this room's service. There is nothing to

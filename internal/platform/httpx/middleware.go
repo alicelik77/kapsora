@@ -3,11 +3,12 @@ package httpx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
-	"runtime/debug"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
@@ -40,8 +41,8 @@ func RequestIDFrom(ctx context.Context) string {
 	return ""
 }
 
-// Recoverer converts panics into a problem+json 500 and logs the stack. The
-// response never carries the panic value or the stack.
+// Recoverer converts panics into a problem+json 500. The log and response
+// carry neither the panic value nor a stack that might contain request data.
 func Recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -52,10 +53,9 @@ func Recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
 					}
 					logger.Error("panic recovered",
 						"request_id", RequestIDFrom(r.Context()),
-						"method", r.Method,
-						"path", r.URL.Path,
-						"panic", rec,
-						"stack", string(debug.Stack()),
+						"method", logMethod(r.Method),
+						"route", logRoute(r),
+						"panic_type", fmt.Sprintf("%T", rec),
 					)
 					WriteProblem(w, r, Problem{
 						Type:   ProblemTypeBase + "generic/internal",
@@ -70,9 +70,8 @@ func Recoverer(logger *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// RequestLogger writes one PII-free line per request: method, path (no query string),
-// status, bytes and duration. Tenant and actor ids are appended once the identity
-// middleware exists.
+// RequestLogger writes one PII-free line per request: fixed method, route
+// template, status, bytes and duration. It never logs a caller-owned URL.
 func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -81,13 +80,36 @@ func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 			next.ServeHTTP(rw, r)
 			logger.Info("http_request",
 				"request_id", RequestIDFrom(r.Context()),
-				"method", r.Method,
-				"path", r.URL.Path,
+				"method", logMethod(r.Method),
+				"route", logRoute(r),
 				"status", rw.status,
 				"bytes", rw.bytes,
 				"duration_ms", time.Since(start).Milliseconds(),
 			)
 		})
+	}
+}
+
+// A route template is registered application code; a request path is caller input and
+// may itself contain a plaintext identifier. Unmatched requests have no safe template.
+func logRoute(r *http.Request) string {
+	if route := chi.RouteContext(r.Context()); route != nil {
+		if pattern := route.RoutePattern(); pattern != "" {
+			return pattern
+		}
+	}
+	return "<unmatched>"
+}
+
+// HTTP methods are caller-controlled tokens too. Keep only the fixed, known names.
+func logMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions, http.MethodTrace,
+		http.MethodConnect:
+		return method
+	default:
+		return "OTHER"
 	}
 }
 

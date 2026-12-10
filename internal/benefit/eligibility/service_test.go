@@ -57,6 +57,48 @@ type fixture struct {
 	dependantEnrollment uuid.UUID
 }
 
+type rejectingHistoricalPolicy struct {
+	payer uuid.UUID
+	calls int
+}
+
+func (p *rejectingHistoricalPolicy) ResolveHistorical(_ context.Context, _ pgx.Tx, _, payer uuid.UUID, _, _ time.Time) (eligibility.HistoricalDecision, error) {
+	p.calls++
+	p.payer = payer
+	return eligibility.HistoricalDecision{Active: true, Accepted: false, Days: 10,
+		ServiceDay: "2026-05-21", CommandDay: "2026-06-01", TenantZone: "Europe/Istanbul",
+		ScheduleRevisionID: uuid.New(), ContentVersionID: uuid.New(), Scope: "payer", EffectiveFrom: "2026-01-01"}, nil
+}
+
+func TestHistoricalRejectionStoredBeforeAccountsOpen(t *testing.T) {
+	f := newFixture(t)
+	policy := &rejectingHistoricalPolicy{}
+	svc, err := eligibility.New(eligibility.Deps{Pool: f.h.App, Audit: auditpg.New(), HistoricalPolicy: policy,
+		Now: func() time.Time { return time.Date(2026, 6, 1, 9, 30, 0, 0, time.UTC) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc = svc
+	in := request(f.principal, time.Date(2026, 5, 21, 0, 0, 0, 0, time.UTC), defDental, "1")
+	out := f.check(t, in)
+	if policy.calls != 1 || policy.payer == uuid.Nil || out.Outcome != eligibility.OutcomeIneligible ||
+		out.HistoricalPolicy == nil || out.HistoricalPolicy.Days != 10 || len(out.Explanations) != 1 ||
+		out.Explanations[0].Code != eligibility.CodeHistoricalWindowExceeded {
+		t.Fatalf("historical rejection: %+v payer=%s calls=%d", out, policy.payer, policy.calls)
+	}
+	var accounts int
+	if err := f.h.Admin.QueryRow(context.Background(), `SELECT count(*) FROM benefit.entitlement_account WHERE tenant_id=$1`, f.tenant).Scan(&accounts); err != nil {
+		t.Fatal(err)
+	}
+	if accounts != 0 {
+		t.Fatalf("rejected check opened %d accounts", accounts)
+	}
+	stored, err := f.svc.GetEvaluation(context.Background(), f.rc(), out.EvaluationID)
+	if err != nil || stored.Result.HistoricalPolicy == nil || stored.Result.HistoricalPolicy.ContentVersionID != out.HistoricalPolicy.ContentVersionID {
+		t.Fatalf("stored provenance: %+v %v", stored.Result.HistoricalPolicy, err)
+	}
+}
+
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	h := dbtest.New(t)

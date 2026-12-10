@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/celikbros/kapsora/internal/identity"
+	"github.com/celikbros/kapsora/internal/report/authority"
 	"github.com/celikbros/kapsora/internal/report/domain"
 )
 
@@ -39,7 +40,7 @@ func (s *Service) ProviderStatement(ctx context.Context, rc identity.RequestCont
 	if currency == "" {
 		currency = DefaultCurrency
 	}
-	if !scopeOf(rc).Allows(providerID) {
+	if !authority.For(rc, authority.Read).Allows(&providerID) {
 		return Statement{}, ErrProviderScope
 	}
 

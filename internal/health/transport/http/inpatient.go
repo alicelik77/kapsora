@@ -124,6 +124,7 @@ func (h *Handler) CreateInpatientStay(w http.ResponseWriter, r *http.Request) {
 		LocationID: body.LocationId, AttendingPractitionerID: body.AttendingPractitionerId,
 		AdmissionAt: body.AdmissionAt, EstimatedDays: body.EstimatedDays,
 		AdmissionDiagnosisID: body.AdmissionDiagnosisId,
+		MedicalReportID:      body.MedicalReportId,
 	}, access)
 	if err != nil {
 		h.writeError(w, r, err)
@@ -314,6 +315,7 @@ func stayBody(view application.StayView) kapsorav1.InpatientStay {
 	// Absent rather than null in the financial projection, because the record no longer
 	// carries it at all.
 	out.AdmissionDiagnosisId = idPtr(record.AdmissionDiagnosisID)
+	out.MedicalReportId = idPtr(record.MedicalReportID)
 	// An empty string is a NULL numeric column, and it is absent rather than "0": "not
 	// authorized yet" and "authorized for nothing" are different answers.
 	out.AuthorizedDays = decimalPtr(record.AuthorizedDays)

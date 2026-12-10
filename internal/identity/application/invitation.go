@@ -131,9 +131,11 @@ type InvitationFilter struct {
 }
 
 type InspectedInvitation struct {
-	TenantDisplayName string
-	Status            string
-	ExpiresAt         time.Time
+	TenantDisplayName  string
+	Status             string
+	ExpiresAt          time.Time
+	Purpose            string
+	PersonConfirmation string
 }
 
 type AcceptedInvitation struct {
@@ -189,6 +191,15 @@ func (s *InvitationService) Create(ctx context.Context, rc identity.RequestConte
 }
 func (s *InvitationService) Cancel(ctx context.Context, rc identity.RequestContext, id uuid.UUID, version int64) (TenantInvitation, error) {
 	return s.repo.CancelInvitation(ctx, rc, id, version)
+}
+func (s *InvitationService) Handoff(ctx context.Context, rc identity.RequestContext, id uuid.UUID, version int64, key string) (InvitationHandoff, error) {
+	provider, ok := s.repo.(interface {
+		HandoffGeneral(context.Context, identity.RequestContext, uuid.UUID, int64, string) (InvitationHandoff, error)
+	})
+	if !ok {
+		return InvitationHandoff{}, ErrInvitationDeliveryDisabled
+	}
+	return provider.HandoffGeneral(ctx, rc, id, version, key)
 }
 func (s *InvitationService) Inspect(ctx context.Context, actorID uuid.UUID, code string) (InspectedInvitation, error) {
 	proof, err := ParseInvitationCode(code)

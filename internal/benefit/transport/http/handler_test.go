@@ -124,6 +124,8 @@ func newServer(t *testing.T) *server {
 					rc.Permissions[p] = struct{}{}
 				}
 			}
+			// This fixture represents a tenant operator; grant resolution is stubbed.
+			rc.EntitlementReadUnrestricted = rc.Has("entitlement.read")
 			if raw := r.Header.Get(scopeHeader); raw != "" {
 				id, err := uuid.Parse(raw)
 				if err != nil {
@@ -504,6 +506,7 @@ func TestReadEndpointsRequireProgramRead(t *testing.T) {
 
 	for _, path := range []string{
 		"/api/v1/programs",
+		"/api/v1/programs/types",
 		"/api/v1/plans/" + planID.String(),
 		"/api/v1/plans/" + planID.String() + "/versions",
 		"/api/v1/enrollments",
@@ -518,6 +521,44 @@ func TestReadEndpointsRequireProgramRead(t *testing.T) {
 		perms: "program.read", body: `{"sponsorMembershipId":"` + s.membership.String() + `","planId":"` + planID.String() + `","validFrom":"2026-03-01"}`})
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("enrollment without enrollment.manage = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestProgramTypesUseActiveCurrentTenantCatalog(t *testing.T) {
+	s := newServer(t)
+	otherTenant := s.h.CreateTenant("OTHER_PROGRAM_TYPES")
+	s.h.AdminExec(`INSERT INTO benefit.program_type (tenant_id, code, display_name) VALUES ($1, 'FUTURE_CARE', 'Future care')`, s.tenant)
+	s.h.AdminExec(`INSERT INTO benefit.program_type (tenant_id, code, display_name, status) VALUES ($1, 'RETIRED_TYPE', 'Retired', 'INACTIVE')`, s.tenant)
+	s.h.AdminExec(`INSERT INTO benefit.program_type (tenant_id, code, display_name) VALUES ($1, 'OTHER_ONLY', 'Other tenant')`, otherTenant)
+
+	rec := s.do(call{method: http.MethodGet, path: "/api/v1/programs/types", perms: "program.read"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("catalog = %d %s", rec.Code, rec.Body.String())
+	}
+	var catalog kapsorav1.ProgramTypeList
+	decode(t, rec, &catalog)
+	found := false
+	for _, row := range catalog.Items {
+		if row.Code == "RETIRED_TYPE" || row.Code == "OTHER_ONLY" {
+			t.Fatalf("catalog leaked unavailable type: %+v", row)
+		}
+		if row.Code == "FUTURE_CARE" && row.DisplayName == "Future care" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("future type absent from catalog: %+v", catalog.Items)
+	}
+
+	body := fmt.Sprintf(`{"code":"FUTURE2026","name":"Future program","programType":"FUTURE_CARE","sponsorOrganizationId":%q,"payerOrganizationId":%q}`, s.sponsorOrg, s.payerOrg)
+	rec = s.do(call{method: http.MethodPost, path: "/api/v1/programs", body: body, perms: "program.manage"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create with future type = %d %s", rec.Code, rec.Body.String())
+	}
+	var program kapsorav1.Program
+	decode(t, rec, &program)
+	if program.ProgramType != "FUTURE_CARE" {
+		t.Fatalf("created type = %q", program.ProgramType)
 	}
 }
 

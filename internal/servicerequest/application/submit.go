@@ -89,9 +89,9 @@ func (s *Service) Submit(ctx context.Context, rc identity.RequestContext, id uui
 // one gate. A caller that ran half of it would be a second gate that could disagree with
 // the one the reviewer reads on the request page.
 func (s *Service) SubmitInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	id uuid.UUID, comment *string, expected int64,
+	id uuid.UUID, comment *string, expected int64, delegatedPermission ...string,
 ) (RequestView, error) {
-	return s.SubmitInTxHolding(ctx, tx, rc, id, comment, expected, nil)
+	return s.submitInTxHolding(ctx, tx, rc, id, comment, expected, nil, delegatedPermission, nil)
 }
 
 // SubmitInTxHolding is SubmitInTx for a caller that has already reserved part of what the
@@ -111,10 +111,30 @@ func (s *Service) SubmitInTx(ctx context.Context, tx pgx.Tx, rc identity.Request
 func (s *Service) SubmitInTxHolding(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 	id uuid.UUID, comment *string, expected int64, held map[uuid.UUID]benefitdomain.Quantity, bookingHold ...*BookingHold,
 ) (RequestView, error) {
+	return s.submitInTxHolding(ctx, tx, rc, id, comment, expected, held, nil, bookingHold...)
+}
+
+// SubmitInTxHoldingFor accepts the permission of the enclosing booking command.
+// The booking gateway must pass the permission it already checked at its boundary.
+func (s *Service) SubmitInTxHoldingFor(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	id uuid.UUID, comment *string, expected int64, held map[uuid.UUID]benefitdomain.Quantity,
+	delegatedPermissions []string, bookingHold ...*BookingHold,
+) (RequestView, error) {
+	return s.submitInTxHolding(ctx, tx, rc, id, comment, expected, held, delegatedPermissions, bookingHold...)
+}
+
+func (s *Service) submitInTxHolding(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	id uuid.UUID, comment *string, expected int64, held map[uuid.UUID]benefitdomain.Quantity,
+	delegatedPermission []string, bookingHold ...*BookingHold,
+) (RequestView, error) {
+	permissions := delegatedPermission
+	if len(permissions) == 0 {
+		permissions = []string{PermissionSubmit}
+	}
 	if err := domain.ValidateComment(comment); err != nil {
 		return RequestView{}, err
 	}
-	current, err := s.repo.LockRequest(ctx, tx, rc.TenantID, id, scopeOf(rc))
+	current, err := s.repo.LockRequest(ctx, tx, rc.TenantID, id, scopeOf(rc, permissions...))
 	if err != nil {
 		return RequestView{}, err
 	}
@@ -226,7 +246,7 @@ func (s *Service) SubmitInTxHolding(ctx context.Context, tx pgx.Tx, rc identity.
 			return RequestView{}, err
 		}
 	}
-	return s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc))
+	return s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc, permissions...))
 }
 
 // validateForSubmit is the first step of the gate: a version nobody could act on never

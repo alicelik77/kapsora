@@ -55,7 +55,15 @@ func (r *CredentialRepository) FindByUsername(ctx context.Context, username stri
 
 // FindByActorID looks up the account of an authenticated actor.
 func (r *CredentialRepository) FindByActorID(ctx context.Context, actorID uuid.UUID) (application.Account, error) {
-	row, err := sqlcgen.New(r.pool).FindAccountByActorID(ctx, actorID)
+	return findAccountByActorID(ctx, r.pool, actorID)
+}
+
+func (r *CredentialRepository) FindByActorIDTx(ctx context.Context, tx pgx.Tx, actorID uuid.UUID) (application.Account, error) {
+	return findAccountByActorID(ctx, tx, actorID)
+}
+
+func findAccountByActorID(ctx context.Context, db sqlcgen.DBTX, actorID uuid.UUID) (application.Account, error) {
+	row, err := sqlcgen.New(db).FindAccountByActorID(ctx, actorID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.Account{}, application.ErrAccountNotFound
 	}

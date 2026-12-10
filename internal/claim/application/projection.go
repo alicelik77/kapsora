@@ -48,6 +48,8 @@ func projectLine(rec LineRecord, p Projection) LineRecord {
 	rec.Description = nil
 	rec.DiagnosisID = nil
 	rec.MedicalReportID = nil
+	rec.DeviceItem = nil
+	rec.Surgery = nil
 	return rec
 }
 
@@ -69,7 +71,8 @@ func projectDecision(rec DecisionRecord, p Projection) DecisionRecord {
 
 // LineView is one line with the decision it carries, both already projected.
 type LineView struct {
-	Line LineRecord
+	Line            LineRecord
+	PricingEvidence *PricingEvidence
 	// Decision is nil while nobody has decided the line. The history is append-only in the
 	// database; this is its head.
 	Decision *DecisionRecord

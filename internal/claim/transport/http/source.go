@@ -53,7 +53,25 @@ func (h *Handler) GetCaseSource(w http.ResponseWriter, r *http.Request) {
 	}
 	out := kapsorav1.ClaimCaseSourceDetail{Source: sourceSummary(source.CaseSourceSummary), Lines: make([]kapsorav1.ClaimCaseSourceLine, 0, len(source.Lines))}
 	for _, line := range source.Lines {
-		out.Lines = append(out.Lines, kapsorav1.ClaimCaseSourceLine{ServiceDefinitionId: line.ServiceID, ServiceCode: line.Code, ServiceName: line.Name, UnitType: line.UnitType, Quantity: line.Quantity})
+		wire := kapsorav1.ClaimCaseSourceLine{ServiceDefinitionId: line.ServiceID, ServiceCode: line.Code, ServiceName: line.Name, UnitType: line.UnitType, Quantity: line.Quantity}
+		if e := line.StayBillingEvidence; e != nil {
+			wire.StayBillingEvidence = &kapsorav1.StayBillingEvidence{
+				StayBillableServiceId: e.StayBillableServiceID, ProfileId: e.ProfileID,
+				ProfileVersionNo: e.ProfileVersionNo, Basis: kapsorav1.StayBillingEvidenceBasis(e.Basis),
+				TenantZone: e.TenantZone, BillingQuantity: e.BillingQuantity,
+				EntitlementQuantity: e.EntitlementQuantity, AuthorizationId: e.AuthorizationID,
+				SourceRevision: int(e.SourceRevision), SourceHash: e.SourceHash,
+			}
+			if e.StartDate != nil {
+				d := dateOf(*e.StartDate)
+				wire.StayBillingEvidence.StartDate = &d
+			}
+			if e.EndDate != nil {
+				d := dateOf(*e.EndDate)
+				wire.StayBillingEvidence.EndDate = &d
+			}
+		}
+		out.Lines = append(out.Lines, wire)
 	}
 	w.Header().Set("ETag", etag(source.RowVersion))
 	writeJSON(w, http.StatusOK, out)
@@ -80,7 +98,7 @@ func (h *Handler) CreateFromCase(w http.ResponseWriter, r *http.Request) {
 	}
 	charges := make([]application.CaseCharge, 0, len(body.Lines))
 	for _, line := range body.Lines {
-		charges = append(charges, application.CaseCharge{ServiceID: line.ServiceDefinitionId, Quantity: line.Quantity, LineAmount: line.LineAmount})
+		charges = append(charges, application.CaseCharge{ServiceID: line.ServiceDefinitionId, Quantity: line.Quantity, LineAmount: line.LineAmount, MedicalReportID: line.MedicalReportId})
 	}
 	out, err := h.svc.CreateFromCase(r.Context(), rc, id, expected, charges)
 	if err != nil {

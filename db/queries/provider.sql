@@ -18,7 +18,7 @@ RETURNING id;
 
 -- name: GetProviderProfile :one
 SELECT p.id, p.tenant_organization_id, p.provider_type, p.status, p.network_tier,
-       p.contracted_from, p.contracted_to, p.notes, p.created_at, p.row_version,
+       p.contracted_from, p.contracted_to, p.notes, p.require_practitioner_diploma_number, p.created_at, p.row_version,
        o.display_name AS organization_name
   FROM provider.provider_profile p
   JOIN directory.tenant_organization t
@@ -33,7 +33,7 @@ SELECT p.id, p.tenant_organization_id, p.provider_type, p.status, p.network_tier
 -- Keyset pagination on (created_at DESC, id DESC); the caller asks for limit+1 rows to
 -- learn whether a next page exists.
 SELECT p.id, p.tenant_organization_id, p.provider_type, p.status, p.network_tier,
-       p.contracted_from, p.contracted_to, p.notes, p.created_at, p.row_version,
+       p.contracted_from, p.contracted_to, p.notes, p.require_practitioner_diploma_number, p.created_at, p.row_version,
        o.display_name AS organization_name
   FROM provider.provider_profile p
   JOIN directory.tenant_organization t
@@ -61,7 +61,8 @@ UPDATE provider.provider_profile
        network_tier = sqlc.narg('network_tier'),
        contracted_from = sqlc.narg('contracted_from'),
        contracted_to = sqlc.narg('contracted_to'),
-       notes = sqlc.narg('notes')
+       notes = sqlc.narg('notes'),
+       require_practitioner_diploma_number = sqlc.arg('require_practitioner_diploma_number')
  WHERE tenant_id = sqlc.arg('tenant_id')
    AND id = sqlc.arg('id')
    AND row_version = sqlc.arg('row_version')
@@ -242,18 +243,18 @@ SELECT l.id AS location_id, l.code AS location_code, l.name AS location_name,
 -- The registration number reaches the database only as an envelope and a tenant-salted
 -- blind index; the masked form is the only readable copy.
 INSERT INTO provider.practitioner (tenant_id, provider_profile_id, person_id, full_name, title,
-                                   branch_code, registration_authority, registration_number_cipher,
+                                   branch_code, diploma_number, registration_authority, registration_number_cipher,
                                    registration_number_hash, registration_number_masked,
                                    valid_from, valid_to)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('provider_profile_id'), sqlc.narg('person_id'),
-        sqlc.arg('full_name'), sqlc.narg('title'), sqlc.narg('branch_code'),
+        sqlc.arg('full_name'), sqlc.narg('title'), sqlc.narg('branch_code'), sqlc.narg('diploma_number'),
         sqlc.arg('registration_authority'), sqlc.arg('registration_number_cipher'),
         sqlc.arg('registration_number_hash'), sqlc.arg('registration_number_masked'),
         sqlc.narg('valid_from'), sqlc.narg('valid_to'))
 RETURNING id;
 
 -- name: GetPractitioner :one
-SELECT r.id, r.provider_profile_id, r.person_id, r.full_name, r.title, r.branch_code,
+SELECT r.id, r.provider_profile_id, r.person_id, r.full_name, r.title, r.branch_code, r.diploma_number,
        r.registration_authority, r.registration_number_masked, r.valid_from, r.valid_to,
        r.status, r.created_at, r.row_version
   FROM provider.practitioner r
@@ -264,7 +265,7 @@ SELECT r.id, r.provider_profile_id, r.person_id, r.full_name, r.title, r.branch_
         OR p.tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]));
 
 -- name: ListPractitioners :many
-SELECT r.id, r.provider_profile_id, r.person_id, r.full_name, r.title, r.branch_code,
+SELECT r.id, r.provider_profile_id, r.person_id, r.full_name, r.title, r.branch_code, r.diploma_number,
        r.registration_authority, r.registration_number_masked, r.valid_from, r.valid_to,
        r.status, r.created_at, r.row_version
   FROM provider.practitioner r
@@ -289,6 +290,7 @@ UPDATE provider.practitioner
        full_name = sqlc.arg('full_name'),
        title = sqlc.narg('title'),
        branch_code = sqlc.narg('branch_code'),
+       diploma_number = sqlc.narg('diploma_number'),
        valid_from = sqlc.narg('valid_from'),
        valid_to = sqlc.narg('valid_to'),
        status = sqlc.arg('status')

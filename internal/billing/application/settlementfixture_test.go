@@ -46,6 +46,12 @@ func (f *fixture) financeRC(actorID uuid.UUID) identity.RequestContext {
 			application.PermissionSettlementRecordPayment: {},
 			application.PermissionClaimFinancialReview:    {},
 		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:                    {{Type: "TENANT"}},
+			application.PermissionSettlementRead:          {{Type: "TENANT"}},
+			application.PermissionSettlementRecordPayment: {{Type: "TENANT"}},
+			application.PermissionClaimFinancialReview:    {{Type: "TENANT"}},
+		},
 	}
 }
 
@@ -63,6 +69,12 @@ func (f *fixture) approverRC(actorID uuid.UUID) identity.RequestContext {
 			application.PermissionSettlementApprove:       {},
 			application.PermissionSettlementRecordPayment: {},
 		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:                    {{Type: "TENANT"}},
+			application.PermissionSettlementRead:          {{Type: "TENANT"}},
+			application.PermissionSettlementApprove:       {{Type: "TENANT"}},
+			application.PermissionSettlementRecordPayment: {{Type: "TENANT"}},
+		},
 	}
 }
 
@@ -73,9 +85,14 @@ func (f *fixture) memberRC() identity.RequestContext {
 	return identity.RequestContext{
 		TenantID: f.tenant, MembershipID: uuid.New(),
 		Principal: identity.Principal{ActorID: f.actor},
+		PersonID:  uuid.NullUUID{UUID: f.person, Valid: true},
 		Permissions: map[string]struct{}{
 			application.PermissionServiceRequestRead:   {},
 			application.PermissionServiceRequestCreate: {},
+		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionServiceRequestRead:   {{Type: identity.ScopePerson, ID: uuid.NullUUID{UUID: f.person, Valid: true}}},
+			application.PermissionServiceRequestCreate: {{Type: identity.ScopePerson, ID: uuid.NullUUID{UUID: f.person, Valid: true}}},
 		},
 		Scopes: []identity.Scope{{
 			Type: identity.ScopePerson,
@@ -298,12 +315,12 @@ func (f *fixture) receipt(t *testing.T) uuid.UUID {
 	defer cancel()
 	var id uuid.UUID
 	if err := f.h.Admin.QueryRow(ctx, `
-		INSERT INTO document.object (tenant_id, owner_tenant_organization_id, object_key,
+		INSERT INTO document.object (tenant_id, owner_person_id, object_key,
 		                             original_filename, content_type, byte_size, sha256,
 		                             bucket, scan_status, uploaded_at)
 		VALUES ($1, $2, $3::text, 'fis.pdf', 'application/pdf', 512, sha256($3::text::bytea),
 		        'secure', 'CLEAN', clock_timestamp()) RETURNING id`,
-		f.tenant, f.provider, "receipts/"+uuid.NewString()).Scan(&id); err != nil {
+		f.tenant, f.person, "receipts/"+uuid.NewString()).Scan(&id); err != nil {
 		t.Fatalf("seed receipt: %v", err)
 	}
 	return id

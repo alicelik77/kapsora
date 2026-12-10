@@ -106,6 +106,30 @@ func (ReportRepository) LockReport(ctx context.Context, tx pgx.Tx, tenantID, id 
 	return reportOf(lockedReportRow(row)), nil
 }
 
+// ListReportCreators returns creators of reports visible in the caller's provider scope.
+func (ReportRepository) ListReportCreators(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, scope application.Scope) ([]application.ReportCreator, error) {
+	rows, err := tx.Query(ctx, `SELECT DISTINCT a.id, a.display_name
+		FROM health.medical_report r JOIN iam.actor a ON a.id=r.created_by
+		WHERE r.tenant_id=$1 AND ($2::uuid[] IS NULL OR r.issuing_provider_organization_id=ANY($2::uuid[]))
+		ORDER BY a.display_name, a.id`, tenantID, scope.OrganizationIDs)
+	if err != nil {
+		return nil, fmt.Errorf("health: list report creators: %w", err)
+	}
+	defer rows.Close()
+	out := make([]application.ReportCreator, 0)
+	for rows.Next() {
+		var item application.ReportCreator
+		if err := rows.Scan(&item.ID, &item.DisplayName); err != nil {
+			return nil, fmt.Errorf("health: scan report creator: %w", err)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("health: report creator rows: %w", err)
+	}
+	return out, nil
+}
+
 // ListReports implements application.ReportRepository.
 func (ReportRepository) ListReports(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	q application.ReportQuery,
@@ -115,10 +139,22 @@ func (ReportRepository) ListReports(ctx context.Context, tx pgx.Tx, tenantID uui
 		PersonID: optUUID(q.PersonID), CaseID: optUUID(q.CaseID),
 		RootReportID: optUUID(q.RootReportID), ProviderOrganizationID: optUUID(q.ProviderOrganizationID),
 		Status: optionalString(q.Status), ReportType: optionalString(q.ReportType),
-		PageSize: pageSize(q.PageSize),
+		ClinicalTenant: q.ClinicalTypeScope.Tenant, ClinicalScopeIds: q.ClinicalTypeScope.OrganizationIDs,
+		ClinicalPersonID: optUUID(q.ClinicalTypeScope.PersonID),
+		SensitivePurpose: q.SensitiveTypePurpose,
+		SensitiveTenant:  q.SensitiveTypeScope.Tenant, SensitiveScopeIds: q.SensitiveTypeScope.OrganizationIDs,
+		SensitivePersonID: optUUID(q.SensitiveTypeScope.PersonID),
+		PageSize:          pageSize(q.PageSize),
+		CreatorID:         optUUID(q.CreatorID),
 	}
 	if q.ValidOn != nil {
 		params.ValidOn = date(*q.ValidOn)
+	}
+	if q.CreatedFrom != nil {
+		params.CreatedFrom = date(*q.CreatedFrom)
+	}
+	if q.CreatedTo != nil {
+		params.CreatedTo = date(*q.CreatedTo)
 	}
 	if q.After != nil {
 		at := q.After.CreatedAt

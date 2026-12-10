@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -134,10 +135,34 @@ type recordingStore struct {
 
 	mu     sync.Mutex
 	writes []string
+	owned  map[objectLocation]struct{}
 }
 
+type objectLocation struct{ bucket, key string }
+
 func newRecordingStore(inner objectstore.Store, secureBucket string) *recordingStore {
-	return &recordingStore{Store: inner, secureBucket: secureBucket}
+	return &recordingStore{Store: inner, secureBucket: secureBucket,
+		owned: make(map[objectLocation]struct{})}
+}
+
+// claim refuses to use an existing shared-bucket object. A presigned upload is tracked
+// before the client can use its URL, even if no database row is later committed.
+func (r *recordingStore) claim(ctx context.Context, bucket, key string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	location := objectLocation{bucket, key}
+	if _, ok := r.owned[location]; ok {
+		return nil
+	}
+	exists, err := r.Exists(ctx, bucket, key)
+	if err != nil {
+		return fmt.Errorf("check fixture object destination: %w", err)
+	}
+	if exists {
+		return fmt.Errorf("fixture object destination already exists in %s", bucket)
+	}
+	r.owned[location] = struct{}{}
+	return nil
 }
 
 func (r *recordingStore) note(bucket, op, key string) {
@@ -163,13 +188,119 @@ func (r *recordingStore) reset() {
 }
 
 func (r *recordingStore) Copy(ctx context.Context, srcBucket, srcKey, dstBucket, dstKey string) error {
+	if err := r.claim(ctx, dstBucket, dstKey); err != nil {
+		return err
+	}
 	r.note(dstBucket, "copy", dstKey)
 	return r.Store.Copy(ctx, srcBucket, srcKey, dstBucket, dstKey)
 }
 
 func (r *recordingStore) PresignPut(ctx context.Context, bucket, key string, c objectstore.PutConstraint) (objectstore.PresignedURL, error) {
+	if err := r.claim(ctx, bucket, key); err != nil {
+		return objectstore.PresignedURL{}, err
+	}
 	r.note(bucket, "presign-put", key)
 	return r.Store.PresignPut(ctx, bucket, key, c)
+}
+
+func (r *recordingStore) Write(ctx context.Context, bucket, key string, body []byte, contentType string) error {
+	if err := r.claim(ctx, bucket, key); err != nil {
+		return err
+	}
+	r.note(bucket, "write", key)
+	return r.Store.Write(ctx, bucket, key, body, contentType)
+}
+
+// cleanupOwned removes only destinations claimed by this fixture, including original
+// upload keys that a deduplicated row later replaced with a canonical key.
+func (r *recordingStore) cleanupOwned(ctx context.Context) (int, error) {
+	r.mu.Lock()
+	locations := make([]objectLocation, 0, len(r.owned))
+	for location := range r.owned {
+		locations = append(locations, location)
+	}
+	r.mu.Unlock()
+	sort.Slice(locations, func(i, j int) bool {
+		if locations[i].bucket != locations[j].bucket {
+			return locations[i].bucket < locations[j].bucket
+		}
+		return locations[i].key < locations[j].key
+	})
+	var problems []error
+	for _, location := range locations {
+		if err := r.Remove(ctx, location.bucket, location.key); err != nil {
+			problems = append(problems, fmt.Errorf("remove fixture object from %s: %w", location.bucket, err))
+			continue
+		}
+		exists, err := r.Exists(ctx, location.bucket, location.key)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("verify fixture object removal from %s: %w", location.bucket, err))
+		} else if exists {
+			problems = append(problems, fmt.Errorf("fixture object remains in %s after removal", location.bucket))
+		}
+	}
+	return len(locations), errors.Join(problems...)
+}
+
+func TestRecordingStoreCleanupOwnsExactKeys(t *testing.T) {
+	ctx := t.Context()
+	inner := objectstore.NewMemory()
+	inner.Put("quarantine", "unrelated", []byte("keep"))
+	inner.Put("secure", "unrelated", []byte("keep"))
+	r := newRecordingStore(inner, "secure")
+	if _, err := r.PresignPut(ctx, "quarantine", "unrelated", objectstore.PutConstraint{}); err == nil {
+		t.Fatal("fixture claimed a pre-existing shared object")
+	}
+	for _, key := range []string{"canonical-original", "alias-original"} {
+		if _, err := r.PresignPut(ctx, "quarantine", key, objectstore.PutConstraint{}); err != nil {
+			t.Fatalf("claim upload: %v", err)
+		}
+		inner.Put("quarantine", key, []byte("file"))
+	}
+	if err := r.Copy(ctx, "quarantine", "canonical-original", "secure", "canonical-original"); err != nil {
+		t.Fatalf("promote canonical: %v", err)
+	}
+	// The alias row may later name the canonical key. Its original upload key still
+	// belongs to this fixture and must be removed without consulting the row.
+	count, err := r.cleanupOwned(ctx)
+	if err != nil || count != 3 {
+		t.Fatalf("cleanup tracked %d destinations: %v", count, err)
+	}
+	for _, bucket := range []string{"quarantine", "secure"} {
+		for _, key := range []string{"canonical-original", "alias-original"} {
+			if exists, err := inner.Exists(ctx, bucket, key); err != nil || exists {
+				t.Fatalf("owned object remains in %s: exists=%t err=%v", bucket, exists, err)
+			}
+		}
+		if exists, err := inner.Exists(ctx, bucket, "unrelated"); err != nil || !exists {
+			t.Fatalf("unrelated object changed in %s: exists=%t err=%v", bucket, exists, err)
+		}
+	}
+}
+
+type failingRemoveStore struct{ objectstore.Store }
+
+func (f failingRemoveStore) Remove(context.Context, string, string) error {
+	return errors.New("injected removal failure")
+}
+
+type forbidPresignGetStore struct{ objectstore.Store }
+
+func (forbidPresignGetStore) PresignGet(context.Context, string, string, time.Duration) (objectstore.PresignedURL, error) {
+	return objectstore.PresignedURL{}, errors.New("secure download attempted to presign physical key")
+}
+
+func TestRecordingStoreCleanupSurfacesRemovalFailure(t *testing.T) {
+	inner := objectstore.NewMemory()
+	r := newRecordingStore(failingRemoveStore{inner}, "secure")
+	if _, err := r.PresignPut(t.Context(), "quarantine", "owned", objectstore.PutConstraint{}); err != nil {
+		t.Fatalf("claim upload: %v", err)
+	}
+	inner.Put("quarantine", "owned", []byte("file"))
+	count, err := r.cleanupOwned(t.Context())
+	if count != 1 || err == nil || !strings.Contains(err.Error(), "injected removal failure") {
+		t.Fatalf("cleanup failed to surface removal error: count=%d err=%v", count, err)
+	}
 }
 
 // fixture is one throw-away database, one object store and one scanner.
@@ -180,6 +311,7 @@ type fixture struct {
 	store    objectstore.Store
 	recorder *recordingStore
 	memory   *objectstore.Memory // non-nil only when MinIO was not reachable
+	local    bool
 	scanner  antivirus.Scanner
 	fake     *fakeScanner // non-nil unless the live daemon is in use
 
@@ -191,7 +323,7 @@ type fixture struct {
 
 	quarantine string
 	secure     string
-	// prefix keeps one test's keys apart from another's in the shared local buckets.
+	// prefix is used only for the MinIO readiness probe; service keys use the fixture tenant.
 	prefix string
 }
 
@@ -214,6 +346,9 @@ func newLiveFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := newBase(t)
 	if f.memory != nil {
+		if os.Getenv("KAPSORA_TEST_REQUIRE_LIVE_DOCUMENT_SERVICES") == "1" {
+			t.Fatal("live document services required: MinIO is unavailable")
+		}
 		t.Skip("MinIO is not answering (scripts/native/up.*); skipping the live pipeline test")
 	}
 	scanner, err := antivirus.NewClamd(antivirus.ClamdOptions{
@@ -223,6 +358,9 @@ func newLiveFixture(t *testing.T) *fixture {
 		t.Fatalf("new clamd client: %v", err)
 	}
 	if err := scanner.Ping(context.Background()); err != nil {
+		if os.Getenv("KAPSORA_TEST_REQUIRE_LIVE_DOCUMENT_SERVICES") == "1" {
+			t.Fatalf("live document services required: clamd is unavailable: %v", err)
+		}
 		t.Skipf("clamd is not answering (scripts/native/up.*): %v", err)
 	}
 	f.scanner = scanner
@@ -259,6 +397,9 @@ func newBase(t *testing.T) *fixture {
 		}
 	}
 	if f.store == nil {
+		if os.Getenv("KAPSORA_TEST_REQUIRE_LIVE_DOCUMENT_SERVICES") == "1" {
+			t.Fatal("live document services required: MinIO is unavailable")
+		}
 		f.memory = objectstore.NewMemory()
 		f.store = f.memory
 	}
@@ -280,6 +421,7 @@ func (f *fixture) build(t *testing.T) {
 		Audit: auditpg.New(), Cursors: cursors,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Storage: application.Storage{
+			Local: f.local, MaxUploadBytes: 25 << 20,
 			QuarantineBucket: f.quarantine, SecureBucket: f.secure,
 			UploadTTL: 15 * time.Minute, DownloadTTL: 5 * time.Minute,
 			EncryptionKeyRef: "objectstore:test",
@@ -297,30 +439,29 @@ func (f *fixture) build(t *testing.T) {
 	f.other = f.h.CreateTenantOrganization(f.tenant, "Sağlayıcı B", "PROVIDER")
 
 	// Whatever this test leaves in the shared local buckets is its own to remove.
-	t.Cleanup(func() { f.cleanupObjects() })
+	t.Cleanup(func() { f.cleanupObjects(t) })
 }
 
-// cleanupObjects removes every key this fixture may have created from both buckets. The
-// local MinIO is shared with the developer's own data, so a test tidies up after itself.
-func (f *fixture) cleanupObjects() {
+// cleanupObjects checks that every destination the fixture claimed is now absent.
+func (f *fixture) cleanupObjects(t *testing.T) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	rows, err := f.pool.Query(ctx, `SELECT object_key FROM document.object`)
+	count, err := f.recorder.cleanupOwned(ctx)
+	storeMode, scannerMode := "MinIO", "clamd"
+	if f.memory != nil {
+		storeMode = "memory"
+	}
+	if f.fake != nil {
+		scannerMode = "fake"
+	}
 	if err != nil {
+		t.Errorf("document fixture cleanup failed: store=%s scanner=%s owned_keys=%d: %v",
+			storeMode, scannerMode, count, err)
 		return
 	}
-	defer rows.Close()
-	var keys []string
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err == nil {
-			keys = append(keys, key)
-		}
-	}
-	for _, key := range keys {
-		_ = f.store.Remove(ctx, f.quarantine, key)
-		_ = f.store.Remove(ctx, f.secure, key)
-	}
+	t.Logf("document fixture cleanup: store=%s scanner=%s owned_keys=%d absent=%d",
+		storeMode, scannerMode, count, count)
 }
 
 // rc is a tenant-wide caller holding every document permission.
@@ -334,20 +475,30 @@ func (f *fixture) rc(permissions ...string) identity.RequestContext {
 	for _, p := range permissions {
 		granted[p] = struct{}{}
 	}
+	permissionScopes := make(map[string][]identity.Scope, len(granted))
+	for permission := range granted {
+		permissionScopes[permission] = []identity.Scope{{Type: "TENANT"}}
+	}
 	return identity.RequestContext{
 		TenantID: f.tenant, MembershipID: f.membership,
-		Principal:   identity.Principal{ActorID: f.actor},
-		Permissions: granted,
+		Principal:        identity.Principal{ActorID: f.actor},
+		App:              identity.AppBackoffice,
+		Permissions:      granted,
+		PermissionScopes: permissionScopes,
 	}
 }
 
 // scopedRC is a provider-side caller bound to one organization.
 func (f *fixture) scopedRC(organizationID uuid.UUID) identity.RequestContext {
 	rc := f.rc()
+	rc.App = identity.AppProvider
 	rc.Scopes = []identity.Scope{{
 		Type: application.ScopeOrganization,
 		ID:   uuid.NullUUID{UUID: organizationID, Valid: true},
 	}}
+	for permission := range rc.PermissionScopes {
+		rc.PermissionScopes[permission] = append([]identity.Scope(nil), rc.Scopes...)
+	}
 	return rc
 }
 
@@ -671,13 +822,19 @@ func TestCleanFileGoesQuarantineToSecure(t *testing.T) {
 	if url.ExpiresAt.Before(time.Now()) {
 		t.Fatalf("the download url is already expired: %s", url.ExpiresAt)
 	}
-	if f.memory == nil {
-		// Against the real store the URL is fetchable, so the strongest possible
-		// assertion is available: the bytes that come back are the bytes that went in.
-		got := fetchURL(t, url)
-		if !bytes.Equal(got, body) {
-			t.Fatalf("downloaded %q, want %q", got, body)
-		}
+	if url.URL != "/api/v1/documents/"+doc.Object.ID.String()+"/bytes" {
+		t.Fatal("download ticket did not name the logical byte route")
+	}
+	stream, _, err := f.svc.OpenBytes(t.Context(), rc, doc.Object.ID, application.DownloadRequest{
+		PurposeCode: "CLAIM_REVIEW", ReasonText: "fatura kontrolÃ¼",
+	})
+	if err != nil {
+		t.Fatalf("open authenticated bytes: %v", err)
+	}
+	got, readErr := io.ReadAll(stream)
+	closeErr := stream.Close()
+	if readErr != nil || closeErr != nil || !bytes.Equal(got, body) {
+		t.Fatalf("download bytes mismatch: read=%v close=%v", readErr, closeErr)
 	}
 }
 
@@ -698,8 +855,8 @@ func TestFailedScanIsNotDownloadableAndARetryPromotesIt(t *testing.T) {
 	}
 
 	failed := f.fetch(t, doc.Object.ID)
-	if failed.ScanStatus != "FAILED" {
-		t.Fatalf("scan status = %s, want FAILED", failed.ScanStatus)
+	if failed.ScanStatus != "SCANNING" {
+		t.Fatalf("scan status = %s, want SCANNING (pending retry)", failed.ScanStatus)
 	}
 	if failed.Bucket != "quarantine" {
 		t.Fatalf("bucket = %s; a file nobody could scan must not leave quarantine", failed.Bucket)
@@ -812,6 +969,116 @@ func TestSameBytesTwiceProduceOneCleanObject(t *testing.T) {
 	// And it is still readable, through the canonical bytes.
 	if _, _, err := f.svc.Download(t.Context(), rc, second.Object.ID, application.DownloadRequest{}); err != nil {
 		t.Fatalf("download through the duplicate: %v", err)
+	}
+}
+
+func TestMemberFullByteDedupKeepsSeparateLogicalOwners(t *testing.T) {
+	f := newBase(t)
+	// Model an S3-configured service that refuses any direct secure GET signature.
+	// Its signed quarantine PUTs still pass through the underlying store.
+	f.store = forbidPresignGetStore{f.store}
+	f.fake = newFakeScanner()
+	f.scanner = f.fake
+	f.build(t)
+	personA, personB := uuid.New(), uuid.New()
+	for _, person := range []uuid.UUID{personA, personB} {
+		f.h.AdminExec(`INSERT INTO party.person (tenant_id, id, first_name, last_name, normalized_name)
+			VALUES ($1, $2, 'Document', 'Member', 'document member')`, f.tenant, person)
+	}
+	member := func(person uuid.UUID) identity.RequestContext {
+		rc := f.rc()
+		rc.App = identity.AppMember
+		rc.PersonID = uuid.NullUUID{UUID: person, Valid: true}
+		for permission := range rc.PermissionScopes {
+			rc.PermissionScopes[permission] = []identity.Scope{{Type: identity.ScopePerson,
+				ID: uuid.NullUUID{UUID: person, Valid: true}}}
+		}
+		return rc
+	}
+	a, b := member(personA), member(personB)
+	body := []byte("same complete bytes, separate logical member owners")
+	digest := sha256.Sum256(body)
+	digestHex := hex.EncodeToString(digest[:])
+	bDoc := f.upload(t, b, body, application.NewUploadInput{OriginalFilename: "b.pdf"})
+	if _, err := f.svc.ScanObject(t.Context(), f.tenant, bDoc.Object.ID); err != nil {
+		t.Fatalf("scan B: %v", err)
+	}
+
+	// Knowing only B's digest must behave like a miss to A.
+	reservation, err := f.svc.CreateUpload(t.Context(), a, application.NewUploadInput{
+		OriginalFilename: "a.pdf", ContentType: "application/pdf", Classification: "PERSONAL",
+		ByteSize: int64(len(body)), SHA256: digestHex,
+	})
+	if err != nil {
+		t.Fatalf("reserve A: %v", err)
+	}
+	if reservation.Upload == nil || reservation.Document.Object.ID == bDoc.Object.ID ||
+		reservation.Document.Object.OriginalFilename != "a.pdf" ||
+		reservation.Document.Object.DuplicateOfObjectID != nil {
+		t.Fatalf("foreign digest disclosed or reused B's logical object: %+v", reservation.Document)
+	}
+	aID := reservation.Document.Object.ID
+	f.putBytes(t, *reservation.Upload, reservation.Document.Object.ObjectKey, body)
+	if _, err := f.svc.CompleteUpload(t.Context(), a, aID, digestHex, int64(len(body))); err != nil {
+		t.Fatalf("complete A: %v", err)
+	}
+	if report, err := f.svc.ScanObject(t.Context(), f.tenant, aID); err != nil || !report.Deduplicated {
+		t.Fatalf("scan A dedup: %+v, %v", report, err)
+	}
+	assertOneCanonical(t, f, digest[:], 2)
+	storedA := f.fetch(t, aID)
+	if storedA.OwnerPersonID == nil || *storedA.OwnerPersonID != personA ||
+		storedA.DuplicateOfObjectID == nil || *storedA.DuplicateOfObjectID != bDoc.Object.ID {
+		t.Fatalf("A logical owner or canonical pointer changed: %+v", storedA)
+	}
+	visibleA, err := f.svc.GetDocument(t.Context(), a, aID)
+	if err != nil || visibleA.Object.DuplicateOfObjectID != nil || visibleA.Object.OriginalFilename != "a.pdf" {
+		t.Fatalf("A projection disclosed canonical metadata: %+v, %v", visibleA, err)
+	}
+	if _, err := f.svc.GetDocument(t.Context(), a, bDoc.Object.ID); !errors.Is(err, application.ErrObjectNotFound) {
+		t.Fatalf("A read of B logical object: %v", err)
+	}
+	if history, err := f.svc.ScanHistory(t.Context(), a, aID); err != nil || len(history) == 0 {
+		t.Fatalf("A cannot read its own scan history: %v", err)
+	}
+	if _, err := f.svc.ScanHistory(t.Context(), a, bDoc.Object.ID); !errors.Is(err, application.ErrObjectNotFound) {
+		t.Fatalf("A read of B scan history: %v", err)
+	}
+	if _, err := f.svc.GetDocument(t.Context(), b, aID); !errors.Is(err, application.ErrObjectNotFound) {
+		t.Fatalf("B read of A logical object: %v", err)
+	}
+	ticketA, _, err := f.svc.Download(t.Context(), a, aID, application.DownloadRequest{})
+	if err != nil {
+		t.Fatalf("A download through canonical bytes: %v", err)
+	}
+	ticketB, _, err := f.svc.Download(t.Context(), b, bDoc.Object.ID, application.DownloadRequest{})
+	if err != nil {
+		t.Fatalf("B download through canonical bytes: %v", err)
+	}
+	if ticketA.URL != "/api/v1/documents/"+aID.String()+"/bytes" ||
+		ticketB.URL != "/api/v1/documents/"+bDoc.Object.ID.String()+"/bytes" ||
+		strings.Contains(ticketA.URL, storedA.ObjectKey) || strings.Contains(ticketA.URL, bDoc.Object.ID.String()) {
+		t.Fatal("download ticket disclosed a physical or foreign document identity")
+	}
+	for _, pair := range []struct {
+		rc identity.RequestContext
+		id uuid.UUID
+	}{{a, aID}, {b, bDoc.Object.ID}} {
+		stream, _, openErr := f.svc.OpenBytes(t.Context(), pair.rc, pair.id, application.DownloadRequest{})
+		if openErr != nil {
+			t.Fatalf("open logical document bytes: %v", openErr)
+		}
+		got, readErr := io.ReadAll(stream)
+		closeErr := stream.Close()
+		if readErr != nil || closeErr != nil || !bytes.Equal(got, body) {
+			t.Fatalf("logical document bytes mismatch: read=%v close=%v", readErr, closeErr)
+		}
+	}
+	if stream, _, err := f.svc.OpenBytes(t.Context(), a, bDoc.Object.ID, application.DownloadRequest{}); !errors.Is(err, application.ErrObjectNotFound) {
+		if stream != nil {
+			_ = stream.Close()
+		}
+		t.Fatalf("foreign logical bytes: %v", err)
 	}
 }
 
@@ -1065,18 +1332,16 @@ func TestProviderScopeHidesAnotherProvidersDocuments(t *testing.T) {
 		t.Fatalf("download across the provider boundary = %v, want ErrObjectNotFound", err)
 	}
 
-	// A grant naming no organization restricts to nothing rather than to everything.
+	// A grant naming no organization has no valid operation provenance.
 	empty := f.rc()
+	empty.App = identity.AppProvider
 	empty.Scopes = []identity.Scope{{Type: application.ScopeOrganization}}
-	if _, err := f.svc.GetDocument(t.Context(), empty, doc.Object.ID); !errors.Is(err, application.ErrObjectNotFound) {
-		t.Fatalf("get with an empty grant = %v, want ErrObjectNotFound", err)
+	empty.PermissionScopes[application.PermissionRead] = append([]identity.Scope(nil), empty.Scopes...)
+	if _, err := f.svc.GetDocument(t.Context(), empty, doc.Object.ID); !errors.Is(err, identity.ErrPermissionDenied) {
+		t.Fatalf("get with an empty grant = %v, want permission refusal", err)
 	}
-	page, err := f.svc.ListDocuments(t.Context(), empty, application.Filter{})
-	if err != nil {
-		t.Fatalf("list with an empty grant: %v", err)
-	}
-	if len(page.Items) != 0 {
-		t.Fatalf("an empty grant listed %d documents", len(page.Items))
+	if _, err := f.svc.ListDocuments(t.Context(), empty, application.Filter{}); !errors.Is(err, identity.ErrPermissionDenied) {
+		t.Fatalf("list with an empty grant = %v, want permission refusal", err)
 	}
 	// The tenant-wide caller sees it.
 	if _, err := f.svc.GetDocument(t.Context(), f.rc(), doc.Object.ID); err != nil {
@@ -1174,26 +1439,4 @@ func TestScanRefusesWithoutAScanner(t *testing.T) {
 	if f.fetch(t, doc.Object.ID).ScanStatus != "SCANNING" {
 		t.Fatal("a document was moved out of SCANNING by a process with no scanner")
 	}
-}
-
-func fetchURL(t *testing.T, url objectstore.PresignedURL) []byte {
-	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), url.Method, url.URL, nil)
-	if err != nil {
-		t.Fatalf("build download request: %v", err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("download: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		t.Fatalf("download status = %d: %s", resp.StatusCode, detail)
-	}
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read download: %v", err)
-	}
-	return body
 }

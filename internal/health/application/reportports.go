@@ -87,6 +87,9 @@ type ReportRecord struct {
 	// applied: "Rapor türü: ONKOLOJI_TEDAVI" is a diagnosis anybody can read off a list.
 	ReportType                    string
 	ReportSubtype                 *string
+	ExternalReportNumber          *string
+	PreparationType               *string
+	SpecialtyDetails              *SpecialtyDetails
 	IssuingPractitionerID         *uuid.UUID
 	IssuingProviderOrganizationID *uuid.UUID
 	IssuedAt                      time.Time
@@ -220,7 +223,12 @@ type NewReportUsageRow struct {
 
 // ReportQuery is the repository-level report filter.
 type ReportQuery struct {
-	Scope                  Scope
+	Scope Scope
+	// These independent scopes apply only when ReportType is nonempty. They describe
+	// the clinical projection the request can earn for each stored report identity.
+	ClinicalTypeScope      ReportTypeScope
+	SensitiveTypeScope     ReportTypeScope
+	SensitiveTypePurpose   bool
 	PersonID               *uuid.UUID
 	CaseID                 *uuid.UUID
 	RootReportID           *uuid.UUID
@@ -228,6 +236,9 @@ type ReportQuery struct {
 	Status                 string
 	ReportType             string
 	ValidOn                *time.Time
+	CreatedFrom            *time.Time
+	CreatedTo              *time.Time
+	CreatorID              *uuid.UUID
 	After                  *httpx.Cursor
 	PageSize               int
 }
@@ -287,6 +298,7 @@ type ReportRepository interface {
 	CountReportServices(ctx context.Context, tx pgx.Tx, tenantID, reportID uuid.UUID) (int, error)
 
 	ListReportDocuments(ctx context.Context, tx pgx.Tx, tenantID, reportID uuid.UUID) ([]ReportDocumentRecord, error)
+	ReportDocumentProtectionIDs(ctx context.Context, tx pgx.Tx, tenantID, objectID uuid.UUID) ([]uuid.UUID, error)
 	// CountCleanReportDocuments is the submit gate's second half: how many linked documents
 	// of the report's own type the scanner has cleared.
 	CountCleanReportDocuments(ctx context.Context, tx pgx.Tx, tenantID, reportID uuid.UUID, reportType string) (int, error)
@@ -370,6 +382,7 @@ type Coverage struct {
 // wall.
 type WorkItemPort interface {
 	Raise(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in RaiseWorkItem) error
+	Complete(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, aggregateType string, aggregateID uuid.UUID, outcomeCode string, actorID *uuid.UUID) error
 }
 
 // RaiseWorkItem is one piece of work.
@@ -388,3 +401,8 @@ type NoWorkItems struct{}
 
 // Raise implements WorkItemPort.
 func (NoWorkItems) Raise(context.Context, pgx.Tx, uuid.UUID, RaiseWorkItem) error { return nil }
+
+// Complete implements WorkItemPort.
+func (NoWorkItems) Complete(context.Context, pgx.Tx, uuid.UUID, string, uuid.UUID, string, *uuid.UUID) error {
+	return nil
+}

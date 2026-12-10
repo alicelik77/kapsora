@@ -28,6 +28,7 @@ import (
 
 	"github.com/celikbros/kapsora/internal/billing/application"
 	"github.com/celikbros/kapsora/internal/billing/domain"
+	policyapp "github.com/celikbros/kapsora/internal/healthfinancepolicy/application"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
 )
@@ -57,11 +58,12 @@ type Denier interface {
 // of them: a submit replayed by a flaky network must move one invoice and publish one event,
 // and a cancel replayed must release one set of claims. An invoice is money.
 type Middlewares struct {
-	CreateInvoice  func(http.Handler) http.Handler
-	PatchInvoice   func(http.Handler) http.Handler
-	PutAllocations func(http.Handler) http.Handler
-	SubmitInvoice  func(http.Handler) http.Handler
-	CancelInvoice  func(http.Handler) http.Handler
+	CreateInvoice       func(http.Handler) http.Handler
+	PatchInvoice        func(http.Handler) http.Handler
+	PutAllocations      func(http.Handler) http.Handler
+	SubmitInvoice       func(http.Handler) http.Handler
+	CancelInvoice       func(http.Handler) http.Handler
+	PutElectronicNumber func(http.Handler) http.Handler
 }
 
 // Handler serves the invoice operations.
@@ -82,13 +84,18 @@ func NewHandler(svc *application.Service, deny Denier, logger *slog.Logger) *Han
 // Routes mounts everything below /invoices.
 func (h *Handler) Routes(r chi.Router, mw Middlewares) {
 	r.Get("/", h.ListInvoices)
+	r.Get("/creators", h.ListInvoiceCreators)
 	r.With(wrap(mw.CreateInvoice)).Post("/", h.CreateInvoice)
+	r.Get("/payer-options", h.ListInvoicePayerOptions)
 	r.Get("/{invoiceId}", h.GetInvoice)
 	r.With(wrap(mw.PatchInvoice)).Patch("/{invoiceId}", h.PatchInvoiceDraft)
 	r.With(wrap(mw.PutAllocations)).Put("/{invoiceId}/allocations", h.PutInvoiceAllocations)
 	r.With(wrap(mw.SubmitInvoice)).Post("/{invoiceId}/submit", h.SubmitInvoice)
 	r.With(wrap(mw.CancelInvoice)).Post("/{invoiceId}/cancel", h.CancelInvoice)
 	r.Get("/{invoiceId}/versions", h.ListInvoiceVersions)
+	r.Get("/{invoiceId}/electronic-number", h.GetElectronicNumber)
+	r.With(wrap(mw.PutElectronicNumber)).Put("/{invoiceId}/electronic-number", h.PutElectronicNumber)
+	r.Get("/{invoiceId}/summary.pdf", h.PrintInvoiceSummary)
 }
 
 func wrap(mw func(http.Handler) http.Handler) func(http.Handler) http.Handler {
@@ -114,6 +121,11 @@ func (h *Handler) require(w http.ResponseWriter, r *http.Request, permission str
 // carry extension members rather than prose, because the fact is what makes them actionable:
 // a mismatch carries both figures and the difference, and a refused allocation names the claim.
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, policyapp.ErrFinanceConfiguration) {
+		problem(w, r, http.StatusConflict, "finance/policy-configuration-invalid",
+			"FINANCE_POLICY_CONFIGURATION_INVALID", "Finans politikasi uygulanamiyor", "")
+		return
+	}
 	// A reviewer deciding their own refund: a 403, audited like any other denial.
 	if errors.Is(err, identity.ErrOwnFile) {
 		h.deny.Deny(w, r, err, "claim.financial.review")
@@ -138,15 +150,44 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		writeAllocationError(w, r, allocationErr)
 	case errors.As(err, &mismatch):
 		writeMismatch(w, r, mismatch)
+	case errors.Is(err, identity.ErrStepUpRequired):
+		h.deny.Deny(w, r, err, "provider.manage")
+	case errors.Is(err, identity.ErrPermissionDenied):
+		permission := application.PermissionManage
+		if strings.Contains(r.URL.Path, "/reimbursements") {
+			permission = application.PermissionServiceRequestCreate
+		}
+		h.deny.Deny(w, r, err, permission)
+	case errors.Is(err, policyapp.ErrInvoiceConfiguration):
+		problem(w, r, http.StatusConflict, "invoices/policy-configuration-invalid",
+			"INVOICE_POLICY_CONFIGURATION_INVALID", "Fatura politikasi uygulanamiyor", "")
 	case errors.Is(err, application.ErrInvoiceNotFound):
 		problem(w, r, http.StatusNotFound, "invoices/not-found", "INVOICE_NOT_FOUND",
 			"Fatura bulunamadı", "")
+	case errors.Is(err, application.ErrElectronicNumberMissing), errors.Is(err, application.ErrElectronicCapabilityNotFound):
+		problem(w, r, http.StatusNotFound, "invoices/electronic-number-not-found", "ELECTRONIC_NUMBER_NOT_FOUND", "Elektronik fatura numarası bulunamadı", "")
+	case errors.Is(err, application.ErrElectronicProviderProfileNotFound):
+		problem(w, r, http.StatusNotFound, "providers/not-found", "PROVIDER_NOT_FOUND", "Sağlayıcı bulunamadı", "")
+	case errors.Is(err, application.ErrElectronicCapabilityRequired):
+		problem(w, r, http.StatusConflict, "invoices/electronic-capability-required", "ELECTRONIC_CAPABILITY_REQUIRED", "Sağlayıcının elektronik fatura yeteneği etkin değil", "")
+	case errors.Is(err, application.ErrElectronicNumberLocked):
+		problem(w, r, http.StatusConflict, "invoices/electronic-number-locked", "ELECTRONIC_NUMBER_LOCKED", "Bu durumda elektronik numara değiştirilemez", "")
+	case errors.Is(err, application.ErrElectronicNumberTaken):
+		problem(w, r, http.StatusConflict, "invoices/electronic-number-taken", "ELECTRONIC_NUMBER_TAKEN", "Elektronik numara kullanılıyor", "")
+	case errors.Is(err, application.ErrElectronicCapabilityStale):
+		problem(w, r, http.StatusPreconditionFailed, "invoices/electronic-capability-stale", "ETAG_MISMATCH", "Yetenek sürümü değişti", "")
+	case errors.Is(err, application.ErrElectronicCapabilityChecker):
+		problem(w, r, http.StatusConflict, "invoices/electronic-capability-checker", "CHECKER_REQUIRED", "Yetenek ikinci kişi tarafından etkinleştirilmeli", "")
 	case errors.Is(err, application.ErrInvoiceFrozen):
 		// 409 rather than 403: the caller is allowed to manage invoices, and this one has
 		// simply stopped being writable.
 		problem(w, r, http.StatusConflict, "invoices/frozen", "INVOICE_FROZEN",
 			"Gönderilmiş fatura değiştirilemez",
 			"Düzeltme için faturayı iptal edin ya da iade edilmesini isteyip yerine yeni fatura açın.")
+	case errors.Is(err, application.ErrAllocationLegalHold):
+		problem(w, r, http.StatusConflict, "invoices/allocation-legal-hold",
+			"INVOICE_ALLOCATION_LEGAL_HOLD", "Fatura tahsisi hukuki saklama altinda",
+			"Hukuki saklama kaldirilmadan bu tahsis degistirilemez.")
 	case errors.Is(err, application.ErrTransitionInvalid):
 		problem(w, r, http.StatusConflict, "invoices/transition-invalid",
 			"INVOICE_TRANSITION_INVALID", "Fatura bu durumda bu işleme uygun değil", "")
@@ -157,7 +198,7 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	case errors.Is(err, application.ErrNotSupersedable):
 		problem(w, r, http.StatusConflict, "invoices/not-supersedable",
 			"INVOICE_NOT_SUPERSEDABLE", "Bu fatura düzeltilebilir durumda değil",
-			"Yalnızca iade edilmiş ya da reddedilmiş bir fatura yeni faturayla düzeltilir.")
+			"Yalnızca iade edilmiş bir fatura yeni faturayla düzeltilir.")
 	case errors.Is(err, application.ErrImageRequired):
 		problem(w, r, http.StatusConflict, "invoices/image-required", "INVOICE_IMAGE_REQUIRED",
 			"Fatura görüntüsü gerekli",
@@ -175,8 +216,8 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 			"INVOICE_PROVIDER_UNKNOWN", "Bu kurum tenant'ın sağlayıcısı değil", "")
 	case errors.Is(err, application.ErrDocumentUnusable):
 		problem(w, r, http.StatusUnprocessableEntity, "invoices/document-unusable",
-			"INVOICE_DOCUMENT_UNUSABLE", "Fatura görüntüsü kullanılabilir değil",
-			"Belge bu tenant'a ait, taranmış ve temiz çıkmış olmalı.")
+			"INVOICE_DOCUMENT_UNUSABLE", "Fatura belgesi kullanılamıyor",
+			"Belge temiz ve erişim yetkinizin kapsamı içinde olmalı.")
 	case errors.Is(err, application.ErrProviderScope):
 		problem(w, r, http.StatusForbidden, "invoices/provider-scope", "INVOICE_PROVIDER_SCOPE",
 			"Bu sağlayıcı adına işlem yapamazsınız", "")

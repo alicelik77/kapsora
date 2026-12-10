@@ -69,6 +69,7 @@ func NewHandler(svc *application.Service, deny Denier, logger *slog.Logger) *Han
 func (h *Handler) ProgramRoutes(r chi.Router, mw Middlewares) {
 	r.Get("/", h.ListPrograms)
 	r.With(wrap(mw.CreateProgram)).Post("/", h.CreateProgram)
+	r.Get("/types", h.ListProgramTypes)
 	r.Get("/{programId}", h.GetProgram)
 	r.Patch("/{programId}", h.UpdateProgram)
 	r.Get("/{programId}/plans", h.ListPlans)

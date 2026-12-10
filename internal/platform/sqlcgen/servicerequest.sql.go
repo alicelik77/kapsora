@@ -59,11 +59,10 @@ type CreateServiceRequestRow struct {
 // reason columns the transition owes. A generic "set the status to whatever was sent" is
 // exactly the statement this package exists to not have.
 //
-// The second is the provider boundary. `scope_ids` is a nullable uuid[]: NULL means the
-// caller is tenant-wide, a non-null array binds it to those organizations. It is applied
-// in every read of a request, including the single-row ones, so a provider asking for
-// another provider's request finds no row and is answered 404 rather than 403 — that such
-// a request exists at all is somebody else's business.
+// The second is the operation boundary. Each request read takes the union of tenant,
+// provider and trusted person branches from that operation's grants, plus a mandatory
+// member-person cap. The zero scope denies; no nullable argument means tenant-wide.
+// It is applied before child loads and pagination so a foreign row answers 404.
 //
 // Quantities and amounts are read as `::text` and written as `::text::numeric`, so an
 // exact decimal never passes through a float in either direction (handbook section 3).
@@ -259,14 +258,20 @@ SELECT r.id, r.request_reference, r.request_type, r.person_id, r.program_id, r.e
   LEFT JOIN directory.organization o ON o.id = po.organization_id
  WHERE r.tenant_id = $1
    AND r.id = $2
-   AND ($3::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY($3::uuid[]))
+   AND ($3::boolean
+        OR r.provider_tenant_organization_id = ANY($4::uuid[])
+        OR r.person_id = $5::uuid)
+   AND ($6::uuid IS NULL
+        OR r.person_id = $6::uuid)
 `
 
 type GetServiceRequestParams struct {
-	TenantID uuid.UUID
-	ID       uuid.UUID
-	ScopeIds []uuid.UUID
+	TenantID        uuid.UUID
+	ID              uuid.UUID
+	AllowTenant     bool
+	ScopeIds        []uuid.UUID
+	AllowedPersonID uuid.NullUUID
+	MemberPersonID  uuid.NullUUID
 }
 
 type GetServiceRequestRow struct {
@@ -299,7 +304,14 @@ type GetServiceRequestRow struct {
 }
 
 func (q *Queries) GetServiceRequest(ctx context.Context, arg GetServiceRequestParams) (GetServiceRequestRow, error) {
-	row := q.db.QueryRow(ctx, getServiceRequest, arg.TenantID, arg.ID, arg.ScopeIds)
+	row := q.db.QueryRow(ctx, getServiceRequest,
+		arg.TenantID,
+		arg.ID,
+		arg.AllowTenant,
+		arg.ScopeIds,
+		arg.AllowedPersonID,
+		arg.MemberPersonID,
+	)
 	var i GetServiceRequestRow
 	err := row.Scan(
 		&i.ID,
@@ -544,6 +556,66 @@ func (q *Queries) ListPublishedRuleSetVersionsForPurposes(ctx context.Context, a
 			&i.VersionNo,
 			&i.InputSchema,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServiceRequestCreators = `-- name: ListServiceRequestCreators :many
+SELECT DISTINCT a.id AS actor_id, a.display_name
+  FROM service.service_request r JOIN iam.actor a ON a.id=r.created_by
+ WHERE r.tenant_id=$1
+   AND ($2::boolean
+        OR r.provider_tenant_organization_id=ANY($3::uuid[])
+        OR r.person_id=$4::uuid)
+   AND ($5::uuid IS NULL OR r.person_id=$5::uuid)
+   AND ($6::text='' OR a.id::text=$6::text
+        OR strpos(lower(a.display_name),lower($6::text))>0)
+ ORDER BY a.display_name,a.id
+ OFFSET $7::int LIMIT $8::int
+`
+
+type ListServiceRequestCreatorsParams struct {
+	TenantID        uuid.UUID
+	AllowTenant     bool
+	ScopeIds        []uuid.UUID
+	AllowedPersonID uuid.NullUUID
+	MemberPersonID  uuid.NullUUID
+	CreatorQ        string
+	CreatorOffset   int32
+	CreatorPageSize int32
+}
+
+type ListServiceRequestCreatorsRow struct {
+	ActorID     uuid.UUID
+	DisplayName string
+}
+
+// Creator choices come only from rows the caller can read; no tenant-wide IAM directory leak.
+func (q *Queries) ListServiceRequestCreators(ctx context.Context, arg ListServiceRequestCreatorsParams) ([]ListServiceRequestCreatorsRow, error) {
+	rows, err := q.db.Query(ctx, listServiceRequestCreators,
+		arg.TenantID,
+		arg.AllowTenant,
+		arg.ScopeIds,
+		arg.AllowedPersonID,
+		arg.MemberPersonID,
+		arg.CreatorQ,
+		arg.CreatorOffset,
+		arg.CreatorPageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListServiceRequestCreatorsRow
+	for rows.Next() {
+		var i ListServiceRequestCreatorsRow
+		if err := rows.Scan(&i.ActorID, &i.DisplayName); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -864,31 +936,44 @@ SELECT r.id, r.request_reference, r.request_type, r.person_id, r.program_id, r.e
        ON po.tenant_id = r.tenant_id AND po.id = r.provider_tenant_organization_id
   LEFT JOIN directory.organization o ON o.id = po.organization_id
  WHERE r.tenant_id = $1
-   AND ($2::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY($2::uuid[]))
-   AND ($3::text IS NULL OR r.status = $3::text)
-   AND ($4::uuid IS NULL OR r.person_id = $4::uuid)
-   AND ($5::uuid IS NULL OR r.program_id = $5::uuid)
-   AND ($6::uuid IS NULL
-        OR r.provider_tenant_organization_id = $6::uuid)
-   AND ($7::text IS NULL OR r.channel = $7::text)
-   AND ($8::date IS NULL
-        OR r.service_date >= $8::date)
-   AND ($9::date IS NULL
-        OR r.service_date <= $9::date)
-   AND ($10::timestamptz IS NULL
-        OR r.created_at >= $10::timestamptz)
-   AND ($11::timestamptz IS NULL
-        OR r.created_at <= $11::timestamptz)
-   AND ($12::timestamptz IS NULL
-        OR (r.created_at, r.id) < ($12::timestamptz, $13::uuid))
+   AND ($2::boolean
+        OR r.provider_tenant_organization_id = ANY($3::uuid[])
+        OR r.person_id = $4::uuid)
+   AND ($5::uuid IS NULL
+        OR r.person_id = $5::uuid)
+   AND ($6::text IS NULL OR r.status = $6::text)
+   AND ($7::uuid IS NULL OR r.person_id = $7::uuid)
+   AND ($8::uuid IS NULL OR r.program_id = $8::uuid)
+   AND ($9::uuid IS NULL
+        OR r.provider_tenant_organization_id = $9::uuid)
+   AND ($10::text IS NULL OR r.channel = $10::text)
+   AND ($11::date IS NULL
+        OR r.service_date >= $11::date)
+   AND ($12::date IS NULL
+        OR r.service_date <= $12::date)
+   AND ($13::timestamptz IS NULL
+        OR r.created_at >= $13::timestamptz)
+   AND ($14::timestamptz IS NULL
+        OR r.created_at <= $14::timestamptz)
+   AND ($15::date IS NULL OR r.created_at >=
+        ($15::date::timestamp AT TIME ZONE
+         (SELECT default_time_zone FROM platform.tenant WHERE id=$1)))
+   AND ($16::date IS NULL OR r.created_at <
+        (($16::date+1)::timestamp AT TIME ZONE
+         (SELECT default_time_zone FROM platform.tenant WHERE id=$1)))
+   AND ($17::uuid IS NULL OR r.created_by=$17::uuid)
+   AND ($18::timestamptz IS NULL
+        OR (r.created_at, r.id) < ($18::timestamptz, $19::uuid))
  ORDER BY r.created_at DESC, r.id DESC
- LIMIT $14
+ LIMIT $20
 `
 
 type ListServiceRequestsParams struct {
 	TenantID        uuid.UUID
+	AllowTenant     bool
 	ScopeIds        []uuid.UUID
+	AllowedPersonID uuid.NullUUID
+	MemberPersonID  uuid.NullUUID
 	Status          *string
 	PersonID        uuid.NullUUID
 	ProgramID       uuid.NullUUID
@@ -898,6 +983,9 @@ type ListServiceRequestsParams struct {
 	ServiceDateTo   pgtype.Date
 	CreatedFrom     *time.Time
 	CreatedTo       *time.Time
+	CreatedDateFrom pgtype.Date
+	CreatedDateTo   pgtype.Date
+	CreatorID       uuid.NullUUID
 	CursorCreatedAt *time.Time
 	CursorID        uuid.NullUUID
 	PageSize        int32
@@ -937,7 +1025,10 @@ type ListServiceRequestsRow struct {
 func (q *Queries) ListServiceRequests(ctx context.Context, arg ListServiceRequestsParams) ([]ListServiceRequestsRow, error) {
 	rows, err := q.db.Query(ctx, listServiceRequests,
 		arg.TenantID,
+		arg.AllowTenant,
 		arg.ScopeIds,
+		arg.AllowedPersonID,
+		arg.MemberPersonID,
 		arg.Status,
 		arg.PersonID,
 		arg.ProgramID,
@@ -947,6 +1038,9 @@ func (q *Queries) ListServiceRequests(ctx context.Context, arg ListServiceReques
 		arg.ServiceDateTo,
 		arg.CreatedFrom,
 		arg.CreatedTo,
+		arg.CreatedDateFrom,
+		arg.CreatedDateTo,
+		arg.CreatorID,
 		arg.CursorCreatedAt,
 		arg.CursorID,
 		arg.PageSize,
@@ -1012,8 +1106,11 @@ SELECT r.id, r.request_reference, r.request_type, r.person_id, r.program_id, r.e
   LEFT JOIN directory.organization o ON o.id = po.organization_id
  WHERE r.tenant_id = $1
    AND r.id = $2
-   AND ($3::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY($3::uuid[]))
+   AND ($3::boolean
+        OR r.provider_tenant_organization_id = ANY($4::uuid[])
+        OR r.person_id = $5::uuid)
+   AND ($6::uuid IS NULL
+        OR r.person_id = $6::uuid)
    -- ` + "`" + `OF r` + "`" + ` and not a bare FOR UPDATE: two commands on one request must serialise, and
    -- nothing about that should take a lock on the member's own row or on an organization
    -- every other request in the tenant also names.
@@ -1021,9 +1118,12 @@ SELECT r.id, r.request_reference, r.request_type, r.person_id, r.program_id, r.e
 `
 
 type LockServiceRequestParams struct {
-	TenantID uuid.UUID
-	ID       uuid.UUID
-	ScopeIds []uuid.UUID
+	TenantID        uuid.UUID
+	ID              uuid.UUID
+	AllowTenant     bool
+	ScopeIds        []uuid.UUID
+	AllowedPersonID uuid.NullUUID
+	MemberPersonID  uuid.NullUUID
 }
 
 type LockServiceRequestRow struct {
@@ -1058,7 +1158,14 @@ type LockServiceRequestRow struct {
 // The same read taken FOR UPDATE, so two commands on one request serialise instead of
 // racing each other into two different decisions.
 func (q *Queries) LockServiceRequest(ctx context.Context, arg LockServiceRequestParams) (LockServiceRequestRow, error) {
-	row := q.db.QueryRow(ctx, lockServiceRequest, arg.TenantID, arg.ID, arg.ScopeIds)
+	row := q.db.QueryRow(ctx, lockServiceRequest,
+		arg.TenantID,
+		arg.ID,
+		arg.AllowTenant,
+		arg.ScopeIds,
+		arg.AllowedPersonID,
+		arg.MemberPersonID,
+	)
 	var i LockServiceRequestRow
 	err := row.Scan(
 		&i.ID,

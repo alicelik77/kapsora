@@ -181,7 +181,7 @@ const expireInvitationBatch = `-- name: ExpireInvitationBatch :execrows
 UPDATE iam.tenant_invitation AS target SET status='EXPIRED',terminal_at=clock_timestamp(),
  contact_cipher=NULL,contact_hash=NULL,proof_digest=NULL,delivery_cipher=NULL,
  delivery_status=CASE WHEN delivery_status='SENT' THEN 'SENT' ELSE 'CANCELLED' END
- WHERE target.id IN (SELECT i.id FROM iam.tenant_invitation i WHERE i.tenant_id=$1 AND i.status='PENDING'
+ WHERE target.id IN (SELECT i.id FROM iam.tenant_invitation i WHERE i.tenant_id=$1 AND i.status IN ('PENDING','AWAITING_APPROVAL')
  AND i.expires_at<=clock_timestamp() ORDER BY i.expires_at,i.id LIMIT 100 FOR UPDATE SKIP LOCKED)
 `
 
@@ -197,7 +197,7 @@ const expireMatchingPendingInvitation = `-- name: ExpireMatchingPendingInvitatio
 UPDATE iam.tenant_invitation AS target SET status='EXPIRED',terminal_at=clock_timestamp(),
  contact_cipher=NULL,contact_hash=NULL,proof_digest=NULL,delivery_cipher=NULL,
  delivery_status=CASE WHEN delivery_status='SENT' THEN 'SENT' ELSE 'CANCELLED' END
- WHERE tenant_id=$1 AND contact_hash=$2 AND status='PENDING' AND expires_at<=clock_timestamp()
+ WHERE tenant_id=$1 AND contact_hash=$2 AND status IN ('PENDING','AWAITING_APPROVAL') AND expires_at<=clock_timestamp()
 `
 
 type ExpireMatchingPendingInvitationParams struct {
@@ -387,7 +387,7 @@ func (q *Queries) InsertTenantInvitation(ctx context.Context, arg InsertTenantIn
 }
 
 const inspectInvitationProof = `-- name: InspectInvitationProof :one
-SELECT i.proof_digest,i.status,i.expires_at,t.display_name,i.accepted_actor_id,i.terminal_at,i.accepted_mode
+SELECT i.proof_digest,i.status,i.expires_at,t.display_name,i.accepted_actor_id,i.terminal_at,i.accepted_mode,i.purpose,i.member_person_id
  FROM iam.tenant_invitation i JOIN platform.tenant t ON t.id=i.tenant_id
  WHERE i.tenant_id=$1 AND i.id=$2 AND t.status='ACTIVE'
 `
@@ -405,6 +405,8 @@ type InspectInvitationProofRow struct {
 	AcceptedActorID uuid.NullUUID
 	TerminalAt      *time.Time
 	AcceptedMode    *string
+	Purpose         string
+	MemberPersonID  uuid.NullUUID
 }
 
 func (q *Queries) InspectInvitationProof(ctx context.Context, arg InspectInvitationProofParams) (InspectInvitationProofRow, error) {
@@ -418,6 +420,8 @@ func (q *Queries) InspectInvitationProof(ctx context.Context, arg InspectInvitat
 		&i.AcceptedActorID,
 		&i.TerminalAt,
 		&i.AcceptedMode,
+		&i.Purpose,
+		&i.MemberPersonID,
 	)
 	return i, err
 }
@@ -543,7 +547,7 @@ func (q *Queries) LockActiveInvitationTenant(ctx context.Context, id uuid.UUID) 
 const lockInvitationForAccept = `-- name: LockInvitationForAccept :one
 SELECT i.proof_digest,i.status,i.expires_at,COALESCE(i.accept_key,'') AS accept_key,
  i.accepted_actor_id,i.accepted_membership_id,t.display_name,i.terminal_at,
- i.accepted_mode,i.accept_new_fingerprint
+ i.accepted_mode,i.accept_new_fingerprint,i.purpose,i.member_person_id,i.maker_actor_id,i.maker_membership_id,i.checker_actor_id,i.checker_membership_id
  FROM iam.tenant_invitation i JOIN platform.tenant t ON t.id=i.tenant_id
  WHERE i.tenant_id=$1 AND i.id=$2 FOR UPDATE OF i
 `
@@ -564,6 +568,12 @@ type LockInvitationForAcceptRow struct {
 	TerminalAt           *time.Time
 	AcceptedMode         *string
 	AcceptNewFingerprint []byte
+	Purpose              string
+	MemberPersonID       uuid.NullUUID
+	MakerActorID         uuid.NullUUID
+	MakerMembershipID    uuid.NullUUID
+	CheckerActorID       uuid.NullUUID
+	CheckerMembershipID  uuid.NullUUID
 }
 
 func (q *Queries) LockInvitationForAccept(ctx context.Context, arg LockInvitationForAcceptParams) (LockInvitationForAcceptRow, error) {
@@ -580,6 +590,12 @@ func (q *Queries) LockInvitationForAccept(ctx context.Context, arg LockInvitatio
 		&i.TerminalAt,
 		&i.AcceptedMode,
 		&i.AcceptNewFingerprint,
+		&i.Purpose,
+		&i.MemberPersonID,
+		&i.MakerActorID,
+		&i.MakerMembershipID,
+		&i.CheckerActorID,
+		&i.CheckerMembershipID,
 	)
 	return i, err
 }
@@ -666,7 +682,7 @@ func (q *Queries) LockInvitationRecoveryCredential(ctx context.Context, id uuid.
 
 const pendingInvitationExists = `-- name: PendingInvitationExists :one
 SELECT EXISTS(SELECT 1 FROM iam.tenant_invitation
- WHERE tenant_id=$1 AND contact_hash=$2 AND status='PENDING')
+ WHERE tenant_id=$1 AND contact_hash=$2 AND status IN ('PENDING','AWAITING_APPROVAL'))
 `
 
 type PendingInvitationExistsParams struct {

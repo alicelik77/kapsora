@@ -67,7 +67,8 @@ var (
 	ErrInvoiceNotFound = errors.New("billing: invoice not found")
 	// ErrInvoiceFrozen is the freeze the whole package exists for: an invoice that has left
 	// DRAFT is not editable, and a correction is a new invoice in a chain.
-	ErrInvoiceFrozen = errors.New("billing: the invoice has left DRAFT and is frozen")
+	ErrInvoiceFrozen       = errors.New("billing: the invoice has left DRAFT and is frozen")
+	ErrAllocationLegalHold = errors.New("billing: a legal hold protects this invoice allocation")
 	// ErrTransitionInvalid is a command run from a status it cannot run from.
 	ErrTransitionInvalid = errors.New("billing: the invoice is not in a state this command can run from")
 	// ErrNumberTaken is the uniqueness rule of 11.12: one number per provider per fiscal
@@ -79,8 +80,10 @@ var (
 	ErrProviderTaxIDMissing = errors.New("billing: the provider organization has no tax identity")
 	ErrProviderUnknown      = errors.New("billing: the organization is not a provider of this tenant")
 	ErrProviderScope        = errors.New("billing: the caller is not scoped to this provider")
-	// ErrDocumentUnusable is an image that is not a clean document object of this tenant.
-	ErrDocumentUnusable = errors.New("billing: the invoice image is not a usable document")
+	// ErrDocumentUnusable is an image that is not clean or is outside the caller's
+	// current document source scope.
+	ErrDocumentUnusable             = errors.New("billing: the invoice image is not a usable document")
+	ErrDocumentAuthorityUnavailable = errors.New("billing: document source authority unavailable")
 	// ErrImageRequired is the tenant's `billing.invoice_requires_image` refusing a submit.
 	ErrImageRequired = errors.New("billing: the tenant requires an invoice image")
 	// ErrNothingAllocated refuses a submit of an invoice that covers no claim at all. An
@@ -159,29 +162,13 @@ type Scope struct {
 // Restricted reports whether the caller is bound to a set of organizations.
 func (s Scope) Restricted() bool { return s.OrganizationIDs != nil }
 
-// scopeOf reads the caller's organization grants. A tenant-wide actor has none.
-func scopeOf(rc identity.RequestContext) Scope {
-	var ids []uuid.UUID
-	for _, s := range rc.Scopes {
-		if s.Type != ScopeOrganization {
-			continue
-		}
-		if ids == nil {
-			ids = []uuid.UUID{}
-		}
-		if s.ID.Valid {
-			ids = append(ids, s.ID.UUID)
-		}
-	}
-	return Scope{OrganizationIDs: ids}
-}
-
 // InvoiceRecord is one invoice header as the repository reads it. Every money field is exact
 // decimal text and nothing here is ever a float.
 type InvoiceRecord struct {
 	ID                     uuid.UUID
 	ProviderOrganizationID uuid.UUID
 	ProviderName           string
+	PayerName              *string
 	PayerOrganizationID    *uuid.UUID
 	Source                 string
 	EDocumentID            *uuid.UUID
@@ -321,6 +308,9 @@ type InvoiceQuery struct {
 	FiscalYear             *int
 	DateFrom               *time.Time
 	DateTo                 *time.Time
+	CreatedDateFrom        *time.Time
+	CreatedDateTo          *time.Time
+	CreatorID              *uuid.UUID
 	BatchID                *uuid.UUID
 	After                  *httpx.Cursor
 	PageSize               int
@@ -391,6 +381,15 @@ type Repository interface {
 	InvoiceableClaims(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, ids []uuid.UUID) ([]ClaimCandidate, error)
 	DocumentIsClean(ctx context.Context, tx pgx.Tx, tenantID, documentID uuid.UUID) (bool, error)
 	LinkDocument(ctx context.Context, tx pgx.Tx, tenantID, invoiceID, documentID uuid.UUID, actorID *uuid.UUID) error
+	ProtectDocumentInvoice(ctx context.Context, tx pgx.Tx, tenantID, documentID, invoiceID uuid.UUID) error
+}
+
+// DocumentSourceAuthority checks permission-linked authority over the logical
+// document selected by an invoice command. It uses the caller's transaction and
+// returns false for an absent grant or an object outside that grant's scope.
+type DocumentSourceAuthority interface {
+	InvoiceDocumentSourceAllowed(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+		documentID uuid.UUID) (bool, error)
 }
 
 // ClaimsPort is the claim module's own transitions, narrowed to the two an invoice causes.

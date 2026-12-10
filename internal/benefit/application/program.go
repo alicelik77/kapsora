@@ -68,6 +68,17 @@ type ProgramFilter struct {
 	Limit  int
 }
 
+// ListActiveProgramTypes returns the selectable program types of the current tenant.
+func (s *Service) ListActiveProgramTypes(ctx context.Context, rc identity.RequestContext) ([]CatalogRow, error) {
+	var rows []CatalogRow
+	err := db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		rows, err = s.repo.ListActiveProgramTypes(ctx, tx, rc.TenantID)
+		return err
+	})
+	return rows, err
+}
+
 // CreateProgram registers a program in DRAFT under a sponsor and a payer organization.
 func (s *Service) CreateProgram(ctx context.Context, rc identity.RequestContext, in NewProgramInput) (Program, error) {
 	in.Code = strings.TrimSpace(in.Code)

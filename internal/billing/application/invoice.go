@@ -63,6 +63,9 @@ type InvoiceFilter struct {
 	FiscalYear             *int
 	DateFrom               *time.Time
 	DateTo                 *time.Time
+	CreatedDateFrom        *time.Time
+	CreatedDateTo          *time.Time
+	CreatorID              *uuid.UUID
 	BatchID                *uuid.UUID
 	Cursor                 string
 	Limit                  int
@@ -77,7 +80,7 @@ type InvoiceFilter struct {
 func (s *Service) CreateInvoice(ctx context.Context, rc identity.RequestContext,
 	in CreateInvoiceInput,
 ) (InvoiceView, error) {
-	if err := checkProviderScope(rc, in.ProviderOrganizationID); err != nil {
+	if err := checkBillingOperationScope(rc, PermissionManage, in.ProviderOrganizationID); err != nil {
 		return InvoiceView{}, err
 	}
 	header, err := domain.ValidateHeader(domain.Header{
@@ -92,6 +95,14 @@ func (s *Service) CreateInvoice(ctx context.Context, rc identity.RequestContext,
 
 	var out InvoiceView
 	err = s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
+		current, err := s.lockDocumentGraphContext(ctx, tx, rc)
+		if err != nil {
+			return err
+		}
+		rc = current
+		if err := checkBillingOperationScope(rc, PermissionManage, in.ProviderOrganizationID); err != nil {
+			return err
+		}
 		identityRow, err := s.repo.ProviderTaxIdentity(ctx, tx, rc.TenantID, in.ProviderOrganizationID)
 		if err != nil {
 			return err
@@ -113,6 +124,9 @@ func (s *Service) CreateInvoice(ctx context.Context, rc identity.RequestContext,
 			}
 		}
 		if in.DocumentID != nil {
+			if err := s.checkDocumentSource(ctx, tx, rc, *in.DocumentID); err != nil {
+				return err
+			}
 			if err := s.checkDocument(ctx, tx, rc.TenantID, *in.DocumentID); err != nil {
 				return err
 			}
@@ -123,7 +137,8 @@ func (s *Service) CreateInvoice(ctx context.Context, rc identity.RequestContext,
 		// the figures rather than rebuilding the pick list.
 		var superseded *InvoiceRecord
 		if in.SupersedesInvoiceID != nil {
-			old, err := s.repo.LockInvoice(ctx, tx, rc.TenantID, *in.SupersedesInvoiceID, scopeOf(rc))
+			old, err := s.repo.LockInvoice(ctx, tx, rc.TenantID, *in.SupersedesInvoiceID,
+				billingOperationReadScope(rc, PermissionManage, in.ProviderOrganizationID))
 			if err != nil {
 				return err
 			}
@@ -178,6 +193,13 @@ func (s *Service) CreateInvoice(ctx context.Context, rc identity.RequestContext,
 			return err
 		}
 		record.ProviderName = identityRow.DisplayName
+		// Read the stored header projection so the create receipt names the exact
+		// relationship committed by this transaction.
+		record, err = s.repo.GetInvoice(ctx, tx, rc.TenantID, record.ID,
+			Scope{OrganizationIDs: []uuid.UUID{in.ProviderOrganizationID}})
+		if err != nil {
+			return err
+		}
 
 		if in.DocumentID != nil {
 			if err := s.repo.LinkDocument(ctx, tx, rc.TenantID, record.ID, *in.DocumentID,
@@ -207,10 +229,13 @@ func (s *Service) CreateInvoice(ctx context.Context, rc identity.RequestContext,
 		if err := s.record(ctx, tx, rc, "invoice.create", record.ID, detail); err != nil {
 			return err
 		}
-		out = buildView(record, allocations, projectionFor(rc))
+		out = buildView(ctx, record, allocations, projectionFor(rc, record))
 		return nil
 	})
 	if err != nil {
+		if documentReferenceUnavailable(err) {
+			return InvoiceView{}, ErrDocumentUnusable
+		}
 		return InvoiceView{}, err
 	}
 	return out, nil
@@ -281,12 +306,32 @@ func (s *Service) checkDocument(ctx context.Context, tx pgx.Tx, tenantID, docume
 	return nil
 }
 
+// checkDocumentSource keeps the source grant independent from the invoice's
+// provider grant. The document module resolves document.link's current scope
+// against the logical object in this transaction; a refusal has one generic
+// invoice error whether the ID is absent or belongs to another organization.
+func (s *Service) checkDocumentSource(ctx context.Context, tx pgx.Tx,
+	rc identity.RequestContext, documentID uuid.UUID,
+) error {
+	if s.documentSource == nil {
+		return ErrDocumentAuthorityUnavailable
+	}
+	allowed, err := s.documentSource.InvoiceDocumentSourceAllowed(ctx, tx, rc, documentID)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrDocumentUnusable
+	}
+	return nil
+}
+
 // GetInvoice answers one invoice with its allocations, in the projection the caller earned.
 func (s *Service) GetInvoice(ctx context.Context, rc identity.RequestContext, id uuid.UUID,
 ) (InvoiceView, error) {
 	var out InvoiceView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		record, err := s.repo.GetInvoice(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		record, err := s.repo.GetInvoice(ctx, tx, rc.TenantID, id, billingPermissionReadScope(rc, PermissionRead))
 		if err != nil {
 			return err
 		}
@@ -294,7 +339,7 @@ func (s *Service) GetInvoice(ctx context.Context, rc identity.RequestContext, id
 		if err != nil {
 			return err
 		}
-		out = buildView(record, rows, projectionFor(rc))
+		out = buildView(ctx, record, rows, projectionFor(rc, record))
 		return nil
 	})
 	if err != nil {
@@ -317,6 +362,9 @@ func (s *Service) ListInvoices(ctx context.Context, rc identity.RequestContext, 
 	if f.DateFrom != nil && f.DateTo != nil && f.DateTo.Before(*f.DateFrom) {
 		return InvoicePage{}, fieldError("to", "RANGE", "bitiş tarihi başlangıçtan önce olamaz")
 	}
+	if f.CreatedDateFrom != nil && f.CreatedDateTo != nil && f.CreatedDateTo.Before(*f.CreatedDateFrom) {
+		return InvoicePage{}, fieldError("createdDateTo", "RANGE", "bitiş tarihi başlangıçtan önce olamaz")
+	}
 	after, pageSize, err := s.paging(f.Cursor, f.Limit)
 	if err != nil {
 		return InvoicePage{}, err
@@ -325,9 +373,10 @@ func (s *Service) ListInvoices(ctx context.Context, rc identity.RequestContext, 
 	var out InvoicePage
 	err = s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := s.repo.ListInvoices(ctx, tx, rc.TenantID, InvoiceQuery{
-			Scope: scopeOf(rc), ProviderOrganizationID: f.ProviderOrganizationID,
+			Scope: billingPermissionReadScope(rc, PermissionRead), ProviderOrganizationID: f.ProviderOrganizationID,
 			Status: status, FiscalYear: f.FiscalYear, DateFrom: f.DateFrom, DateTo: f.DateTo,
 			BatchID: f.BatchID, After: after, PageSize: pageSize + 1,
+			CreatedDateFrom: f.CreatedDateFrom, CreatedDateTo: f.CreatedDateTo, CreatorID: f.CreatorID,
 		})
 		if err != nil {
 			return err
@@ -356,7 +405,7 @@ func (s *Service) ListChain(ctx context.Context, rc identity.RequestContext, id 
 ) ([]InvoiceSummaryRecord, error) {
 	var out []InvoiceSummaryRecord
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := s.repo.GetInvoice(ctx, tx, rc.TenantID, id, scopeOf(rc)); err != nil {
+		if _, err := s.repo.GetInvoice(ctx, tx, rc.TenantID, id, billingPermissionReadScope(rc, PermissionRead)); err != nil {
 			return err
 		}
 		rows, err := s.repo.ListChain(ctx, tx, rc.TenantID, id)
@@ -383,11 +432,17 @@ func (s *Service) PatchInvoiceDraft(ctx context.Context, rc identity.RequestCont
 ) (InvoiceView, error) {
 	var out InvoiceView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		record, err := s.repo.LockInvoice(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		current, err := s.lockDocumentGraphContext(ctx, tx, rc)
 		if err != nil {
 			return err
 		}
-		if err := checkProviderScope(rc, record.ProviderOrganizationID); err != nil {
+		rc = current
+		record, err := s.repo.LockInvoice(ctx, tx, rc.TenantID, id,
+			billingPermissionReadScope(rc, PermissionManage))
+		if err != nil {
+			return err
+		}
+		if err := checkBillingOperationScope(rc, PermissionManage, record.ProviderOrganizationID); err != nil {
 			return err
 		}
 		if !domain.CanEdit(record.Status) {
@@ -417,6 +472,9 @@ func (s *Service) PatchInvoiceDraft(ctx context.Context, rc identity.RequestCont
 			}
 		}
 		if merged.DocumentID != nil {
+			if err := s.checkDocumentSource(ctx, tx, rc, *merged.DocumentID); err != nil {
+				return err
+			}
 			if err := s.checkDocument(ctx, tx, rc.TenantID, *merged.DocumentID); err != nil {
 				return err
 			}
@@ -435,6 +493,11 @@ func (s *Service) PatchInvoiceDraft(ctx context.Context, rc identity.RequestCont
 		}
 		if holder.Found && (record.SupersedesInvoiceID == nil || holder.ID != *record.SupersedesInvoiceID) {
 			return ErrNumberTaken
+		}
+		if record.DocumentID != nil {
+			if err := s.repo.ProtectDocumentInvoice(ctx, tx, rc.TenantID, *record.DocumentID, id); err != nil {
+				return err
+			}
 		}
 
 		ok, err := s.repo.UpdateInvoiceDraft(ctx, tx, rc.TenantID, id, UpdateInvoiceRow{
@@ -472,7 +535,8 @@ func (s *Service) PatchInvoiceDraft(ctx context.Context, rc identity.RequestCont
 			return err
 		}
 
-		updated, err := s.repo.GetInvoice(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		updated, err := s.repo.GetInvoice(ctx, tx, rc.TenantID, id,
+			Scope{OrganizationIDs: []uuid.UUID{record.ProviderOrganizationID}})
 		if err != nil {
 			return err
 		}
@@ -480,10 +544,13 @@ func (s *Service) PatchInvoiceDraft(ctx context.Context, rc identity.RequestCont
 		if err != nil {
 			return err
 		}
-		out = buildView(updated, rows, projectionFor(rc))
+		out = buildView(ctx, updated, rows, projectionFor(rc, updated))
 		return nil
 	})
 	if err != nil {
+		if documentReferenceUnavailable(err) {
+			return InvoiceView{}, ErrDocumentUnusable
+		}
 		return InvoiceView{}, err
 	}
 	return out, nil

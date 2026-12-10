@@ -348,9 +348,8 @@ RETURNING id, reference, person_id, enrollment_id, service_request_id, claim_id,
           row_version;
 
 -- name: GetReimbursement :one
--- One reimbursement. `person_id` narrows the read for the member's own screens: the PERSON
--- scope passes it and another member's row is simply not found, which is the same answer as
--- a row that does not exist -- and it is the same answer on purpose.
+-- One reimbursement. person_id may narrow the read; application authority
+-- verifies the stored person/provider before returning the row.
 SELECT r.id, r.reference, r.person_id, r.enrollment_id, r.service_request_id, r.claim_id,
        r.receipt_document_id, r.service_definition_id, r.service_date,
        r.provider_organization_id,
@@ -383,8 +382,8 @@ SELECT r.id, r.reference, r.person_id, r.enrollment_id, r.service_request_id, r.
    FOR UPDATE;
 
 -- name: ListReimbursements :many
--- One page of the keyset on (created_at DESC, id DESC). `person_id` is the member's own list
--- and the back-office list is the same statement without it.
+-- Permission-linked member and provider boundaries are applied before keyset pagination.
+-- `person_id` is only a caller filter and cannot widen either boundary.
 SELECT r.id, r.reference, r.person_id, r.enrollment_id, r.service_request_id, r.claim_id,
        r.receipt_document_id, r.service_definition_id, r.service_date,
        r.provider_organization_id,
@@ -398,6 +397,10 @@ SELECT r.id, r.reference, r.person_id, r.enrollment_id, r.service_request_id, r.
   LEFT JOIN billing.reimbursement d
     ON d.tenant_id = r.tenant_id AND d.id = r.duplicate_of_id
  WHERE r.tenant_id = sqlc.arg('tenant_id')
+   AND ((cardinality(sqlc.arg('finance_scope_ids')::uuid[]) = 0
+         OR r.provider_organization_id = ANY(sqlc.arg('finance_scope_ids')::uuid[]))
+        OR (sqlc.narg('own_person_id')::uuid IS NOT NULL
+            AND r.person_id = sqlc.narg('own_person_id')::uuid))
    AND (sqlc.narg('person_id')::uuid IS NULL OR r.person_id = sqlc.narg('person_id')::uuid)
    AND (sqlc.narg('status')::text IS NULL OR r.status = sqlc.narg('status')::text)
    AND (sqlc.narg('date_from')::date IS NULL OR r.service_date >= sqlc.narg('date_from')::date)
@@ -499,7 +502,7 @@ SELECT r.id, r.reference, r.service_date, r.status,
 SELECT sr.id AS service_request_id, sr.person_id, sr.enrollment_id, sr.program_id,
        sr.service_date, sr.provider_tenant_organization_id, sr.request_type, sr.status,
        sr.request_reference,
-       o.id AS document_id, o.scan_status, o.sha256, o.purged_at,
+       o.id AS document_id, o.owner_person_id, o.scan_status, o.sha256, o.purged_at,
        -- The service the request's newest version names on its first line. It is COALESCEd
        -- to the nil uuid rather than left null so the column is not nullable in one shape
        -- and present in every other: a request carrying no item at all is a request nobody
@@ -514,6 +517,12 @@ SELECT sr.id AS service_request_id, sr.person_id, sr.enrollment_id, sr.program_i
          AS service_definition_id
   FROM service.service_request sr
   JOIN document.object o ON o.tenant_id = sr.tenant_id AND o.id = sqlc.arg('document_id')
+ WHERE sr.tenant_id = sqlc.arg('tenant_id') AND sr.id = sqlc.arg('service_request_id');
+
+-- name: GetReimbursementRequestPerson :one
+-- Stable create-receipt authority binding. No document, status or eligibility rule is rerun.
+SELECT sr.person_id
+  FROM service.service_request sr
  WHERE sr.tenant_id = sqlc.arg('tenant_id') AND sr.id = sqlc.arg('service_request_id');
 
 -- name: GetReimbursementCeiling :one

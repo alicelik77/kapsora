@@ -170,7 +170,7 @@ func TestFailedAdmissionTransitionRollsBackHoldAndRetriesOnce(t *testing.T) {
 func TestFailedExtensionTransitionRollsBackHoldAndValidity(t *testing.T) {
 	f := newStayFixture(t)
 	stay := f.authorizedStay(t, f.newCase(t, f.provider), 5)
-	original, err := f.authorizations.Get(context.Background(), f.rc(), *stay.Stay.AuthorizationID)
+	original, err := f.authorizations.Get(context.Background(), f.reviewerRC(), *stay.Stay.AuthorizationID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestFailedExtensionTransitionRollsBackHoldAndValidity(t *testing.T) {
 		t.Fatal("expected failure after extension hold and validity update")
 	}
 	current := f.stay(t, stay.Stay.ID)
-	unchanged, err := f.authorizations.Get(context.Background(), f.rc(), *stay.Stay.AuthorizationID)
+	unchanged, err := f.authorizations.Get(context.Background(), f.reviewerRC(), *stay.Stay.AuthorizationID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestFailedExtensionTransitionRollsBackHoldAndValidity(t *testing.T) {
 		}
 	}
 	approved := f.stay(t, stay.Stay.ID)
-	moved, err := f.authorizations.Get(context.Background(), f.rc(), *stay.Stay.AuthorizationID)
+	moved, err := f.authorizations.Get(context.Background(), f.reviewerRC(), *stay.Stay.AuthorizationID)
 	if err != nil {
 		t.Fatal(err)
 	}

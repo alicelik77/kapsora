@@ -61,9 +61,17 @@ type InvoiceReadiness struct {
 func (s *Service) InvoiceReadiness(ctx context.Context, rc identity.RequestContext,
 	id uuid.UUID,
 ) (InvoiceReadiness, error) {
+	return s.invoiceReadinessForPermission(ctx, rc, id, PermissionRead)
+}
+
+// The adjustment command reads its post-write totals under its already checked
+// financial-review authority; the public endpoint uses claim.read.
+func (s *Service) invoiceReadinessForPermission(ctx context.Context, rc identity.RequestContext,
+	id uuid.UUID, permission string,
+) (InvoiceReadiness, error) {
 	var out InvoiceReadiness
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		record, err := s.repo.GetClaim(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		record, err := s.repo.GetClaim(ctx, tx, rc.TenantID, id, scopeForPermission(rc, permission))
 		if err != nil {
 			return err
 		}
@@ -113,6 +121,18 @@ func (s *Service) InvoiceReadiness(ctx context.Context, rc identity.RequestConte
 		}
 		if len(decisions) != len(lines) {
 			out.Blockers = append(out.Blockers, BlockerLineNotDecided)
+		}
+		// An undecided line is already a hard invoice blocker. Report proof is
+		// checked only once the line set matches the submitted decisions, so a
+		// repaired or migrated orphan line still gets its specific blocker.
+		if len(decisions) == len(lines) {
+			completeReport, err := s.requiredReportProofComplete(ctx, tx, rc, record, version, lines)
+			if err != nil {
+				return err
+			}
+			if !completeReport {
+				return ErrRequiredTreatmentReport
+			}
 		}
 		if isInpatientStayClaim(record) {
 			complete, err := s.inpatientAllocationComplete(ctx, tx, rc, record, version.ID, lines)

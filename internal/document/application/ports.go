@@ -4,19 +4,18 @@
 // deletion. Transactions are opened here with db.WithTenantTx, so a write and its audit
 // row commit together and RLS is bound for every statement.
 //
-// Three things this package never does.
+// Three constraints govern the document pipeline.
 //
-// It never touches a file body on an API request. createUpload hands out a presigned PUT
-// and downloadDocument hands out a presigned GET; the only process that reads bytes is the
-// worker, and it reads them to feed the scanner.
+// Local API requests stream bytes through authenticated routes; S3 requests use presigned
+// URLs. Only the worker scans uploaded bytes and decides whether to promote them.
 //
 // It never writes a scan status a caller chose. PENDING is what createUpload reserves,
-// SCANNING is what completeUpload sets, and CLEAN, INFECTED and FAILED are only ever
+// SCANNING is what completeUpload sets, and CLEAN and INFECTED are only ever
 // written by the worker from a verdict. There is no statement in the repository that would
 // accept a status as a parameter.
 //
-// And it never promotes a file it has not seen a CLEAN verdict for. The copy into the
-// secure bucket happens in exactly one function, after exactly one check.
+// And it never promotes a file it has not seen a CLEAN verdict for. Promotion into
+// secure storage happens in exactly one function, after exactly one check.
 package application
 
 import (
@@ -94,31 +93,85 @@ var (
 	ErrVersionMismatch = errors.New("document: row version does not match If-Match")
 )
 
-// Scope is the caller's provider boundary. A nil slice means "no restriction"; an empty
-// non-nil slice restricts the caller to nothing, which is the safe reading of a grant that
-// names no organization.
+// Scope is the operation's resource boundary. A member is always bound to one
+// persisted person owner; a missing or malformed binding is denied. Staff retain
+// the tenant/organization alternatives used by existing document operations.
 type Scope struct {
 	OrganizationIDs []uuid.UUID
+	PersonID        *uuid.UUID
+	// Denied distinguishes no eligible operation grant from tenant-wide access.
+	// SQL must test it before its tenant-owned allowance.
+	Denied bool
 }
 
 // Restricted reports whether the caller is bound to a set of organizations.
 func (s Scope) Restricted() bool { return s.OrganizationIDs != nil }
 
-// scopeOf reads the caller's organization grants. A tenant-wide actor has none.
-func scopeOf(rc identity.RequestContext) Scope {
-	var ids []uuid.UUID
-	for _, s := range rc.Scopes {
-		if s.Type != ScopeOrganization {
-			continue
+func (s Scope) Member() bool { return s.PersonID != nil }
+
+// scopeOf keeps each operation paired with its own app-eligible grant provenance.
+func scopeOf(rc identity.RequestContext, permission string) Scope {
+	if !rc.Has(permission) {
+		return Scope{Denied: true}
+	}
+	if rc.App == identity.AppMember {
+		person, ok := rc.PersonScope()
+		if !ok {
+			return Scope{Denied: true}
 		}
-		if ids == nil {
-			ids = []uuid.UUID{}
+		for _, grant := range rc.PermissionScopes[permission] {
+			if grant.Type == identity.ScopePerson && grant.ID.Valid && grant.ID.UUID == person {
+				return Scope{PersonID: &person}
+			}
 		}
-		if s.ID.Valid {
-			ids = append(ids, s.ID.UUID)
+		return Scope{Denied: true}
+	}
+	if rc.App != identity.AppProvider && rc.App != identity.AppBackoffice {
+		return Scope{Denied: true}
+	}
+	ids := make([]uuid.UUID, 0)
+	seen := make(map[uuid.UUID]struct{})
+	for _, grant := range rc.PermissionScopes[permission] {
+		switch grant.Type {
+		case "TENANT":
+			if !grant.ID.Valid && grant.ID.UUID == uuid.Nil {
+				return Scope{}
+			}
+		case ScopeOrganization:
+			if grant.ID.Valid && grant.ID.UUID != uuid.Nil {
+				if _, duplicate := seen[grant.ID.UUID]; !duplicate {
+					seen[grant.ID.UUID] = struct{}{}
+					ids = append(ids, grant.ID.UUID)
+				}
+			}
 		}
 	}
+	if len(ids) == 0 {
+		return Scope{Denied: true}
+	}
 	return Scope{OrganizationIDs: ids}
+}
+
+// OperationAllowed exposes the same app-bound provenance predicate to the HTTP
+// link router when selecting between general and booking-evidence grants.
+func OperationAllowed(rc identity.RequestContext, permission string) bool {
+	return !scopeOf(rc, permission).Denied
+}
+
+// AllowsOrganization checks a specific provider source, such as a booking.
+func (s Scope) AllowsOrganization(id uuid.UUID) bool {
+	if s.Denied || s.Member() || id == uuid.Nil {
+		return false
+	}
+	if !s.Restricted() {
+		return true
+	}
+	for _, allowed := range s.OrganizationIDs {
+		if allowed == id {
+			return true
+		}
+	}
+	return false
 }
 
 // ObjectRecord is one document.object row.
@@ -133,6 +186,7 @@ type ObjectRecord struct {
 	SHA256              []byte
 	ScanStatus          string
 	OwnerOrganizationID *uuid.UUID
+	OwnerPersonID       *uuid.UUID
 	DuplicateOfObjectID *uuid.UUID
 	UploadedBy          *uuid.UUID
 	UploadedAt          time.Time
@@ -151,6 +205,7 @@ type NewObjectRow struct {
 	OriginalFilename    string
 	ContentType         string
 	OwnerOrganizationID *uuid.UUID
+	OwnerPersonID       *uuid.UUID
 	ActorID             *uuid.UUID
 }
 
@@ -197,6 +252,16 @@ type LinkRecord struct {
 	RequiredPermission *string
 	CreatedBy          *uuid.UUID
 	CreatedAt          time.Time
+}
+
+// ExportDocumentRelation is an authoritative report.export row naming this
+// document. Links alone cannot establish export ownership or expiry.
+type ExportDocumentRelation struct {
+	ID                     uuid.UUID
+	Kind                   string
+	Status                 string
+	ProviderOrganizationID *uuid.UUID
+	ExpiresAt              time.Time
 }
 
 // NewLinkRow is the insert payload of a link.
@@ -281,6 +346,8 @@ type Repository interface {
 	// FindCleanByDigest looks for the canonical stored copy of a digest inside the
 	// caller's scope. It is what makes the same file uploaded twice one object.
 	FindCleanByDigest(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, digest []byte, scope Scope) (ObjectRecord, error)
+	RenderedExportLinkSourceAllowed(ctx context.Context, tx pgx.Tx, tenantID, exportID, documentID uuid.UUID, kind string) (bool, error)
+	BookingEvidenceReceiptProvider(ctx context.Context, tx pgx.Tx, tenantID, bookingID uuid.UUID) (uuid.UUID, error)
 
 	// MarkScanning records what the client claims about the bytes and moves the object out
 	// of PENDING. The predicate carries the status, so a second completeUpload changes
@@ -307,12 +374,33 @@ type Repository interface {
 	ListScanResults(ctx context.Context, tx pgx.Tx, tenantID, objectID uuid.UUID) ([]ScanResultRecord, error)
 
 	BookingEvidenceLinkAllowed(ctx context.Context, tx pgx.Tx, tenantID, bookingID, documentID uuid.UUID, scope Scope) (bool, error)
+	MemberRequestAllowed(ctx context.Context, tx pgx.Tx, tenantID, requestID, personID uuid.UUID) (bool, error)
 	CreateLink(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewLinkRow) (LinkRecord, error)
 	DeleteLink(ctx context.Context, tx pgx.Tx, tenantID, objectID, linkID uuid.UUID) (bool, error)
+	DeleteMemberLink(ctx context.Context, tx pgx.Tx, tenantID, objectID, linkID, personID uuid.UUID) (bool, error)
 	ListLinks(ctx context.Context, tx pgx.Tx, tenantID, objectID uuid.UUID) ([]LinkRecord, error)
+	// ReportProtectionIDs includes retained protection and current report links.
+	// A dangling ID remains in the answer so disclosure fails closed.
+	ReportProtectionIDs(ctx context.Context, tx pgx.Tx, tenantID, objectID uuid.UUID) ([]uuid.UUID, error)
+	ProtectReportObject(ctx context.Context, tx pgx.Tx, tenantID, objectID, reportID uuid.UUID) error
+	InvoiceProtectionIDs(ctx context.Context, tx pgx.Tx, tenantID, objectID uuid.UUID) ([]uuid.UUID, error)
+	ProtectInvoiceObject(ctx context.Context, tx pgx.Tx, tenantID, objectID, invoiceID uuid.UUID) error
+	ListMemberLinks(ctx context.Context, tx pgx.Tx, tenantID, objectID, personID uuid.UUID) ([]LinkRecord, error)
+	DocumentExportAuthorities(ctx context.Context, tx pgx.Tx, tenantID, objectID uuid.UUID) ([]ExportDocumentRelation, error)
 
 	CreateLegalHold(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewLegalHoldRow) (LegalHoldRecord, error)
 	GetLegalHold(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) (LegalHoldRecord, error)
+	// LegalHoldTargetAllowed proves a restricted grant reaches a persisted
+	// aggregate. Whole-person holds require tenant-wide authority.
+	LegalHoldTargetAllowed(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, personID *uuid.UUID, aggregateType string, aggregateID *uuid.UUID, scope Scope) (bool, error)
+	// LockRetentionGraph serializes changes to hold coverage, links and physical
+	// byte ownership with retention for one tenant. Call before object row locks.
+	LockRetentionGraph(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error
+	LinkHeldByLegalHold(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, link LinkRecord) (bool, error)
+	CanonicalHasLiveAliases(ctx context.Context, tx pgx.Tx, tenantID, canonicalID uuid.UUID) (bool, error)
+	PurgePending(ctx context.Context, tx pgx.Tx, tenantID, objectID uuid.UUID) (bool, error)
+	MarkPurgePending(ctx context.Context, tx pgx.Tx, tenantID, objectID uuid.UUID, at time.Time) error
+	ListPurgePending(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) ([]uuid.UUID, error)
 	ReleaseLegalHold(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, actorID *uuid.UUID, at time.Time, expected int64) (bool, error)
 	// HeldByLegalHold reports whether anything holds this object: a hold on the object
 	// itself, or one on a record the object is linked to. Both count, because a hold over

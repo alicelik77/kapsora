@@ -45,7 +45,7 @@ func (s *Service) IssueVoucher(ctx context.Context, rc identity.RequestContext,
 ) (IssuedVoucher, error) {
 	var out IssuedVoucher
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		issued, err := s.IssueVoucherInTx(ctx, tx, rc, in)
+		issued, err := s.issueVoucherInTx(ctx, tx, rc, in, scopeOf(rc, PermissionManage))
 		out = issued
 		return err
 	})
@@ -65,11 +65,17 @@ func (s *Service) IssueVoucher(ctx context.Context, rc identity.RequestContext,
 // is revoked here, in the same transaction, so the old digest stops working at exactly the
 // moment the new one starts.
 func (s *Service) IssueVoucherInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	in IssueVoucherInput,
+	in IssueVoucherInput, outerPermissions ...string,
+) (IssuedVoucher, error) {
+	return s.issueVoucherInTx(ctx, tx, rc, in, delegatedScope(rc, PermissionManage, outerPermissions))
+}
+
+func (s *Service) issueVoucherInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	in IssueVoucherInput, scope Scope,
 ) (IssuedVoucher, error) {
 	var out IssuedVoucher
 	err := func() error {
-		authorization, err := s.repo.GetAuthorization(ctx, tx, rc.TenantID, in.AuthorizationID, scopeOf(rc))
+		authorization, err := s.repo.GetAuthorization(ctx, tx, rc.TenantID, in.AuthorizationID, scope)
 		if err != nil {
 			return err
 		}
@@ -186,7 +192,7 @@ func (s *Service) RedeemVoucher(ctx context.Context, rc identity.RequestContext,
 
 	var out FulfilmentView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		scope := scopeOf(rc)
+		scope := scopeOf(rc, PermissionRedeem)
 		// The lookup argument is the digest, never the token: a statement log that kept
 		// query parameters would otherwise be a list of vouchers somebody could spend.
 		voucher, err := s.repo.LockVoucherByTokenHash(ctx, tx, rc.TenantID,
@@ -226,6 +232,9 @@ func (s *Service) RedeemVoucher(ctx context.Context, rc identity.RequestContext,
 			return err
 		}
 		out, err = s.reloadFulfilment(ctx, tx, rc.TenantID, record.ID, scope)
+		if err == nil {
+			out.RedeemedVoucherID = voucher.ID
+		}
 		return err
 	})
 	return out, err

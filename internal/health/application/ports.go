@@ -91,18 +91,34 @@ type Scope struct {
 // Restricted reports whether the caller is bound to a set of organizations.
 func (s Scope) Restricted() bool { return s.OrganizationIDs != nil }
 
-// scopeOf reads the caller's organization grants. A tenant-wide actor has none.
-func scopeOf(rc identity.RequestContext) Scope {
-	var ids []uuid.UUID
-	for _, s := range rc.Scopes {
-		if s.Type != ScopeOrganization {
-			continue
-		}
-		if ids == nil {
-			ids = []uuid.UUID{}
-		}
-		if s.ID.Valid {
-			ids = append(ids, s.ID.UUID)
+// caseScopeFor preserves the case-family spelling while sharing the exact
+// permission provenance rule with report and stay operations.
+func caseScopeFor(rc identity.RequestContext, permission string) Scope {
+	return healthPermissionScopeFor(rc, permission)
+}
+
+// healthPermissionScopeFor interprets only the selected operation's grants.
+// Nil means a valid tenant grant; an empty non-nil slice denies all rows in
+// the health repository's IS NULL predicates.
+func healthPermissionScopeFor(rc identity.RequestContext, permission string) Scope {
+	ids := []uuid.UUID{}
+	if !rc.Has(permission) {
+		return Scope{OrganizationIDs: ids}
+	}
+	seen := make(map[uuid.UUID]struct{})
+	for _, grant := range rc.PermissionScopes[permission] {
+		switch grant.Type {
+		case "TENANT":
+			if !grant.ID.Valid && grant.ID.UUID == uuid.Nil {
+				return Scope{}
+			}
+		case ScopeOrganization:
+			if grant.ID.Valid && grant.ID.UUID != uuid.Nil {
+				if _, ok := seen[grant.ID.UUID]; !ok {
+					seen[grant.ID.UUID] = struct{}{}
+					ids = append(ids, grant.ID.UUID)
+				}
+			}
 		}
 	}
 	return Scope{OrganizationIDs: ids}

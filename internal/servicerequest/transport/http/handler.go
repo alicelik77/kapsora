@@ -79,6 +79,7 @@ func NewHandler(svc *application.Service, deny Denier, logger *slog.Logger) *Han
 // rather than a verb in a body, which is what makes "who may do this" a routing fact.
 func (h *Handler) Routes(r chi.Router, mw Middlewares) {
 	r.Get("/", h.ListServiceRequests)
+	r.Get("/creators", h.ListCreators)
 	r.With(wrap(mw.Create)).Post("/", h.CreateServiceRequest)
 	r.Get("/{requestId}", h.GetServiceRequest)
 	r.Patch("/{requestId}", h.PatchServiceRequestDraft)

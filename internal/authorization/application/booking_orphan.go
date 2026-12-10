@@ -57,14 +57,14 @@ func (s *Service) RetireBookingOrphanInTx(ctx context.Context, tx pgx.Tx,
 	if in.ExpectedAuthorizationID != uuid.Nil && keyed.ID != in.ExpectedAuthorizationID {
 		return ErrBookingOrphanProvenance
 	}
-	current, err := s.repo.LockAuthorization(ctx, tx, rc.TenantID, keyed.ID, Scope{})
+	current, err := s.repo.LockAuthorization(ctx, tx, rc.TenantID, keyed.ID, systemScope())
 	if err != nil {
 		return err
 	}
 	if current.RequestID != in.RequestID || current.ID != keyed.ID {
 		return ErrBookingOrphanProvenance
 	}
-	request, err := s.repo.GetRequest(ctx, tx, rc.TenantID, current.RequestID, Scope{})
+	request, err := s.repo.GetRequest(ctx, tx, rc.TenantID, current.RequestID, systemScope())
 	if err != nil {
 		return err
 	}

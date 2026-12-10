@@ -66,7 +66,8 @@ func (p *Pricing) PriceLines(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 		requested := item.RequestedAmount
 		items = append(items, pricingapp.QuoteItemInput{
 			ServiceDefinitionID: &definition, Quantity: item.Quantity,
-			RequestedAmount: &requested,
+			RequestedAmount:  &requested,
+			SurgicalCriteria: item.SurgicalCriteria,
 		})
 		if item.EntitlementCode == "" {
 			codes = append(codes, nil)
@@ -85,6 +86,7 @@ func (p *Pricing) PriceLines(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	}
 	return claimapp.PricingResult{
 		CurrencyCode: priced.CurrencyCode, Lines: priced.Result.Items,
+		PriceItemIDs: priced.PriceItemIDs, RuleSetVersionIDs: priced.RuleSetVersionIDs,
 	}, nil
 }
 

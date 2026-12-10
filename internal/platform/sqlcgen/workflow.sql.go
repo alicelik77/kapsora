@@ -141,39 +141,57 @@ func (q *Queries) CompleteWorkItem(ctx context.Context, arg CompleteWorkItemPara
 }
 
 const completeWorkItemForAggregate = `-- name: CompleteWorkItemForAggregate :execrows
-UPDATE workflow.work_item
-   SET status       = 'COMPLETED',
-       outcome_code = $1,
-       completed_at = now(),
-       completed_by = $2,
-       updated_by   = $3
- WHERE tenant_id = $4
-   AND aggregate_type = $5
-   AND aggregate_id = $6
-   AND status IN ('OPEN', 'CLAIMED')
+WITH prior AS (
+    SELECT id, status
+      FROM workflow.work_item
+     WHERE tenant_id = $1
+       AND aggregate_type = $3
+       AND aggregate_id = $4
+       AND status IN ('OPEN', 'CLAIMED', 'ESCALATED')
+     FOR UPDATE
+), closed AS (
+    UPDATE workflow.work_item i
+       SET status       = 'COMPLETED',
+           outcome_code = $5,
+           completed_at = now(),
+           completed_by = $6,
+           updated_by   = $2
+      FROM prior p
+     WHERE i.tenant_id = $1 AND i.id = p.id
+     RETURNING i.id, p.status AS from_status
+)
+INSERT INTO workflow.status_event (tenant_id, aggregate_type, aggregate_id,
+    from_status, to_status, transition_code, actor_id, metadata_json)
+SELECT $1, 'WORK_ITEM', c.id, c.from_status,
+       'COMPLETED', 'SOURCE_DECISION', $2,
+       jsonb_build_object('source_aggregate_type', $3,
+                          'source_aggregate_id', $4,
+                          'outcome_code', $5)
+  FROM closed c
 `
 
 type CompleteWorkItemForAggregateParams struct {
-	OutcomeCode   *string
-	CompletedBy   uuid.NullUUID
-	ActorID       uuid.NullUUID
 	TenantID      uuid.UUID
-	AggregateType string
-	AggregateID   uuid.UUID
+	ActorID       uuid.NullUUID
+	AggregateType interface{}
+	AggregateID   interface{}
+	OutcomeCode   interface{}
+	CompletedBy   uuid.NullUUID
 }
 
 // The other half: the module that raised the work says it is finished, because the thing the
 // work was about has been decided. OPEN as well as CLAIMED, so a decision taken by somebody
 // who never picked the item up still closes it rather than leaving a queue full of work
-// nobody has to do.
+// nobody has to do. ESCALATED is also closed only here, by the module that owns the
+// source decision; the generic worklist Complete command must not decide that source.
 func (q *Queries) CompleteWorkItemForAggregate(ctx context.Context, arg CompleteWorkItemForAggregateParams) (int64, error) {
 	result, err := q.db.Exec(ctx, completeWorkItemForAggregate,
-		arg.OutcomeCode,
-		arg.CompletedBy,
-		arg.ActorID,
 		arg.TenantID,
+		arg.ActorID,
 		arg.AggregateType,
 		arg.AggregateID,
+		arg.OutcomeCode,
+		arg.CompletedBy,
 	)
 	if err != nil {
 		return 0, err
@@ -918,10 +936,9 @@ SELECT i.id, i.queue_id, i.aggregate_type, i.aggregate_id, i.title, i.priority,
         OR i.aggregate_type = $7::text)
    AND ($8::uuid IS NULL OR i.aggregate_id = $8::uuid)
    AND ($9::boolean IS NULL
-        OR ($9::boolean
-            AND i.due_at IS NOT NULL AND i.due_at < $10)
-        OR (NOT $9::boolean
-            AND (i.due_at IS NULL OR i.due_at >= $10)))
+        OR $9::boolean =
+           (i.status IN ('OPEN','CLAIMED','ESCALATED')
+            AND i.due_at IS NOT NULL AND i.due_at < $10))
    AND ($11::timestamptz IS NULL
         OR (i.created_at, i.id) < ($11::timestamptz, $12::uuid))
  ORDER BY i.created_at DESC, i.id DESC
@@ -967,8 +984,9 @@ type ListWorkItemsRow struct {
 }
 
 // `assigned_to_me` and `overdue` are the two questions the morning list is: what is mine,
-// and what is late. `overdue` is answered from the item's own due_at, never from the
-// queue's SLA, so an item is late by the clock it was given.
+// and what unresolved work is late. The overdue filter uses the item's own due_at,
+// never the queue's current SLA. Finished work remains available through the unfiltered
+// history/status view, but cannot appear in the operational overdue=true view.
 func (q *Queries) ListWorkItems(ctx context.Context, arg ListWorkItemsParams) ([]ListWorkItemsRow, error) {
 	rows, err := q.db.Query(ctx, listWorkItems,
 		arg.TenantID,

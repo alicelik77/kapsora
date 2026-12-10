@@ -16,6 +16,7 @@ package healthhttp
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/celikbros/kapsora/internal/health/application"
 	"github.com/celikbros/kapsora/internal/health/domain"
+	healthfinancepolicyapp "github.com/celikbros/kapsora/internal/healthfinancepolicy/application"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
 )
@@ -236,6 +238,9 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	case errors.Is(err, application.ErrReportNotFound):
 		problem(w, r, http.StatusNotFound, "medical-reports/not-found", "MEDICAL_REPORT_NOT_FOUND",
 			"Tedavi raporu bulunamadı", "")
+	case errors.Is(err, application.ErrReportDetailSchemaUnavailable):
+		problem(w, r, http.StatusUnprocessableEntity, "medical-reports/detail-schema-unavailable",
+			"REPORT_DETAIL_SCHEMA_UNAVAILABLE", "Rapor ayrıntısı için etkin şema gerekli", "")
 	case errors.Is(err, application.ErrReportImmutable):
 		// The freeze the whole package exists for. 409 rather than 403: the caller is
 		// allowed to write reports, and this one has simply stopped being writable.
@@ -289,9 +294,15 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		problem(w, r, http.StatusUnprocessableEntity, "inpatient-stays/admission-window",
 			"ADMISSION_DATE_OUT_OF_WINDOW", "Yatış tarihi izin verilen aralığın dışında",
 			"Geriye ve ileriye dönük yatış tarihi sınırları tenant ayarlarında belirlenir.")
+	case errors.Is(err, healthfinancepolicyapp.ErrAdmissionConfiguration):
+		problem(w, r, http.StatusConflict, "inpatient-stays/admission-policy-configuration",
+			"ADMISSION_POLICY_CONFIGURATION_INVALID", "Admission policy configuration invalid", "")
 	case errors.Is(err, application.ErrStayTransitionInvalid):
 		problem(w, r, http.StatusConflict, "inpatient-stays/transition-invalid",
 			"INPATIENT_STAY_TRANSITION_INVALID", "Yatış bu durumda bu işleme uygun değil", "")
+	case errors.Is(err, application.ErrStayBillableServicesInvalid):
+		problem(w, r, http.StatusUnprocessableEntity, "inpatient-stays/billable-services-invalid",
+			"STAY_BILLING_INVALID", "Yatış faturalama hizmetleri geçersiz", "Güncel hizmet satırlarını ve miktarlarını kontrol edin.")
 	case errors.Is(err, application.ErrStayCaseClosed):
 		problem(w, r, http.StatusConflict, "health-cases/closed", "HEALTH_CASE_CLOSED",
 			"Sağlık vakası kapalı", "Kapanmış bir vakaya yatış eklenemez.")
@@ -306,6 +317,10 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	case errors.Is(err, application.ErrAdmissionDiagnosisMismatch):
 		problem(w, r, http.StatusUnprocessableEntity, "inpatient-stays/diagnosis-mismatch",
 			"INPATIENT_STAY_DIAGNOSIS_MISMATCH", "Yatış tanısı bu vakaya ait değil", "")
+	case errors.Is(err, application.ErrAdmissionReportRequired):
+		problem(w, r, http.StatusUnprocessableEntity, "inpatient-stays/report-required", "ADMISSION_REPORT_REQUIRED", "Onaylı yatış raporu ve planlanan tarih gerekli", "")
+	case errors.Is(err, application.ErrAdmissionReportMismatch):
+		problem(w, r, http.StatusUnprocessableEntity, "inpatient-stays/report-date-mismatch", "ADMISSION_REPORT_DATE_MISMATCH", "Raporun planlanan yatış tarihi başvuruyla uyuşmuyor", "Yeni yatış süreci başlatın.")
 	case errors.Is(err, application.ErrStayNotDischarged):
 		problem(w, r, http.StatusConflict, "inpatient-stays/not-discharged",
 			"INPATIENT_STAY_NOT_DISCHARGED", "Yatış henüz taburcu edilmedi",
@@ -317,9 +332,8 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		problem(w, r, http.StatusBadRequest, "generic/cursor-invalid", "CURSOR_INVALID",
 			"Sayfa imleci geçersiz", "")
 	default:
-		// A health error carries no clinical data: this module's errors name ids, codes and
-		// statuses, and no diagnosis code or note ever reaches one.
-		h.logger.Error("health command failed", "error", err)
+		// Wrapped driver errors can carry a diagnosis or clinical note in their detail.
+		h.logger.Error("health command failed", "request_id", httpx.RequestIDFrom(r.Context()), "error_type", fmt.Sprintf("%T", err))
 		problem(w, r, http.StatusInternalServerError, "generic/internal-error", "INTERNAL_ERROR",
 			"Beklenmeyen hata", "")
 	}

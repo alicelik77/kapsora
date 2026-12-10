@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/celikbros/kapsora/internal/audit"
 	"github.com/celikbros/kapsora/internal/identity"
@@ -66,9 +67,10 @@ func (s *Service) Policy() domain.Policy { return s.policy }
 
 // LoginInput is what the login endpoint received.
 type LoginInput struct {
-	Username string
-	Password string
-	Meta     SessionMeta
+	Username          string
+	Password          string
+	Meta              SessionMeta
+	PreviousSessionID string
 }
 
 // SessionView is a session plus the profile fields the frontend displays. Login and
@@ -125,15 +127,28 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (SessionView, error)
 	if err := s.credentials.RegisterSuccess(ctx, account.ActorID, now); err != nil {
 		return SessionView{}, fmt.Errorf("identity: register success: %w", err)
 	}
+	var rehashHash string
 	if needsRehash {
-		if hash, hErr := domain.HashPassword(in.Password, s.hashParams); hErr == nil {
-			_ = s.credentials.SetPassword(ctx, account.ActorID, hash, now)
-		}
+		// Keep expensive hashing outside the transaction. A stale verified hash
+		// cannot be rehashed or used to create a session after another change.
+		rehashHash, _ = domain.HashPassword(in.Password, s.hashParams)
 	}
 
-	session, err := s.openSession(ctx, account.ActorID, in.Meta, now)
+	var previous identity.Session
+	if in.PreviousSessionID != "" {
+		// This is only for the logout audit after successful replacement. The
+		// transaction still deletes the old id even if this lookup misses.
+		previous, _ = s.sessions.Get(ctx, in.PreviousSessionID)
+	}
+	session, deleted, err := s.openLoginSession(ctx, account.ActorID, in.Meta, in.PreviousSessionID, account.PasswordHash, rehashHash, now)
 	if err != nil {
 		return SessionView{}, err
+	}
+	if deleted && previous.ActorID != uuid.Nil {
+		s.record(ctx, audit.Event{
+			ActorID: nullUUID(previous.ActorID), Category: audit.CategoryAuthentication,
+			ActionCode: "session.logout", Outcome: audit.OutcomeSuccess,
+		})
 	}
 	s.auditLogin(ctx, account.ActorID, audit.OutcomeSuccess, "")
 	return SessionView{
@@ -172,22 +187,23 @@ func (s *Service) Describe(ctx context.Context, sessionID string) (SessionView, 
 	}, nil
 }
 
-func (s *Service) openSession(ctx context.Context, actorID uuid.UUID, meta SessionMeta, now time.Time) (identity.Session, error) {
+func (s *Service) openLoginSession(ctx context.Context, actorID uuid.UUID, meta SessionMeta, previousID, expectedHash, rehashHash string, now time.Time) (identity.Session, bool, error) {
 	id, err := domain.NewToken()
 	if err != nil {
-		return identity.Session{}, err
+		return identity.Session{}, false, err
 	}
 	session := identity.Session{
-		ID:         id,
-		ActorID:    actorID,
-		CreatedAt:  now,
-		LastSeenAt: now,
-		ExpiresAt:  s.policy.ExpiresAt(now),
+		ID: id, ActorID: actorID, CreatedAt: now, LastSeenAt: now,
+		ExpiresAt: s.policy.ExpiresAt(now),
 	}
-	if err := s.sessions.CreateWithMeta(ctx, session, meta); err != nil {
-		return identity.Session{}, fmt.Errorf("identity: create session: %w", err)
+	deleted, err := s.sessions.CreateReplacingWithMeta(ctx, session, meta, previousID, expectedHash, rehashHash, s.lockout, s.now)
+	if err != nil {
+		if errors.Is(err, ErrInvalidCredentials) || errors.Is(err, ErrActorSuspended) || errors.Is(err, ErrAccountLocked) {
+			return identity.Session{}, false, err
+		}
+		return identity.Session{}, false, fmt.Errorf("identity: replace login session: %w", err)
 	}
-	return session, nil
+	return session, deleted, nil
 }
 
 // Logout deletes the session. It is idempotent: logging out twice is not an error.
@@ -290,17 +306,8 @@ func (s *Service) ChangePassword(ctx context.Context, sessionID, current, next s
 	if err != nil {
 		return err
 	}
-	if err := s.credentials.SetPassword(ctx, account.ActorID, hash, now); err != nil {
-		return fmt.Errorf("identity: set password: %w", err)
-	}
-
-	// End every other session of this actor, then restore the caller's own.
-	if _, err := s.sessions.DeleteByActor(ctx, account.ActorID); err != nil {
-		return fmt.Errorf("identity: revoke sessions: %w", err)
-	}
-	session.LastSeenAt = now
-	if err := s.sessions.CreateWithMeta(ctx, session, SessionMeta{}); err != nil {
-		return fmt.Errorf("identity: restore session: %w", err)
+	if err := s.credentials.ChangePasswordPreservingSession(ctx, account.ActorID, sessionID, account.PasswordHash, hash, s.now, s.policy, s.lockout); err != nil {
+		return fmt.Errorf("identity: change password: %w", err)
 	}
 	s.auditPassword(ctx, account.ActorID, audit.OutcomeSuccess, "")
 	return nil
@@ -321,9 +328,64 @@ func (s *Service) LoadSession(ctx context.Context, sessionID string) (identity.S
 		_ = s.sessions.Delete(ctx, sessionID)
 		return identity.Session{}, identity.ErrSessionNotFound
 	}
+	account, err := s.credentials.FindByActorID(ctx, session.ActorID)
+	if err != nil {
+		if errors.Is(err, ErrAccountNotFound) {
+			_ = s.sessions.Delete(ctx, sessionID)
+			return identity.Session{}, identity.ErrSessionNotFound
+		}
+		return identity.Session{}, fmt.Errorf("identity: look up session actor: %w", err)
+	}
+	if account.Status != ActorActive && account.Status != ActorInvited {
+		_ = s.sessions.Delete(ctx, sessionID)
+		return identity.Session{}, ErrActorSuspended
+	}
 	if s.policy.NeedsTouch(session, now) {
 		if err := s.sessions.Touch(ctx, sessionID, now); err != nil {
 			return identity.Session{}, fmt.Errorf("identity: touch session: %w", err)
+		}
+		session.LastSeenAt = now
+	}
+	return session, nil
+}
+
+// LoadSessionTx rechecks the same session and actor policy after a caller's
+// transaction lock wait, without acquiring another pooled connection.
+func (s *Service) LoadSessionTx(ctx context.Context, tx pgx.Tx, sessionID string) (identity.Session, error) {
+	if sessionID == "" {
+		return identity.Session{}, identity.ErrSessionNotFound
+	}
+	sessions, ok := s.sessions.(interface {
+		GetTx(context.Context, pgx.Tx, string) (identity.Session, error)
+		TouchTx(context.Context, pgx.Tx, string, time.Time) error
+	})
+	credentials, credOK := s.credentials.(interface {
+		FindByActorIDTx(context.Context, pgx.Tx, uuid.UUID) (Account, error)
+	})
+	if !ok || !credOK {
+		return identity.Session{}, errors.New("identity: transaction session repository unavailable")
+	}
+	session, err := sessions.GetTx(ctx, tx, sessionID)
+	if err != nil {
+		return identity.Session{}, err
+	}
+	now := s.now()
+	if s.policy.Evaluate(session, now) != domain.StatusActive {
+		return identity.Session{}, identity.ErrSessionNotFound
+	}
+	account, err := credentials.FindByActorIDTx(ctx, tx, session.ActorID)
+	if errors.Is(err, ErrAccountNotFound) {
+		return identity.Session{}, identity.ErrSessionNotFound
+	}
+	if err != nil {
+		return identity.Session{}, fmt.Errorf("identity: look up session actor: %w", err)
+	}
+	if account.Status != ActorActive && account.Status != ActorInvited {
+		return identity.Session{}, ErrActorSuspended
+	}
+	if s.policy.NeedsTouch(session, now) {
+		if err := sessions.TouchTx(ctx, tx, sessionID, now); err != nil {
+			return identity.Session{}, err
 		}
 		session.LastSeenAt = now
 	}

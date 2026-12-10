@@ -9,6 +9,7 @@ import (
 	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/claim/domain"
 	"github.com/celikbros/kapsora/internal/identity"
+	"github.com/celikbros/kapsora/internal/platform/idempotency"
 	"github.com/celikbros/kapsora/internal/platform/outbox"
 )
 
@@ -70,11 +71,13 @@ func (s *Service) CreateAdjustment(ctx context.Context, rc identity.RequestConte
 	claimID uuid.UUID, in AdjustmentInput,
 ) (AdjustmentView, error) {
 	var out AdjustmentView
+	var parent ClaimRecord
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		record, err := s.repo.LockClaim(ctx, tx, rc.TenantID, claimID, scopeOf(rc))
+		record, err := s.repo.LockClaim(ctx, tx, rc.TenantID, claimID, scopeForPermission(rc, PermissionFinancialReview))
 		if err != nil {
 			return err
 		}
+		parent = record
 		// Cutting or restoring money on a claim is a decision on it: not on your own.
 		if err := identity.RefuseOwnFile(rc, record.PersonID); err != nil {
 			return err
@@ -122,11 +125,15 @@ func (s *Service) CreateAdjustment(ctx context.Context, rc identity.RequestConte
 	// The totals are answered by the readiness endpoint's own code, in its own transaction,
 	// so the figure a caller reads back after a command is produced by the same function the
 	// figure they read before it was. Two sums would be two answers.
-	readiness, err := s.InvoiceReadiness(ctx, rc, claimID)
+	readiness, err := s.invoiceReadinessForPermission(ctx, rc, claimID, PermissionFinancialReview)
 	if err != nil {
 		return AdjustmentView{}, err
 	}
 	out.Readiness = readiness
+	idempotency.RecordClaimAuthority(ctx, idempotency.ClaimAuthority{
+		Command: "claim.adjust", ClaimID: parent.ID, PersonID: parent.PersonID,
+		ProviderOrganizationID: parent.ProviderOrganizationID, AdjustmentID: out.Adjustment.ID,
+	})
 	return out, nil
 }
 
@@ -262,7 +269,7 @@ func (s *Service) ListAdjustments(ctx context.Context, rc identity.RequestContex
 ) ([]AdjustmentRecord, error) {
 	var out []AdjustmentRecord
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := s.repo.GetClaim(ctx, tx, rc.TenantID, claimID, scopeOf(rc)); err != nil {
+		if _, err := s.repo.GetClaim(ctx, tx, rc.TenantID, claimID, scopeForPermission(rc, PermissionRead)); err != nil {
 			return err
 		}
 		rows, err := s.repo.ListAdjustments(ctx, tx, rc.TenantID, claimID)

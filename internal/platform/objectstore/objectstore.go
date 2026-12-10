@@ -1,9 +1,6 @@
-// Package objectstore is the port every file in KAPSORA travels through. It exists
-// because of one rule the document pipeline is built on (v1.2 39.14): a file is never
-// stored in the database, and the API never carries its bytes either. A client uploads
-// straight into the quarantine bucket through a short-lived presigned URL and downloads
-// straight out of the secure bucket through another one; the only bytes the platform's own
-// processes ever read are the ones the worker streams to the virus scanner.
+// Package objectstore keeps file bytes outside the database. S3 uses signed
+// uploads; all secure reads stream through authenticated API routes. Both keep
+// uploads quarantined until the worker records a clean scanner verdict.
 //
 // The interface is deliberately small and says nothing about S3. Everything above it
 // speaks in buckets and keys, which is what makes the whole pipeline testable against an
@@ -22,9 +19,19 @@ import (
 // than a status code so callers do not have to know the transport underneath.
 var ErrNotFound = errors.New("objectstore: object not found")
 
-// PresignedURL is a URL that grants one operation on one key for a limited time. It is
-// the only thing a client ever receives: the API hands out permission to talk to the
-// object store, never the bytes themselves.
+// StreamingStore is the storage-neutral byte interface. Put accepts an immutable
+// upload, Get streams it, and Move promotes it without exposing its filesystem path.
+// Local implements Move using a same-filesystem atomic rename.
+type StreamingStore interface {
+	Put(context.Context, string, string, io.Reader, int64) error
+	Get(context.Context, string, string) (io.ReadCloser, error)
+	Move(context.Context, string, string, string, string) error
+	Delete(context.Context, string, string) error
+	Exists(context.Context, string, string) (bool, error)
+}
+
+// PresignedURL describes a transfer target. Upload targets may be store-signed
+// bearer URLs; download targets are authenticated logical-document API routes.
 type PresignedURL struct {
 	URL       string
 	Method    string
@@ -52,8 +59,7 @@ type Store interface {
 	PresignPut(ctx context.Context, bucket, key string, c PutConstraint) (PresignedURL, error)
 	// PresignGet returns a URL that reads one object for ttl.
 	PresignGet(ctx context.Context, bucket, key string, ttl time.Duration) (PresignedURL, error)
-	// Open streams an object. The worker uses it to feed the scanner; nothing else in the
-	// platform reads a file body.
+	// Open streams an object for worker scanning and authenticated byte delivery.
 	Open(ctx context.Context, bucket, key string) (io.ReadCloser, error)
 	// Write stores bytes the platform itself produced. It is the one way into this store
 	// that does not go through a client's presigned URL, and it exists for exactly one kind

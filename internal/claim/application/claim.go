@@ -10,6 +10,7 @@ import (
 
 	"github.com/celikbros/kapsora/internal/audit"
 	"github.com/celikbros/kapsora/internal/claim/domain"
+	healthapp "github.com/celikbros/kapsora/internal/health/application"
 	"github.com/celikbros/kapsora/internal/identity"
 )
 
@@ -26,6 +27,8 @@ type NewLineInput struct {
 	MedicalReportID     *uuid.UUID
 	PractitionerID      *uuid.UUID
 	Description         *string
+	DeviceItem          *DeviceItem
+	Surgery             *SurgeryItem
 }
 
 // NewClaimInput is the create command.
@@ -101,7 +104,7 @@ func (s *Service) ListClaims(ctx context.Context, rc identity.RequestContext, f 
 			return err
 		}
 		rows, err := s.repo.ListClaims(ctx, tx, rc.TenantID, ClaimQuery{
-			Scope: scopeOf(rc), PersonID: f.PersonID, CaseID: f.CaseID,
+			Scope: scopeForPermission(rc, PermissionRead), PersonID: f.PersonID, CaseID: f.CaseID,
 			ProviderOrganizationID: f.ProviderOrganizationID, Status: f.Status,
 			ServiceDateFrom: f.ServiceDateFrom, ServiceDateTo: f.ServiceDateTo,
 			After: after, PageSize: pageSize + 1,
@@ -152,7 +155,7 @@ func (s *Service) GetClaim(ctx context.Context, rc identity.RequestContext, id u
 		if err := s.validateAccess(ctx, tx, req); err != nil {
 			return err
 		}
-		record, err := s.repo.GetClaim(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		record, err := s.repo.GetClaim(ctx, tx, rc.TenantID, id, scopeForPermission(rc, PermissionRead))
 		if err != nil {
 			return err
 		}
@@ -199,9 +202,11 @@ func (s *Service) viewClaim(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 		return ClaimView{}, err
 	}
 	_, exceptions := readRouting(version.Snapshot)
+	views := buildLineViews(lines, decisions, p)
+	attachPricingEvidence(views, version.Snapshot, p)
 	return ClaimView{
 		Projection: p, Claim: projectClaim(record, p),
-		Lines:      buildLineViews(lines, decisions, p),
+		Lines:      views,
 		Exceptions: projectExceptions(exceptions, p),
 	}, nil
 }
@@ -238,10 +243,18 @@ func (s *Service) CreateClaim(ctx context.Context, rc identity.RequestContext, i
 	if err := validateLineInputs(in.Lines); err != nil {
 		return ClaimView{}, err
 	}
+	if err := checkSpecialtyShape(in.Lines); err != nil {
+		return ClaimView{}, err
+	}
+	if containsSpecialty(in.Lines) && !healthapp.ClinicalGrantFor(rc, PermissionClinicalRead, healthapp.ClinicalResource{
+		PersonID: in.PersonID, ProviderOrganizationID: &in.ProviderOrganizationID,
+	}) {
+		return ClaimView{}, fieldError("lines", "CLINICAL_GRANT", "özel klinik satır bilgisi için klinik yetki gerekli")
+	}
 	if in.ProviderOrganizationID == uuid.Nil {
 		return ClaimView{}, fieldError("providerOrganizationId", "REQUIRED", "sağlayıcı kurumu zorunlu")
 	}
-	if err := checkProviderScope(rc, in.ProviderOrganizationID); err != nil {
+	if err := checkProviderPermission(rc, PermissionCreate, in.ProviderOrganizationID); err != nil {
 		return ClaimView{}, err
 	}
 	channel := in.Channel
@@ -263,6 +276,9 @@ func (s *Service) CreateClaim(ctx context.Context, rc identity.RequestContext, i
 		if err := s.checkServices(ctx, tx, rc.TenantID, in.Lines); err != nil {
 			return err
 		}
+		if err := s.resolveLineSpecialties(ctx, tx, rc.TenantID, in.ProviderOrganizationID, in.ServiceDateFrom, in.Lines); err != nil {
+			return err
+		}
 		if in.SourceType != nil || in.SourceID != nil {
 			return fieldError("source", "SOURCE_REQUIRED", "Kaynak hasarlari kaynak aktarimindan olusturulmalidir.")
 		}
@@ -275,11 +291,19 @@ func (s *Service) CreateClaim(ctx context.Context, rc identity.RequestContext, i
 				return fieldError("caseId", "SOURCE_REQUIRED", "Yatis hasari taburculuk aktarimindan olusturulmalidir.")
 			}
 		}
+		if err := s.checkAuthorizationLineage(ctx, tx, rc.TenantID, AuthorizationLineage{
+			AuthorizationID: uuidValue(in.AuthorizationID), PersonID: in.PersonID,
+			EnrollmentID: in.EnrollmentID, ProgramID: in.ProgramID,
+			ProviderOrganizationID: in.ProviderOrganizationID,
+			SourceType:             caseSource(in.CaseID), SourceID: in.CaseID, CaseID: in.CaseID,
+		}); err != nil {
+			return err
+		}
 		record, err := s.createDraft(ctx, tx, rc, in, channel)
 		if err != nil {
 			return err
 		}
-		decision, err := s.projectionFor(ctx, tx, rc, record, AccessRequest{})
+		decision, err := s.projectionFor(ctx, tx, rc, record, req)
 		if err != nil {
 			return err
 		}
@@ -289,6 +313,7 @@ func (s *Service) CreateClaim(ctx context.Context, rc identity.RequestContext, i
 	if err != nil {
 		return ClaimView{}, err
 	}
+	recordClaimResult(ctx, "claim.create", out, uuid.Nil)
 	return out, nil
 }
 
@@ -314,6 +339,40 @@ func (s *Service) createDraft(ctx context.Context, tx pgx.Tx, rc identity.Reques
 		return ClaimRecord{}, err
 	}
 	return record, nil
+}
+
+func (s *Service) checkAuthorizationLineage(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
+	in AuthorizationLineage,
+) error {
+	if in.AuthorizationID == uuid.Nil {
+		return nil
+	}
+	ok, err := s.repo.LockAuthorizationLineage(ctx, tx, tenantID, in)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fieldError("authorizationId", "INVALID", "Provizyon bu hasara ait değil.")
+	}
+	return nil
+}
+
+func (s *Service) checkStoredAuthorizationLineage(ctx context.Context, tx pgx.Tx,
+	tenantID uuid.UUID, record ClaimRecord,
+) error {
+	return s.checkAuthorizationLineage(ctx, tx, tenantID, AuthorizationLineage{
+		AuthorizationID: uuidValue(record.AuthorizationID), PersonID: record.PersonID,
+		EnrollmentID: record.EnrollmentID, ProgramID: record.ProgramID,
+		ProviderOrganizationID: record.ProviderOrganizationID,
+		SourceType:             record.SourceType, SourceID: record.SourceID, CaseID: record.CaseID,
+	})
+}
+
+func uuidValue(id *uuid.UUID) uuid.UUID {
+	if id == nil {
+		return uuid.Nil
+	}
+	return *id
 }
 
 // createWithReference retries a reference collision rather than making somebody read one.
@@ -377,7 +436,7 @@ func (s *Service) PatchDraft(ctx context.Context, rc identity.RequestContext, id
 
 	var out ClaimView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, scopeForPermission(rc, PermissionCreate))
 		if err != nil {
 			return err
 		}
@@ -402,6 +461,22 @@ func (s *Service) PatchDraft(ctx context.Context, rc identity.RequestContext, id
 				return fieldError("caseId", "SOURCE_REQUIRED", "Yatis hasari taburculuk aktarimindan olusturulmalidir.")
 			}
 		}
+		sourceType, sourceID := current.SourceType, current.SourceID
+		if !isInpatientStayClaim(current) {
+			if in.CaseID != nil {
+				sourceType, sourceID = caseSource(in.CaseID), in.CaseID
+			} else if sourceType != nil && *sourceType == domain.SourceHealthCase {
+				sourceType, sourceID = nil, nil
+			}
+		}
+		if err := s.checkAuthorizationLineage(ctx, tx, rc.TenantID, AuthorizationLineage{
+			AuthorizationID: uuidValue(in.AuthorizationID), PersonID: current.PersonID,
+			EnrollmentID: current.EnrollmentID, ProgramID: current.ProgramID,
+			ProviderOrganizationID: current.ProviderOrganizationID,
+			SourceType:             sourceType, SourceID: sourceID, CaseID: in.CaseID,
+		}); err != nil {
+			return err
+		}
 		updated, err := s.repo.UpdateDraft(ctx, tx, rc.TenantID, id, DraftRow{
 			ServiceDateFrom: domain.DateOnly(in.ServiceDateFrom),
 			ServiceDateTo:   domain.DateOnly(in.ServiceDateTo), Channel: channel,
@@ -419,12 +494,13 @@ func (s *Service) PatchDraft(ctx context.Context, rc identity.RequestContext, id
 		}); err != nil {
 			return err
 		}
-		out, err = s.reload(ctx, tx, rc, id)
+		out, err = s.reload(ctx, tx, rc, id, PermissionCreate)
 		return err
 	})
 	if err != nil {
 		return ClaimView{}, err
 	}
+	recordClaimResult(ctx, "claim.update", out, uuid.Nil)
 	return out, nil
 }
 
@@ -439,10 +515,13 @@ func (s *Service) PutLines(ctx context.Context, rc identity.RequestContext, id u
 	if err := validateLineInputs(lines); err != nil {
 		return ClaimView{}, err
 	}
+	if err := checkSpecialtyShape(lines); err != nil {
+		return ClaimView{}, err
+	}
 
 	var out ClaimView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, scopeForPermission(rc, PermissionCreate))
 		if err != nil {
 			return err
 		}
@@ -461,17 +540,37 @@ func (s *Service) PutLines(ctx context.Context, rc identity.RequestContext, id u
 		}
 		// A financial projection cannot round-trip clinical references. Preserve them
 		// for the same numbered service; refuse changing a clinically linked service.
-		if !rc.Has(PermissionClinicalRead) {
+		if !healthapp.ClinicalGrantFor(rc, PermissionClinicalRead, healthapp.ClinicalResource{
+			PersonID: current.PersonID, ProviderOrganizationID: &current.ProviderOrganizationID,
+		}) {
+			if containsSpecialty(lines) {
+				return fieldError("lines", "CLINICAL_GRANT", "özel klinik satır bilgisi için klinik yetki gerekli")
+			}
 			previous, err := s.repo.ListLines(ctx, tx, rc.TenantID, version.ID)
 			if err != nil {
 				return err
+			}
+			for _, old := range previous {
+				if old.DiagnosisID == nil && old.MedicalReportID == nil && old.DeviceItem == nil && old.Surgery == nil {
+					continue
+				}
+				found := false
+				for _, incoming := range lines {
+					if incoming.LineNo == old.LineNo {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return fieldError("lines", "CLINICAL_LINK", "klinik bağlantılı satır klinik yetki olmadan silinemez")
+				}
 			}
 			for i := range lines {
 				for _, old := range previous {
 					if old.LineNo != lines[i].LineNo {
 						continue
 					}
-					if old.DiagnosisID != nil || old.MedicalReportID != nil {
+					if old.DiagnosisID != nil || old.MedicalReportID != nil || old.DeviceItem != nil || old.Surgery != nil {
 						if old.ServiceDefinitionID != lines[i].ServiceDefinitionID {
 							return fieldError("lines", "CLINICAL_LINK", "Klinik kayda bağlı hizmet değiştirilemez.")
 						}
@@ -479,8 +578,13 @@ func (s *Service) PutLines(ctx context.Context, rc identity.RequestContext, id u
 					lines[i].DiagnosisID = old.DiagnosisID
 					lines[i].MedicalReportID = old.MedicalReportID
 					lines[i].Description = old.Description
+					lines[i].DeviceItem = old.DeviceItem
+					lines[i].Surgery = old.Surgery
 				}
 			}
+		}
+		if err := s.resolveLineSpecialties(ctx, tx, rc.TenantID, current.ProviderOrganizationID, current.ServiceDateFrom, lines); err != nil {
+			return err
 		}
 
 		if err := s.repo.ReplaceLines(ctx, tx, rc.TenantID, version.ID,
@@ -502,12 +606,13 @@ func (s *Service) PutLines(ctx context.Context, rc identity.RequestContext, id u
 		}); err != nil {
 			return err
 		}
-		out, err = s.reload(ctx, tx, rc, id)
+		out, err = s.reload(ctx, tx, rc, id, PermissionCreate)
 		return err
 	})
 	if err != nil {
 		return ClaimView{}, err
 	}
+	recordClaimResult(ctx, "claim.lines.put", out, uuid.Nil)
 	return out, nil
 }
 
@@ -523,7 +628,7 @@ func (s *Service) Cancel(ctx context.Context, rc identity.RequestContext, id uui
 
 	var out ClaimView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, scopeForPermission(rc, PermissionCancel))
 		if err != nil {
 			return err
 		}
@@ -532,6 +637,9 @@ func (s *Service) Cancel(ctx context.Context, rc identity.RequestContext, id uui
 		}
 		if current.RowVersion != in.ExpectedVersion {
 			return ErrVersionMismatch
+		}
+		if err := s.checkStoredAuthorizationLineage(ctx, tx, rc.TenantID, current); err != nil {
+			return err
 		}
 		now := s.now().UTC()
 		moved, err := s.repo.SetStatus(ctx, tx, rc.TenantID, id, StatusRow{
@@ -556,12 +664,13 @@ func (s *Service) Cancel(ctx context.Context, rc identity.RequestContext, id uui
 		}); err != nil {
 			return err
 		}
-		out, err = s.reload(ctx, tx, rc, id)
+		out, err = s.reload(ctx, tx, rc, id, PermissionCancel)
 		return err
 	})
 	if err != nil {
 		return ClaimView{}, err
 	}
+	recordClaimResult(ctx, "claim.cancel", out, uuid.Nil)
 	return out, nil
 }
 
@@ -569,7 +678,7 @@ func (s *Service) Cancel(ctx context.Context, rc identity.RequestContext, id uui
 func (s *Service) ListVersions(ctx context.Context, rc identity.RequestContext, id uuid.UUID) ([]VersionRecord, error) {
 	var out []VersionRecord
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := s.repo.GetClaim(ctx, tx, rc.TenantID, id, scopeOf(rc)); err != nil {
+		if _, err := s.repo.GetClaim(ctx, tx, rc.TenantID, id, scopeForPermission(rc, PermissionRead)); err != nil {
 			return err
 		}
 		rows, err := s.repo.ListVersions(ctx, tx, rc.TenantID, id)
@@ -599,7 +708,7 @@ func (s *Service) GetVersion(ctx context.Context, rc identity.RequestContext, id
 		if err := s.validateAccess(ctx, tx, req); err != nil {
 			return err
 		}
-		record, err := s.repo.GetClaim(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		record, err := s.repo.GetClaim(ctx, tx, rc.TenantID, id, scopeForPermission(rc, PermissionRead))
 		if err != nil {
 			return err
 		}
@@ -622,6 +731,7 @@ func (s *Service) GetVersion(ctx context.Context, rc identity.RequestContext, id
 			Lines:      buildLineViews(lines, decisions, decision.Projection),
 			Exceptions: projectExceptions(exceptions, decision.Projection),
 		}
+		attachPricingEvidence(out.Lines, version.Snapshot, decision.Projection)
 		switch {
 		case decision.Projection == ProjectionClinical:
 			return s.recordAccess(ctx, tx, rc, record.PersonID, record.ID,
@@ -646,13 +756,21 @@ func (s *Service) GetVersion(ctx context.Context, rc identity.RequestContext, id
 // "who looked at this person's clinical data", and the person who just wrote it is on the
 // business audit row instead, where a write belongs.
 func (s *Service) reload(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	id uuid.UUID,
+	id uuid.UUID, permission string,
 ) (ClaimView, error) {
-	record, err := s.repo.GetClaim(ctx, tx, rc.TenantID, id, scopeOf(rc))
+	return s.reloadWithAccess(ctx, tx, rc, id, permission, AccessRequest{})
+}
+
+// reloadWithAccess honors a command's explicit projection/purpose headers.
+// Fixed authoring commands retain reload's established empty-request behavior.
+func (s *Service) reloadWithAccess(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	id uuid.UUID, permission string, req AccessRequest,
+) (ClaimView, error) {
+	record, err := s.repo.GetClaim(ctx, tx, rc.TenantID, id, scopeForPermission(rc, permission))
 	if err != nil {
 		return ClaimView{}, err
 	}
-	decision, err := s.projectionFor(ctx, tx, rc, record, AccessRequest{})
+	decision, err := s.projectionFor(ctx, tx, rc, record, req)
 	if err != nil && !errors.Is(err, ErrAccessPurposeRequired) {
 		return ClaimView{}, err
 	}
@@ -740,6 +858,7 @@ func lineRows(versionID uuid.UUID, lines []NewLineInput, actorID *uuid.UUID) []N
 			CurrencyCode: currency, DiagnosisID: line.DiagnosisID,
 			MedicalReportID: line.MedicalReportID, PractitionerID: line.PractitionerID,
 			Description: trimmedPtr(line.Description), ActorID: actorID,
+			DeviceItem: line.DeviceItem, Surgery: line.Surgery,
 		})
 	}
 	return out
@@ -759,6 +878,7 @@ func copyLines(versionID uuid.UUID, lines []LineRecord, actorID *uuid.UUID) []Ne
 			CurrencyCode: line.CurrencyCode, DiagnosisID: line.DiagnosisID,
 			MedicalReportID: line.MedicalReportID, PractitionerID: line.PractitionerID,
 			Description: line.Description, ActorID: actorID,
+			DeviceItem: line.DeviceItem, Surgery: line.Surgery,
 		})
 	}
 	return out

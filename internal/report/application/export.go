@@ -12,8 +12,10 @@ import (
 
 	"github.com/celikbros/kapsora/internal/audit"
 	"github.com/celikbros/kapsora/internal/identity"
+	"github.com/celikbros/kapsora/internal/platform/documentgraph"
 	"github.com/celikbros/kapsora/internal/platform/objectstore"
 	"github.com/celikbros/kapsora/internal/platform/outbox"
+	"github.com/celikbros/kapsora/internal/report/authority"
 	"github.com/celikbros/kapsora/internal/report/domain"
 	"github.com/celikbros/kapsora/internal/report/settings"
 )
@@ -45,11 +47,11 @@ func (s *Service) CreateExport(ctx context.Context, rc identity.RequestContext,
 	// **The sensitive kind needs the sensitive grant.** It is checked here rather than in the
 	// transport because it is a property of what is being asked for, not of the route: the same
 	// endpoint produces four harmless kinds and one that carries prose about people.
-	if domain.SensitiveKind(in.Kind) && !rc.Has(PermissionExportSensitive) {
-		return Export{}, ErrExportSensitive
-	}
-	if in.ProviderOrganizationID != nil && !scopeOf(rc).Allows(*in.ProviderOrganizationID) {
+	if !authority.For(rc, PermissionExport).Allows(in.ProviderOrganizationID) {
 		return Export{}, ErrProviderScope
+	}
+	if domain.SensitiveKind(in.Kind) && !authority.For(rc, PermissionExportSensitive).Allows(in.ProviderOrganizationID) {
+		return Export{}, ErrExportSensitive
 	}
 	parameters := in.Parameters
 	if parameters == nil {
@@ -123,7 +125,7 @@ func (s *Service) GetExport(ctx context.Context, rc identity.RequestContext, id 
 	var out Export
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		out, err = s.repo.GetExport(ctx, tx, rc.TenantID, id, requesterFilter(rc, own))
+		out, err = s.repo.GetExport(ctx, tx, rc.TenantID, id, requesterFilter(rc, own), authority.For(rc, PermissionRead).IDs())
 		return err
 	})
 	if err != nil {
@@ -150,7 +152,7 @@ func (s *Service) ListExports(ctx context.Context, rc identity.RequestContext, f
 	err = s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := s.repo.ListExports(ctx, tx, rc.TenantID, ExportQueryOptions{
 			RequestedBy: requesterFilter(rc, f.Mine), Kind: f.Kind, Status: f.Status,
-			After: after, PageSize: pageSize + 1,
+			ScopeIDs: authority.For(rc, PermissionRead).IDs(), After: after, PageSize: pageSize + 1,
 		})
 		if err != nil {
 			return err
@@ -192,17 +194,33 @@ func (s *Service) DownloadExport(ctx context.Context, rc identity.RequestContext
 	purposeCode, reasonText string, own bool,
 ) (objectstore.PresignedURL, Export, error) {
 	var (
-		export Export
-		ready  Export
+		export  Export
+		ready   Export
+		current = rc
 	)
-	now := s.now().UTC()
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		found, err := s.repo.GetExport(ctx, tx, rc.TenantID, id, requesterFilter(rc, own))
+		// FOR UPDATE is the wait point. Grants may be revoked while this read
+		// waits on another download or a worker, so refresh them after it returns.
+		found, err := s.repo.LockExport(ctx, tx, rc.TenantID, id)
 		if err != nil {
 			return err
 		}
+		if s.refreshExportContext != nil {
+			current, err = s.refreshExportContext(ctx, rc)
+			if err != nil {
+				return err
+			}
+		}
+		if current.TenantID != rc.TenantID || current.Principal.ActorID != rc.Principal.ActorID ||
+			!authority.For(current, PermissionExport).Allows(found.ProviderOrganizationID) ||
+			(own && found.RequestedBy != current.Principal.ActorID) {
+			return ErrExportNotFound
+		}
+		if domain.SensitiveKind(found.Kind) && !authority.For(current, PermissionExportSensitive).Allows(found.ProviderOrganizationID) {
+			return ErrExportSensitive
+		}
 		export = found
-		if err := downloadableOrError(found, now); err != nil {
+		if err := downloadableOrError(found, s.now().UTC()); err != nil {
 			return err
 		}
 		count, err := s.repo.CountExportDownload(ctx, tx, rc.TenantID, found.ID)
@@ -211,7 +229,7 @@ func (s *Service) DownloadExport(ctx context.Context, rc identity.RequestContext
 		}
 		found.DownloadCount = count
 		ready = found
-		return s.recordExportAccess(ctx, tx, rc, found, purposeCode, reasonText,
+		return s.recordExportAccess(ctx, tx, current, found, purposeCode, reasonText,
 			audit.OutcomeSuccess)
 	})
 	if errors.Is(err, ErrExportExpired) {
@@ -219,7 +237,7 @@ func (s *Service) DownloadExport(ctx context.Context, rc identity.RequestContext
 		// is written in a transaction of its own: the refusal rolls the first one back, and an
 		// audit row that rolls back with the thing it was auditing is an audit row nobody ever
 		// sees.
-		if auditErr := s.recordExportDenial(ctx, rc, export, purposeCode, reasonText); auditErr != nil {
+		if auditErr := s.recordExportDenial(ctx, current, export, purposeCode, reasonText); auditErr != nil {
 			return objectstore.PresignedURL{}, Export{}, auditErr
 		}
 		return objectstore.PresignedURL{}, Export{}, err
@@ -231,7 +249,7 @@ func (s *Service) DownloadExport(ctx context.Context, rc identity.RequestContext
 	// The document's own download: it checks the scan status, refuses a purged file and writes
 	// the document access event. It runs in a transaction of its own, which is the ordinary cost
 	// of asking another module for something.
-	url, err := s.documents.Download(ctx, rc, *ready.DocumentID, purposeCode, reasonText)
+	url, err := s.documents.Download(ctx, current, *ready.DocumentID, purposeCode, reasonText)
 	if err != nil {
 		return objectstore.PresignedURL{}, Export{}, err
 	}
@@ -341,8 +359,9 @@ func (s *Service) HandleExportRequested(ctx context.Context, ev outbox.Delivery)
 	}
 
 	if err := s.renderExport(ctx, tenantID, export, &table); err != nil {
-		s.logger.Error("report: export render failed", "tenant_id", tenantID,
-			"export_id", export.ID, "kind", export.Kind, "error", err)
+		s.logger.Error("report: export render failed", "operation", "report.export.render",
+			"tenant_id", tenantID, "export_id", export.ID, "kind", export.Kind,
+			"error_type", fmt.Sprintf("%T", err))
 		return s.failExport(ctx, tenantID, export, failureCodeFor(err))
 	}
 	return nil
@@ -393,6 +412,9 @@ func (s *Service) renderExport(ctx context.Context, tenantID uuid.UUID, export E
 
 	rowCount := len(table.Rows)
 	return s.withSystemTx(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := documentgraph.Lock(ctx, tx, tenantID); err != nil {
+			return err
+		}
 		if _, err := s.repo.MarkExportReady(ctx, tx, tenantID, export.ID, documentID,
 			rowCount); err != nil {
 			return err

@@ -158,6 +158,13 @@ func (f *fixture) rc() identity.RequestContext {
 			application.PermissionSubmit: {}, application.PermissionReview: {},
 			application.PermissionCancel: {},
 		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:   {{Type: "TENANT"}},
+			application.PermissionCreate: {{Type: "TENANT"}},
+			application.PermissionSubmit: {{Type: "TENANT"}},
+			application.PermissionReview: {{Type: "TENANT"}},
+			application.PermissionCancel: {{Type: "TENANT"}},
+		},
 	}
 }
 
@@ -167,6 +174,9 @@ func (f *fixture) providerRC(scope uuid.UUID) identity.RequestContext {
 	rc.Scopes = []identity.Scope{{
 		Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: scope, Valid: true},
 	}}
+	for permission := range rc.Permissions {
+		rc.PermissionScopes[permission] = rc.Scopes
+	}
 	return rc
 }
 
@@ -923,6 +933,7 @@ func TestAGrantNamingNoOrganizationSeesNothing(t *testing.T) {
 
 	rc := f.rc()
 	rc.Scopes = []identity.Scope{{Type: application.ScopeOrganization}}
+	rc.PermissionScopes[application.PermissionRead] = rc.Scopes
 
 	if _, err := f.svc.Get(ctx, rc, view.Request.ID); !errors.Is(err, application.ErrRequestNotFound) {
 		t.Fatalf("error = %v, want ErrRequestNotFound: an empty grant must restrict, not widen", err)

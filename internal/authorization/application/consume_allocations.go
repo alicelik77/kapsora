@@ -79,7 +79,7 @@ func (s *Service) ConsumeAllocations(ctx context.Context, tx pgx.Tx, in ConsumeA
 	prepared := make([]preparedAllocation, 0, len(ordered))
 	replayCount := 0
 	for _, a := range ordered {
-		auth, lockErr := s.repo.LockAuthorization(ctx, tx, in.TenantID, a.AuthorizationID, Scope{})
+		auth, lockErr := s.repo.LockAuthorization(ctx, tx, in.TenantID, a.AuthorizationID, systemScope())
 		if lockErr != nil {
 			return out, lockErr
 		}

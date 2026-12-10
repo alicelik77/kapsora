@@ -103,7 +103,9 @@ const (
 	// AdjustmentAmount replaces the covered amount with Value.
 	AdjustmentAmount AdjustmentKind = "ADJUST_PRICE_AMOUNT"
 	// AdjustmentPercent scales the covered amount to Value per cent of itself.
-	AdjustmentPercent AdjustmentKind = "ADJUST_PRICE_PERCENT"
+	AdjustmentPercent         AdjustmentKind = "ADJUST_PRICE_PERCENT"
+	AdjustmentContractAmount  AdjustmentKind = "ADJUST_CONTRACT_AMOUNT"
+	AdjustmentContractPercent AdjustmentKind = "ADJUST_CONTRACT_PERCENT"
 	// AdjustmentReview marks the line as needing a person to look at it.
 	AdjustmentReview AdjustmentKind = "REVIEW"
 )
@@ -155,6 +157,7 @@ type LineResult struct {
 	LineNo       int
 	Outcome      Outcome
 	Requested    Money
+	BaseContract Money
 	Contract     Money
 	Covered      Money
 	Payer        Money
@@ -245,6 +248,19 @@ func calculateLine(item Item, minorUnits int) LineResult {
 
 	contract, explanations := contractAmount(*item.Price, item.Quantity, item.Requested)
 	line.Explanations = append(line.Explanations, explanations...)
+	if contract.IsNegative() {
+		contract = domain.ZeroQuantity()
+	}
+	for _, adj := range item.Adjustments {
+		switch adj.Kind {
+		case AdjustmentContractAmount:
+			contract = adj.Value
+			line.Explanations = append(line.Explanations, Explanation{Code: ExplanationPriceAdjusted, Severity: SeverityInfo, Source: adj.RuleCode})
+		case AdjustmentContractPercent:
+			contract = contract.Percent(adj.Value)
+			line.Explanations = append(line.Explanations, Explanation{Code: ExplanationPriceAdjusted, Severity: SeverityInfo, Source: adj.RuleCode})
+		}
+	}
 	if contract.IsNegative() {
 		contract = domain.ZeroQuantity()
 	}

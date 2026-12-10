@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
 
@@ -71,19 +72,67 @@ func TestRecovererWritesProblemWithoutLeakingPanic(t *testing.T) {
 func TestRequestLoggerCountsStatusAndBytes(t *testing.T) {
 	var buf strings.Builder
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))
-	h := RequestLogger(logger)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte("hello"))
-	}))
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/things?tckn=123", nil))
+	r := chi.NewRouter()
+	r.Use(RequestLogger(logger))
+	r.Route("/api/v1", func(inner chi.Router) {
+		inner.Post("/things/{thingId}", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte("hello"))
+		})
+	})
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/things/private-identifier?query-private-marker=secret", nil))
 
 	line := buf.String()
-	for _, want := range []string{`"status":201`, `"bytes":5`, `"path":"/things"`} {
+	for _, want := range []string{`"status":201`, `"bytes":5`, `"route":"/api/v1/things/{thingId}"`} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("log line missing %s: %s", want, line)
 		}
 	}
-	if strings.Contains(line, "tckn") {
-		t.Fatalf("query string must not be logged: %s", line)
+	for _, secret := range []string{"private-identifier", "query-private-marker"} {
+		if strings.Contains(line, secret) {
+			t.Fatalf("request data %q leaked into log: %s", secret, line)
+		}
+	}
+}
+
+func TestRequestLoggerUsesFixedFallbackForUnmatchedPathAndMethod(t *testing.T) {
+	var buf strings.Builder
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	r := chi.NewRouter()
+	r.Use(RequestLogger(logger))
+	r.Get("/known", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("private-identifier", "/unknown/private-identifier", nil))
+	line := buf.String()
+	for _, want := range []string{`"route":"<unmatched>"`, `"method":"OTHER"`, `"status":405`} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("log line missing %s: %s", want, line)
+		}
+	}
+	if strings.Contains(line, "private-identifier") {
+		t.Fatalf("unmatched request data leaked into log: %s", line)
+	}
+}
+
+func TestRecovererOmitsPanicValueAndRequestTarget(t *testing.T) {
+	var buf strings.Builder
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	r := chi.NewRouter()
+	r.Use(RequestID, Recoverer(logger), RequestLogger(logger))
+	r.Get("/imports/{importId}", func(http.ResponseWriter, *http.Request) {
+		panic("private-identifier")
+	})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/imports/private-identifier?value=private-identifier", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	line := buf.String()
+	for _, want := range []string{`"route":"/imports/{importId}"`, `"panic_type":"string"`, `"request_id":`} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("panic log missing %s: %s", want, line)
+		}
+	}
+	if strings.Contains(line, "private-identifier") {
+		t.Fatalf("panic or request data leaked into log: %s", line)
 	}
 }

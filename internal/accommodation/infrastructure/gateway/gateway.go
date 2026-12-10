@@ -80,7 +80,7 @@ func (r *Requests) CreateReservation(ctx context.Context, tx pgx.Tx, rc identity
 		ProviderOrganizationID: &provider, ServiceDate: in.ServiceDate,
 		RequestedStartAt: &start, RequestedEndAt: &end, Channel: in.Channel,
 		Items: []servicerequestdomain.ItemInput{item},
-	})
+	}, accommodationapp.PermissionBookingCreate, accommodationapp.PermissionBookingManage)
 	if err != nil {
 		return accommodationapp.BookingRequestRef{}, err
 	}
@@ -110,8 +110,9 @@ func (r *Requests) CreateReservation(ctx context.Context, tx pgx.Tx, rc identity
 			AccountID: c.AccountID, UnitFactor: factor, Units: units,
 		}
 	}
-	submitted, err := r.svc.SubmitInTxHolding(ctx, tx, rc, draft.Request.ID, nil,
-		draft.Request.RowVersion, held, bookingHold)
+	submitted, err := r.svc.SubmitInTxHoldingFor(ctx, tx, rc, draft.Request.ID, nil,
+		draft.Request.RowVersion, held,
+		[]string{accommodationapp.PermissionBookingCreate, accommodationapp.PermissionBookingManage}, bookingHold)
 	if err != nil {
 		if errors.Is(err, servicerequestapp.ErrBookingHoldInvalid) {
 			return accommodationapp.BookingRequestRef{}, accommodationapp.ErrQuoteStale
@@ -193,7 +194,11 @@ func (a *Authorizations) CreateForRequest(ctx context.Context, rc identity.Reque
 		// owed before anything was delivered.
 		input.MemberAmounts = map[int]string{1: in.MemberAmount}
 	}
-	view, err := a.svc.Create(ctx, rc, input)
+	view, err := a.svc.CreateForRequestSystem(ctx, rc, input, authorizationapp.SystemSource{
+		Kind: authorizationapp.SystemSourceBooking, SourceID: in.BookingID,
+		RequestID: in.RequestID, PersonID: in.PersonID,
+		ProviderOrganizationID: in.ProviderOrganizationID,
+	})
 	if err != nil {
 		return accommodationapp.BookingAuthorizationRef{}, err
 	}
@@ -243,6 +248,31 @@ func (a *Authorizations) IssueVoucher(ctx context.Context, tx pgx.Tx, rc identit
 	issued, err := a.svc.IssueVoucherInTx(ctx, tx, rc, authorizationapp.IssueVoucherInput{
 		AuthorizationID: in.AuthorizationID, ValidFrom: &validFrom, ValidTo: &validTo,
 		Replace: in.Replace, RevokeReasonCode: in.RevokeReasonCode,
+	}, accommodationapp.PermissionBookingCreate, accommodationapp.PermissionBookingManage)
+	if err != nil {
+		return accommodationapp.IssuedBookingVoucher{}, err
+	}
+	return accommodationapp.IssuedBookingVoucher{
+		ID: issued.Voucher.ID, MaskedToken: issued.Voucher.MaskedToken,
+		ValidFrom: issued.Voucher.ValidFrom, ValidTo: issued.Voucher.ValidTo,
+		Token: issued.Token,
+	}, nil
+}
+
+// IssueInitialVoucher is the decision worker's source-bound initial issue. Its token is
+// discarded by the worker; interactive rotation continues through IssueVoucher.
+func (a *Authorizations) IssueInitialVoucher(ctx context.Context, tx pgx.Tx,
+	rc identity.RequestContext, in accommodationapp.BookingVoucherInput,
+	source accommodationapp.BookingDecisionSource,
+) (accommodationapp.IssuedBookingVoucher, error) {
+	validFrom, validTo := in.ValidFrom, in.ValidTo
+	issued, err := a.svc.IssueVoucherSystemInTx(ctx, tx, rc, authorizationapp.IssueVoucherInput{
+		AuthorizationID: in.AuthorizationID, ValidFrom: &validFrom, ValidTo: &validTo,
+		Replace: in.Replace, RevokeReasonCode: in.RevokeReasonCode,
+	}, authorizationapp.SystemSource{
+		Kind: authorizationapp.SystemSourceBooking, SourceID: source.BookingID,
+		RequestID: source.RequestID, PersonID: source.PersonID,
+		ProviderOrganizationID: source.ProviderOrganizationID,
 	})
 	if err != nil {
 		return accommodationapp.IssuedBookingVoucher{}, err

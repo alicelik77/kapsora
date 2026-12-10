@@ -542,34 +542,35 @@ type BillingBatchInvoiceAdjustment struct {
 }
 
 type BillingInvoice struct {
-	ID                     uuid.UUID
-	TenantID               uuid.UUID
-	ProviderOrganizationID uuid.UUID
-	PayerOrganizationID    uuid.NullUUID
-	Source                 string
-	EdocumentID            uuid.NullUUID
-	InvoiceNumber          string
-	InvoiceDate            pgtype.Date
-	FiscalYear             int32
-	ProviderTaxIDHash      []byte
-	CurrencyCode           string
-	LineExtensionAmount    pgtype.Numeric
-	TaxAmount              pgtype.Numeric
-	PayableAmount          pgtype.Numeric
-	VatRate                pgtype.Numeric
-	DomainCode             string
-	Status                 string
-	SupersedesInvoiceID    uuid.NullUUID
-	SupersededByInvoiceID  uuid.NullUUID
-	BatchID                uuid.NullUUID
-	SubmittedAt            *time.Time
-	DocumentID             uuid.NullUUID
-	Notes                  *string
-	CreatedAt              time.Time
-	CreatedBy              uuid.NullUUID
-	UpdatedAt              time.Time
-	UpdatedBy              uuid.NullUUID
-	RowVersion             int64
+	ID                      uuid.UUID
+	TenantID                uuid.UUID
+	ProviderOrganizationID  uuid.UUID
+	PayerOrganizationID     uuid.NullUUID
+	Source                  string
+	EdocumentID             uuid.NullUUID
+	InvoiceNumber           string
+	InvoiceDate             pgtype.Date
+	FiscalYear              int32
+	ProviderTaxIDHash       []byte
+	CurrencyCode            string
+	LineExtensionAmount     pgtype.Numeric
+	TaxAmount               pgtype.Numeric
+	PayableAmount           pgtype.Numeric
+	VatRate                 pgtype.Numeric
+	DomainCode              string
+	Status                  string
+	SupersedesInvoiceID     uuid.NullUUID
+	SupersededByInvoiceID   uuid.NullUUID
+	BatchID                 uuid.NullUUID
+	SubmittedAt             *time.Time
+	DocumentID              uuid.NullUUID
+	Notes                   *string
+	CreatedAt               time.Time
+	CreatedBy               uuid.NullUUID
+	UpdatedAt               time.Time
+	UpdatedBy               uuid.NullUUID
+	RowVersion              int64
+	ElectronicInvoiceNumber *string
 }
 
 type BillingInvoiceClaim struct {
@@ -584,6 +585,17 @@ type BillingInvoiceClaim struct {
 	Active            bool
 	CreatedAt         time.Time
 	CreatedBy         uuid.NullUUID
+}
+
+type BillingInvoiceElectronicNumberEvent struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	InvoiceID      uuid.UUID
+	PreviousNumber *string
+	NewNumber      string
+	CapabilityID   uuid.NullUUID
+	RecordedAt     time.Time
+	RecordedBy     uuid.UUID
 }
 
 type BillingPaymentRecord struct {
@@ -603,6 +615,24 @@ type BillingPaymentRecord struct {
 	CreatedBy              uuid.NullUUID
 	UpdatedAt              time.Time
 	UpdatedBy              uuid.NullUUID
+	RowVersion             int64
+}
+
+type BillingProviderEinvoiceCapability struct {
+	ID                     uuid.UUID
+	TenantID               uuid.UUID
+	ProviderOrganizationID uuid.UUID
+	Version                int32
+	EffectiveFrom          pgtype.Date
+	Status                 string
+	CopyOnSubmit           bool
+	SourceRef              string
+	CreatedAt              time.Time
+	CreatedBy              uuid.UUID
+	UpdatedAt              time.Time
+	UpdatedBy              uuid.NullUUID
+	ActivatedAt            *time.Time
+	ActivatedBy            uuid.NullUUID
 	RowVersion             int64
 }
 
@@ -869,6 +899,25 @@ type ClaimClaimLineAuthorizationAllocation struct {
 	CreatedAt       time.Time
 }
 
+type ClaimClaimLineSpecialty struct {
+	TenantID                         uuid.UUID
+	ClaimLineID                      uuid.UUID
+	VersionID                        uuid.UUID
+	ItemKind                         string
+	DeviceBarcode                    *string
+	DeviceCodeSystemID               uuid.NullUUID
+	DeviceCodeSystemCode             *string
+	DeviceCodeSystemVersion          *string
+	DeviceCodeValueID                uuid.NullUUID
+	DeviceMappingID                  uuid.NullUUID
+	OperatorPractitionerID           uuid.NullUUID
+	AnesthetistPractitionerID        uuid.NullUUID
+	OperatingRoomServiceDefinitionID uuid.NullUUID
+	CriterionCodeSystemID            uuid.NullUUID
+	CriterionCodeSystemVersion       *string
+	SpecialCircumstanceCodes         []string
+}
+
 type ClaimClaimVersion struct {
 	ID               uuid.UUID
 	TenantID         uuid.UUID
@@ -887,6 +936,21 @@ type ClaimClaimVersion struct {
 	UpdatedAt        time.Time
 	UpdatedBy        uuid.NullUUID
 	RowVersion       int64
+}
+
+type ClaimInvoiceClassificationCapture struct {
+	TenantID          uuid.UUID
+	InvoiceID         uuid.UUID
+	ProviderID        uuid.UUID
+	InvoiceRowVersion int64
+	SchemaVersion     string
+	EvaluatorVersion  string
+	CapturedAt        time.Time
+	Outcome           string
+	Reason            string
+	CaseType          *string
+	AllocationCount   int32
+	Lineage           []byte
 }
 
 type ClaimLineDecision struct {
@@ -1142,6 +1206,13 @@ type DirectoryTenantOrganization struct {
 	RowVersion       int64
 }
 
+type DocumentInvoiceProtection struct {
+	TenantID  uuid.UUID
+	ObjectID  uuid.UUID
+	InvoiceID uuid.UUID
+	CreatedAt time.Time
+}
+
 type DocumentLegalHold struct {
 	ID            uuid.UUID
 	TenantID      uuid.UUID
@@ -1172,6 +1243,13 @@ type DocumentLink struct {
 	CreatedAt          time.Time
 }
 
+type DocumentMedicalReportProtection struct {
+	TenantID  uuid.UUID
+	ObjectID  uuid.UUID
+	ReportID  uuid.UUID
+	CreatedAt time.Time
+}
+
 type DocumentObject struct {
 	ID                        uuid.UUID
 	TenantID                  uuid.UUID
@@ -1193,6 +1271,8 @@ type DocumentObject struct {
 	UpdatedAt                 time.Time
 	UpdatedBy                 uuid.NullUUID
 	RowVersion                int64
+	OwnerPersonID             uuid.NullUUID
+	PurgePendingAt            *time.Time
 }
 
 type DocumentScanResult struct {
@@ -1217,6 +1297,39 @@ type DocumentVersion struct {
 	EncryptionKeyRef *string
 	CreatedAt        time.Time
 	CreatedBy        uuid.NullUUID
+}
+
+type FiscalReviewEvent struct {
+	ID                uuid.UUID
+	TenantID          uuid.UUID
+	InboxID           uuid.UUID
+	Action            string
+	PreviousInvoiceID uuid.NullUUID
+	InvoiceID         uuid.NullUUID
+	ActorID           uuid.UUID
+	OccurredAt        time.Time
+}
+
+type FiscalReviewInbox struct {
+	ID                     uuid.UUID
+	TenantID               uuid.UUID
+	DocumentID             uuid.UUID
+	ProviderOrganizationID uuid.UUID
+	XmlUuid                uuid.UUID
+	RawSha256              []byte
+	InvoiceNumber          string
+	IssueDate              pgtype.Date
+	ProfileID              string
+	InvoiceTypeCode        string
+	CurrencyCode           string
+	PayableAmount          string
+	TrustStatus            string
+	ReviewStatus           string
+	InvoiceID              uuid.NullUUID
+	CreatedBy              uuid.UUID
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	RowVersion             int64
 }
 
 type HealthClinicalAccessPurpose struct {
@@ -1304,6 +1417,7 @@ type HealthInpatientStay struct {
 	UpdatedAt               time.Time
 	UpdatedBy               uuid.NullUUID
 	RowVersion              int64
+	MedicalReportID         uuid.NullUUID
 }
 
 type HealthMedicalReport struct {
@@ -1337,6 +1451,67 @@ type HealthMedicalReport struct {
 	RowVersion                    int64
 }
 
+type HealthMedicalReportDetail struct {
+	TenantID             uuid.UUID
+	ReportID             uuid.UUID
+	ExternalReportNumber *string
+	PreparationType      *string
+	SchemaID             uuid.NullUUID
+	SchemaVersion        *string
+	SpecialtyDetails     []byte
+}
+
+type HealthMedicalReportDetailSchema struct {
+	ID                          uuid.UUID
+	TenantID                    uuid.UUID
+	ReportType                  string
+	ReportSubtype               *string
+	SchemaVersion               string
+	AllowedDetailKeys           []string
+	AllowedServiceDefinitionIds []uuid.UUID
+	PreparationTypes            []string
+	SourceRef                   string
+	EffectiveFrom               pgtype.Date
+	Status                      string
+	CreatedAt                   time.Time
+	CreatedBy                   uuid.NullUUID
+	UpdatedAt                   time.Time
+	ActivatedAt                 *time.Time
+	ActivatedBy                 uuid.NullUUID
+	RowVersion                  int64
+}
+
+type HealthMedicalReportRequirement struct {
+	ID                      uuid.UUID
+	TenantID                uuid.UUID
+	ProgramID               uuid.UUID
+	ServiceDefinitionID     uuid.UUID
+	SupersedesRequirementID uuid.NullUUID
+	SchemaVersion           string
+	Required                bool
+	ReportType              string
+	ReportSubtype           *string
+	EffectiveFrom           pgtype.Date
+	EffectiveTo             pgtype.Date
+	SourceRef               string
+	Status                  string
+	CreatedAt               time.Time
+	CreatedBy               uuid.UUID
+	ActivatedAt             *time.Time
+	ActivatedBy             uuid.NullUUID
+	UpdatedAt               time.Time
+	RowVersion              int64
+}
+
+type HealthMedicalReportRequirementSupersession struct {
+	TenantID         uuid.UUID
+	OldRequirementID uuid.UUID
+	NewRequirementID uuid.UUID
+	CutoffDate       pgtype.Date
+	ActivatedAt      time.Time
+	ActivatedBy      uuid.UUID
+}
+
 type HealthMedicalReportService struct {
 	ID                  uuid.UUID
 	TenantID            uuid.UUID
@@ -1363,6 +1538,59 @@ type HealthMedicalReportUsage struct {
 	CreatedBy  uuid.NullUUID
 }
 
+type HealthStayAdmissionPayerContextProof struct {
+	TenantID             uuid.UUID
+	StayID               uuid.UUID
+	CaseID               uuid.UUID
+	CaseRowVersion       int64
+	EnrollmentID         uuid.UUID
+	EnrollmentRowVersion int64
+	MembershipID         uuid.UUID
+	MembershipRowVersion int64
+	PersonID             uuid.UUID
+	PlanID               uuid.UUID
+	PlanRowVersion       int64
+	ProgramID            uuid.UUID
+	ProgramRowVersion    int64
+	PayerID              uuid.UUID
+	PayerRowVersion      int64
+	ContextVersion       string
+	BaseActivationID     uuid.UUID
+	PayerActivationID    uuid.UUID
+	ScheduleID           uuid.UUID
+	BackdateContentID    uuid.NullUUID
+	FutureContentID      uuid.NullUUID
+	AdmissionDay         pgtype.Date
+	CommandDay           pgtype.Date
+	TenantZone           string
+	CreatedAt            time.Time
+}
+
+type HealthStayBillableService struct {
+	ID                  uuid.UUID
+	TenantID            uuid.UUID
+	StayID              uuid.UUID
+	ServiceDefinitionID uuid.UUID
+	ProfileID           uuid.UUID
+	ProfileVersionNo    int32
+	UnitType            string
+	Basis               string
+	TenantZone          string
+	StartDate           pgtype.Date
+	EndDate             pgtype.Date
+	ExplicitQuantity    pgtype.Numeric
+	BillingQuantity     pgtype.Numeric
+	EntitlementQuantity pgtype.Numeric
+	AuthorizationID     uuid.NullUUID
+	SourceRevision      int64
+	SourceHash          string
+	State               string
+	AcceptedAt          time.Time
+	AcceptedBy          uuid.UUID
+	FrozenAt            *time.Time
+	FrozenBy            uuid.NullUUID
+}
+
 type HealthStayExtension struct {
 	ID               uuid.UUID
 	TenantID         uuid.UUID
@@ -1379,6 +1607,36 @@ type HealthStayExtension struct {
 	UpdatedAt        time.Time
 	UpdatedBy        uuid.NullUUID
 	RowVersion       int64
+}
+
+type HealthStayQuantityProfile struct {
+	ID                  uuid.UUID
+	TenantID            uuid.UUID
+	ProgramID           uuid.UUID
+	ServiceDefinitionID uuid.UUID
+	SupersedesProfileID uuid.NullUUID
+	VersionNo           int32
+	Basis               string
+	TenantZone          string
+	SourceReference     string
+	EffectiveFrom       pgtype.Date
+	EffectiveTo         pgtype.Date
+	Status              string
+	CreatedAt           time.Time
+	CreatedBy           uuid.UUID
+	UpdatedAt           time.Time
+	PublishedAt         *time.Time
+	PublishedBy         uuid.NullUUID
+	RowVersion          int64
+}
+
+type HealthStayQuantityProfileSupersession struct {
+	TenantID     uuid.UUID
+	OldProfileID uuid.UUID
+	NewProfileID uuid.UUID
+	CutoffDate   pgtype.Date
+	PublishedAt  time.Time
+	PublishedBy  uuid.UUID
 }
 
 type HealthStaySegment struct {
@@ -1433,6 +1691,17 @@ type IamCredential struct {
 	LastLoginAt        *time.Time
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
+}
+
+type IamInvitationCommandReceipt struct {
+	TenantID       uuid.UUID
+	ActorID        uuid.UUID
+	IdempotencyKey string
+	Command        string
+	InvitationID   uuid.UUID
+	Fingerprint    []byte
+	ResponseJson   []byte
+	CreatedAt      time.Time
 }
 
 type IamPermission struct {
@@ -1516,26 +1785,37 @@ type IamSession struct {
 }
 
 type IamTenantInvitation struct {
-	ID                   uuid.UUID
-	TenantID             uuid.UUID
-	ContactCipher        []byte
-	ContactHash          []byte
-	MaskedRecipient      *string
-	ProofDigest          []byte
-	DeliveryCipher       []byte
-	DeliveryGeneration   int32
-	DeliveryStatus       string
-	Status               string
-	AcceptedActorID      uuid.NullUUID
-	AcceptedMembershipID uuid.NullUUID
-	AcceptKey            *string
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
-	ExpiresAt            time.Time
-	TerminalAt           *time.Time
-	RowVersion           int64
-	AcceptedMode         *string
-	AcceptNewFingerprint []byte
+	ID                           uuid.UUID
+	TenantID                     uuid.UUID
+	ContactCipher                []byte
+	ContactHash                  []byte
+	MaskedRecipient              *string
+	ProofDigest                  []byte
+	DeliveryCipher               []byte
+	DeliveryGeneration           int32
+	DeliveryStatus               string
+	Status                       string
+	AcceptedActorID              uuid.NullUUID
+	AcceptedMembershipID         uuid.NullUUID
+	AcceptKey                    *string
+	CreatedAt                    time.Time
+	UpdatedAt                    time.Time
+	ExpiresAt                    time.Time
+	TerminalAt                   *time.Time
+	RowVersion                   int64
+	AcceptedMode                 *string
+	AcceptNewFingerprint         []byte
+	Purpose                      string
+	MemberPersonID               uuid.NullUUID
+	MakerActorID                 uuid.NullUUID
+	MakerMembershipID            uuid.NullUUID
+	MakerVerificationMethod      *string
+	MakerVerificationReference   *string
+	CheckerActorID               uuid.NullUUID
+	CheckerMembershipID          uuid.NullUUID
+	CheckerVerificationMethod    *string
+	CheckerVerificationReference *string
+	DeliveryChannel              string
 }
 
 type IamTenantInvitationCreateReceipt struct {
@@ -1811,6 +2091,435 @@ type PlatformFeatureFlag struct {
 	UpdatedAt   time.Time
 }
 
+type PlatformFieldCryptoState struct {
+	Singleton   bool
+	Mode        string
+	KeyVerifier []byte
+	CreatedAt   time.Time
+}
+
+type PlatformHealthFinancePolicyAdmissionActivation struct {
+	ID                      uuid.UUID
+	TenantID                uuid.UUID
+	CheckedScheduleID       uuid.UUID
+	TenantZone              string
+	DateBasis               string
+	DateTransitionAck       string
+	ActorID                 uuid.UUID
+	MembershipID            uuid.UUID
+	ReasonCode              string
+	ValidatorVersion        string
+	BackdateSourceStatus    string
+	BackdateNormalizedValue int32
+	BackdateRowVersion      *int64
+	BackdateCreatedAt       *time.Time
+	BackdateUpdatedAt       *time.Time
+	FutureSourceStatus      string
+	FutureNormalizedValue   int32
+	FutureRowVersion        *int64
+	FutureCreatedAt         *time.Time
+	FutureUpdatedAt         *time.Time
+	CoverageDatePartitions  int32
+	ReviewFingerprint       string
+	CreatedAt               time.Time
+}
+
+type PlatformHealthFinancePolicyAdmissionPayerActivation struct {
+	ID                     uuid.UUID
+	TenantID               uuid.UUID
+	BaseActivationID       uuid.UUID
+	CheckedScheduleID      uuid.UUID
+	TenantZone             string
+	ContextVersion         string
+	ActorID                uuid.UUID
+	MembershipID           uuid.UUID
+	ReasonCode             string
+	ValidatorVersion       string
+	CoverageDatePartitions int32
+	CoveragePayerContexts  int32
+	ReviewFingerprint      string
+	CreatedAt              time.Time
+}
+
+type PlatformHealthFinancePolicyBatchCountActivation struct {
+	ID                     uuid.UUID
+	TenantID               uuid.UUID
+	CheckedScheduleID      uuid.UUID
+	ActorID                uuid.UUID
+	MembershipID           uuid.UUID
+	ReasonCode             string
+	ValidatorVersion       string
+	MinimumSourceStatus    string
+	MinimumNormalizedValue int32
+	MinimumRowVersion      *int64
+	MinimumCreatedAt       *time.Time
+	MinimumUpdatedAt       *time.Time
+	MaximumSourceStatus    string
+	MaximumNormalizedValue int32
+	MaximumRowVersion      *int64
+	MaximumCreatedAt       *time.Time
+	MaximumUpdatedAt       *time.Time
+	CoverageDatePartitions int32
+	CoveragePayerContexts  int32
+	ReviewFingerprint      string
+	CreatedAt              time.Time
+}
+
+type PlatformHealthFinancePolicyBatchEligibilityActivation struct {
+	ID                   uuid.UUID
+	TenantID             uuid.UUID
+	CheckedPublicationID uuid.UUID
+	ActorID              uuid.UUID
+	MembershipID         uuid.UUID
+	AcknowledgementCode  string
+	ReviewFingerprint    string
+	ReasonCode           string
+	CreatedAt            time.Time
+}
+
+type PlatformHealthFinancePolicyBatchEligibilityDecision struct {
+	ID              uuid.UUID
+	TenantID        uuid.UUID
+	BatchID         uuid.UUID
+	Consumer        string
+	BatchRowVersion int64
+	ActivationID    uuid.UUID
+	PublicationID   uuid.UUID
+	ScheduleID      uuid.UUID
+	RuleID          uuid.NullUUID
+	PeriodFrom      pgtype.Date
+	PeriodTo        pgtype.Date
+	Origin          string
+	Grouping        string
+	MemberCount     int32
+	SourceCount     int32
+	ProofHash       string
+	Sealed          bool
+	CreatedAt       time.Time
+}
+
+type PlatformHealthFinancePolicyBatchEligibilityException struct {
+	ID         uuid.UUID
+	TenantID   uuid.UUID
+	RuleID     uuid.UUID
+	Ordinal    int32
+	SourceFrom pgtype.Date
+	SourceTo   pgtype.Date
+	TargetFrom pgtype.Date
+	TargetTo   pgtype.Date
+}
+
+type PlatformHealthFinancePolicyBatchEligibilityHead struct {
+	TenantID      uuid.UUID
+	PublicationID uuid.UUID
+	UpdatedAt     time.Time
+	RowVersion    int64
+}
+
+type PlatformHealthFinancePolicyBatchEligibilityMember struct {
+	TenantID          uuid.UUID
+	DecisionID        uuid.UUID
+	InvoiceID         uuid.UUID
+	InvoiceRowVersion int64
+	InvoiceDate       pgtype.Date
+	ExceptionID       uuid.NullUUID
+}
+
+type PlatformHealthFinancePolicyBatchEligibilityPublication struct {
+	ID                    uuid.UUID
+	TenantID              uuid.UUID
+	ScheduleID            uuid.UUID
+	PreviousPublicationID uuid.NullUUID
+	PublishedBy           uuid.UUID
+	MembershipID          uuid.UUID
+	ReasonCode            string
+	CreatedAt             time.Time
+}
+
+type PlatformHealthFinancePolicyBatchEligibilityReceipt struct {
+	TenantID      uuid.UUID
+	ActorID       uuid.UUID
+	MembershipID  uuid.UUID
+	OperationCode string
+	KeyHash       []byte
+	RequestHash   []byte
+	ResultBody    []byte
+	CreatedAt     time.Time
+}
+
+type PlatformHealthFinancePolicyBatchEligibilityRule struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	ScheduleID     uuid.UUID
+	Ordinal        int32
+	PayerID        uuid.NullUUID
+	EffectiveFrom  pgtype.Date
+	EffectiveTo    pgtype.Date
+	Grouping       string
+	ExceptionCount int32
+}
+
+type PlatformHealthFinancePolicyBatchEligibilitySchedule struct {
+	ID                uuid.UUID
+	TenantID          uuid.UUID
+	AuthorID          uuid.UUID
+	MembershipID      uuid.UUID
+	BasePublicationID uuid.NullUUID
+	ReasonCode        string
+	SchemaVersion     int32
+	RuleCount         int32
+	Sealed            bool
+	CreatedAt         time.Time
+	SourceEvidence    []byte
+}
+
+type PlatformHealthFinancePolicyBatchEligibilitySource struct {
+	TenantID         uuid.UUID
+	DecisionID       uuid.UUID
+	InvoiceID        uuid.UUID
+	ClaimID          uuid.UUID
+	ClaimVersionNo   int32
+	ClaimRowVersion  int64
+	CaseID           uuid.UUID
+	CaseRowVersion   int64
+	CaseType         string
+	SourceID         uuid.UUID
+	SourceType       string
+	SourceRowVersion int64
+}
+
+type PlatformHealthFinancePolicyCommandReceipt struct {
+	TenantID      uuid.UUID
+	ActorID       uuid.UUID
+	MembershipID  uuid.UUID
+	OperationCode string
+	KeyHash       []byte
+	RequestHash   []byte
+	ResultBody    []byte
+	CreatedAt     time.Time
+}
+
+type PlatformHealthFinancePolicyContent struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	FieldKey       string
+	ScopeType      string
+	PayerID        uuid.NullUUID
+	ValueInteger   *int32
+	ValueBoolean   *bool
+	ValueMoney     pgtype.Numeric
+	CurrencyCode   *string
+	CreatedBy      uuid.UUID
+	MembershipID   uuid.UUID
+	CreatedAt      time.Time
+	SourceEvidence []byte
+}
+
+type PlatformHealthFinancePolicyFinanceActivation struct {
+	ID                     uuid.UUID
+	TenantID               uuid.UUID
+	FieldKey               string
+	CurrencySelector       string
+	CheckedScheduleID      uuid.UUID
+	ActorID                uuid.UUID
+	MembershipID           uuid.UUID
+	ReasonCode             string
+	ValidatorVersion       string
+	LegacySourceStatus     string
+	LegacyNormalizedValue  string
+	LegacyRowVersion       *int64
+	LegacyCreatedAt        *time.Time
+	LegacyUpdatedAt        *time.Time
+	CoverageDatePartitions int32
+	CoveragePayerContexts  int32
+	ReviewFingerprint      string
+	CreatedAt              time.Time
+}
+
+type PlatformHealthFinancePolicyHead struct {
+	TenantID   uuid.UUID
+	ScheduleID uuid.UUID
+	UpdatedAt  time.Time
+	RowVersion int64
+}
+
+type PlatformHealthFinancePolicyInvoiceActivation struct {
+	ID                     uuid.UUID
+	TenantID               uuid.UUID
+	FieldKey               string
+	CurrencySelector       string
+	CheckedScheduleID      uuid.UUID
+	ActorID                uuid.UUID
+	MembershipID           uuid.UUID
+	ReasonCode             string
+	ValidatorVersion       string
+	LegacySourceStatus     string
+	LegacyNormalizedValue  string
+	LegacyRowVersion       *int64
+	LegacyCreatedAt        *time.Time
+	LegacyUpdatedAt        *time.Time
+	CoverageDatePartitions int32
+	CoveragePayerContexts  int32
+	ReviewFingerprint      string
+	CreatedAt              time.Time
+}
+
+type PlatformHealthFinancePolicyMonthlyCountActivation struct {
+	ID                              uuid.UUID
+	TenantID                        uuid.UUID
+	CheckedCountScheduleID          uuid.UUID
+	CheckedCountActivationID        uuid.UUID
+	CheckedEligibilityPublicationID uuid.UUID
+	CheckedEligibilityActivationID  uuid.UUID
+	ActorID                         uuid.UUID
+	MembershipID                    uuid.UUID
+	CapturedZone                    string
+	AcknowledgementCode             string
+	ReviewFingerprint               string
+	ReasonCode                      string
+	CreatedAt                       time.Time
+}
+
+type PlatformHealthFinancePolicyMonthlyCountDecision struct {
+	ID                       uuid.UUID
+	TenantID                 uuid.UUID
+	BatchID                  uuid.UUID
+	BatchRowVersion          int64
+	ActivationID             uuid.UUID
+	CountActivationID        uuid.UUID
+	CountScheduleID          uuid.UUID
+	EligibilityActivationID  uuid.UUID
+	EligibilityPublicationID uuid.UUID
+	EligibilityScheduleID    uuid.UUID
+	EligibilityRuleID        uuid.UUID
+	DefinitionVersion        string
+	EvaluatorVersion         string
+	QueryVersion             string
+	CapturedAt               time.Time
+	MvccSnapshot             string
+	TenantZone               string
+	ProviderID               uuid.UUID
+	PayerID                  uuid.UUID
+	DomainCode               string
+	CurrencyCode             string
+	SourceFrom               pgtype.Date
+	SourceTo                 pgtype.Date
+	TargetFrom               pgtype.Date
+	TargetTo                 pgtype.Date
+	CommandLocalDate         pgtype.Date
+	DateBasis                string
+	Cohort                   string
+	PopulationGrouping       string
+	SelectedCaseType         *string
+	Statuses                 []string
+	CountMode                string
+	PopulationTiming         string
+	SourceRelation           string
+	MemberMode               string
+	ThresholdExclusive       int32
+	Waive                    string
+	PopulationCount          int64
+	SelectedMemberCount      int32
+	WitnessCount             int32
+	WitnessKind              string
+	OriginalMinimum          int32
+	OriginalMaximum          int32
+	EffectiveMinimum         int32
+	EffectiveMaximum         int32
+	Applied                  bool
+	Reason                   string
+	Sealed                   bool
+	CreatedAt                time.Time
+}
+
+type PlatformHealthFinancePolicyMonthlyCountException struct {
+	TenantID           uuid.UUID
+	RuleID             uuid.UUID
+	ScheduleID         uuid.UUID
+	DefinitionVersion  string
+	DateBasis          string
+	Cohort             string
+	PopulationGrouping string
+	Statuses           []string
+	CountMode          string
+	PopulationTiming   string
+	SourceRelation     string
+	MemberMode         string
+	ThresholdExclusive int32
+	Waive              string
+}
+
+type PlatformHealthFinancePolicyMonthlyCountMember struct {
+	TenantID          uuid.UUID
+	DecisionID        uuid.UUID
+	InvoiceID         uuid.UUID
+	InvoiceRowVersion int64
+	BasisDate         pgtype.Date
+	Status            string
+	ProviderID        uuid.UUID
+	PayerID           uuid.UUID
+	DomainCode        string
+	CurrencyCode      string
+	CaseType          *string
+	Lineage           []byte
+}
+
+type PlatformHealthFinancePolicyMonthlyCountReceipt struct {
+	TenantID     uuid.UUID
+	ActorID      uuid.UUID
+	MembershipID uuid.UUID
+	KeyHash      []byte
+	RequestHash  []byte
+	ResultBody   []byte
+	CreatedAt    time.Time
+}
+
+type PlatformHealthFinancePolicyMonthlyCountWitness struct {
+	TenantID          uuid.UUID
+	DecisionID        uuid.UUID
+	InvoiceID         uuid.UUID
+	InvoiceRowVersion int64
+	BasisDate         pgtype.Date
+	Status            string
+	ProviderID        uuid.UUID
+	PayerID           uuid.UUID
+	DomainCode        string
+	CurrencyCode      string
+	CaseType          *string
+	Lineage           []byte
+}
+
+type PlatformHealthFinancePolicyPublication struct {
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	ScheduleID         uuid.UUID
+	PreviousScheduleID uuid.NullUUID
+	PublishedBy        uuid.UUID
+	MembershipID       uuid.UUID
+	ReasonCode         string
+	CreatedAt          time.Time
+}
+
+type PlatformHealthFinancePolicySchedule struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	ExpectedHeadID uuid.NullUUID
+	EntryCount     int32
+	CreatedBy      uuid.UUID
+	MembershipID   uuid.UUID
+	ReasonCode     string
+	CreatedAt      time.Time
+}
+
+type PlatformHealthFinancePolicyScheduleEntry struct {
+	TenantID      uuid.UUID
+	ScheduleID    uuid.UUID
+	Ordinal       int32
+	ContentID     uuid.UUID
+	EffectiveFrom pgtype.Date
+	EffectiveTo   pgtype.Date
+}
+
 type PlatformNumberSequence struct {
 	TenantID     uuid.UUID
 	SequenceKey  string
@@ -1819,6 +2528,19 @@ type PlatformNumberSequence struct {
 	NextValue    int64
 	PaddingWidth int16
 	UpdatedAt    time.Time
+}
+
+type PlatformPanelDemoActor struct {
+	Username string
+	ActorID  uuid.UUID
+}
+
+type PlatformPanelDemoInstallation struct {
+	Singleton      bool
+	FixtureVersion int32
+	Status         string
+	StartedAt      time.Time
+	CompletedAt    *time.Time
 }
 
 type PlatformTenant struct {
@@ -1914,6 +2636,7 @@ type ProviderPractitioner struct {
 	CreatedAt                time.Time
 	UpdatedAt                time.Time
 	RowVersion               int64
+	DiplomaNumber            *string
 }
 
 type ProviderPractitionerLocation struct {
@@ -1930,18 +2653,19 @@ type ProviderPractitionerLocation struct {
 }
 
 type ProviderProviderProfile struct {
-	ID                   uuid.UUID
-	TenantID             uuid.UUID
-	TenantOrganizationID uuid.UUID
-	ProviderType         string
-	Status               string
-	NetworkTier          *string
-	ContractedFrom       pgtype.Date
-	ContractedTo         pgtype.Date
-	Notes                *string
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
-	RowVersion           int64
+	ID                               uuid.UUID
+	TenantID                         uuid.UUID
+	TenantOrganizationID             uuid.UUID
+	ProviderType                     string
+	Status                           string
+	NetworkTier                      *string
+	ContractedFrom                   pgtype.Date
+	ContractedTo                     pgtype.Date
+	Notes                            *string
+	CreatedAt                        time.Time
+	UpdatedAt                        time.Time
+	RowVersion                       int64
+	RequirePractitionerDiplomaNumber bool
 }
 
 type ReportExport struct {
@@ -2169,6 +2893,71 @@ type ServiceFulfilmentItem struct {
 	ActualQuantity      pgtype.Numeric
 	ActualAmount        pgtype.Numeric
 	CreatedAt           time.Time
+}
+
+type ServiceProvisionAccess struct {
+	ID         uuid.UUID
+	TenantID   uuid.UUID
+	ArtifactID uuid.UUID
+	AccessedAt time.Time
+	AccessedBy uuid.NullUUID
+	Action     string
+}
+
+type ServiceProvisionArtifact struct {
+	ID                         uuid.UUID
+	TenantID                   uuid.UUID
+	AuthorizationID            uuid.UUID
+	RequestID                  uuid.UUID
+	Revision                   int32
+	TemplateVersion            int32
+	SourceAuthorizationVersion int64
+	SourceRequestVersion       int32
+	SourceStayVersion          *int64
+	Snapshot                   []byte
+	ContentSha256              []byte
+	DocumentID                 uuid.UUID
+	GeneratedAt                time.Time
+	GeneratedBy                uuid.NullUUID
+	CreatedAt                  time.Time
+}
+
+type ServiceProvisionSignature struct {
+	ID               uuid.UUID
+	TenantID         uuid.UUID
+	ArtifactID       uuid.UUID
+	RecipientName    string
+	CollectedAt      time.Time
+	CollectedBy      uuid.UUID
+	SignedDocumentID uuid.NullUUID
+	RecordedAt       time.Time
+}
+
+type ServiceProvisionTemplate struct {
+	TenantID          uuid.UUID
+	ProgramID         uuid.UUID
+	Version           int32
+	RequiresDischarge bool
+	Active            bool
+	CreatedAt         time.Time
+}
+
+type ServiceProvisionTemplatePolicy struct {
+	ID                uuid.UUID
+	TenantID          uuid.UUID
+	ProgramID         uuid.UUID
+	Version           int32
+	EffectiveFrom     pgtype.Date
+	RequiresDischarge bool
+	SourceRef         string
+	Status            string
+	CreatedAt         time.Time
+	CreatedBy         uuid.UUID
+	UpdatedAt         time.Time
+	UpdatedBy         uuid.NullUUID
+	ActivatedAt       *time.Time
+	ActivatedBy       uuid.NullUUID
+	RowVersion        int64
 }
 
 type ServiceServiceRequest struct {

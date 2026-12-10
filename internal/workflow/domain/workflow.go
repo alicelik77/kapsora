@@ -71,10 +71,12 @@ const (
 // Commands. Each one is a transition with its own precondition and permission; the
 // transition code is what the workflow.status_event row carries.
 const (
-	CommandClaim    = "CLAIM"
-	CommandRelease  = "RELEASE"
-	CommandReassign = "REASSIGN"
-	CommandComplete = "COMPLETE"
+	CommandClaim                     = "CLAIM"
+	CommandRelease                   = "RELEASE"
+	CommandReassign                  = "REASSIGN"
+	CommandRecover                   = "RECOVER"
+	CommandAcknowledgeReconciliation = "ACKNOWLEDGE_RECONCILIATION"
+	CommandComplete                  = "COMPLETE"
 	// CommandEscalate is the move the scheduler makes. It has no endpoint: nobody
 	// decides it, the clock does.
 	CommandEscalate = "ESCALATE"

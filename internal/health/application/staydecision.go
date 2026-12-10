@@ -163,9 +163,13 @@ func (s *Service) applyStayDecision(ctx context.Context, rc identity.RequestCont
 			return s.recordStay(ctx, tx, rc, "inpatient_stay.reject", stay,
 				map[string]any{"source": "SERVICE_REQUEST_DECISION"})
 		}
-		hold, err := s.authorizations.CreateForRequestInTx(ctx, tx, rc, StayAuthorizationInput{
+		hold, err := s.authorizations.CreateForRequestSystemInTx(ctx, tx, rc, StayAuthorizationInput{
 			RequestID: stay.ServiceRequestID, ValidFrom: stay.AdmissionAt,
 			ValidTo: stay.ExpectedDischargeAt, IdempotencyKey: stayAuthorizationKey(stay.ID),
+		}, StayAuthorizationSource{
+			Kind: StayAuthorizationSourceStay, SourceID: stay.ID,
+			RequestID: stay.ServiceRequestID, PersonID: stay.PersonID,
+			ProviderOrganizationID: stay.ProviderOrganizationID,
 		})
 		if err != nil {
 			return fmt.Errorf("health: authorize stay %s: %w", stay.ID, err)
@@ -241,18 +245,23 @@ func (s *Service) applyExtensionDecision(ctx context.Context, rc identity.Reques
 		if stay.AuthorizationID == nil {
 			return ErrStayTransitionInvalid
 		}
-		hold, err := s.authorizations.CreateForRequestInTx(ctx, tx, rc, StayAuthorizationInput{
+		source := StayAuthorizationSource{
+			Kind: StayAuthorizationSourceExtension, SourceID: extension.ID,
+			RequestID: extension.ServiceRequestID, PersonID: stay.PersonID,
+			ProviderOrganizationID: stay.ProviderOrganizationID,
+		}
+		hold, err := s.authorizations.CreateForRequestSystemInTx(ctx, tx, rc, StayAuthorizationInput{
 			RequestID: extension.ServiceRequestID, ValidFrom: stay.ExpectedDischargeAt,
 			ValidTo:        stay.ExpectedDischargeAt.AddDate(0, 0, extension.AdditionalDays),
 			IdempotencyKey: extensionAuthorizationKey(extension.ID),
-		})
+		}, source)
 		if err != nil {
 			return fmt.Errorf("health: authorize stay extension %s: %w", extension.ID, err)
 		}
 		approved := parseDays(hold.ApprovedDays)
 		newExpected := stay.ExpectedDischargeAt.AddDate(0, 0, wholeDays(approved))
-		if err := s.authorizations.ExtendValidityInTx(ctx, tx, rc, *stay.AuthorizationID,
-			newExpected, extendReasonCode); err != nil {
+		if err := s.authorizations.ExtendValiditySystemInTx(ctx, tx, rc, *stay.AuthorizationID,
+			newExpected, extendReasonCode, source); err != nil {
 			return fmt.Errorf("health: extend authorization of stay %s: %w", stay.ID, err)
 		}
 		moved, err := s.stayRepo.ApproveExtension(ctx, tx, rc.TenantID, extension.ID, hold.ID, nil)

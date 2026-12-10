@@ -105,8 +105,9 @@ func newAuthzServer(t *testing.T, recorder ...audit.Recorder) *authzServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	invitationRepo := identitypg.NewInvitationRepository(h.App, invitationKeys, invitationKeys, recorder...).WithDeliveryEnabled(true)
+	invitationRepo := identitypg.NewInvitationRepository(h.App, invitationKeys, invitationKeys, recorder...).WithDeliveryEnabled(true).WithManualEnabled(true)
 	invitationHandler := identityhttp.NewInvitationHandler(application.NewInvitationService(invitationRepo), mw, cursors, logger)
+	memberInvitationHandler := identityhttp.NewMemberInvitationHandler(invitationRepo, mw, logger)
 	providerService, err := providerapp.New(providerapp.Deps{Pool: h.App, Repo: providerpg.New(), Cipher: invitationKeys,
 		Index: invitationKeys, Audit: auditpg.New(), Cursors: cursors})
 	if err != nil {
@@ -152,6 +153,7 @@ func newAuthzServer(t *testing.T, recorder ...audit.Recorder) *authzServer {
 				roleChangeHandler.UserRoutes(r, idempotency.Middleware(h.App, idempotency.Options{CommandCode: "role_change.create", Scope: roleScope, HashHeaders: []string{"If-Match"}, BeforeStoredResult: roleChangeHandler.StoredResultGate}))
 			})
 			tenant.Route("/admin", func(r chi.Router) {
+				memberInvitationHandler.Routes(r)
 				roleHandler.CatalogRoutes(r)
 				roleScope := func(req *http.Request) (idempotency.Scope, bool) {
 					rc, ok := identity.FromContext(req.Context())

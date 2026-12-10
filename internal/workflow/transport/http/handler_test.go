@@ -87,9 +87,10 @@ func newServer(t *testing.T) *server {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rc := identity.RequestContext{
 				TenantID: s.tenant, MembershipID: uuid.New(),
-				Principal:   identity.Principal{ActorID: s.actor},
-				StepUpValid: true,
-				Permissions: map[string]struct{}{},
+				Principal:        identity.Principal{ActorID: s.actor},
+				StepUpValid:      true,
+				Permissions:      map[string]struct{}{},
+				PermissionScopes: map[string][]identity.Scope{},
 			}
 			if raw := r.Header.Get(actorHeader); raw != "" {
 				id, err := uuid.Parse(raw)
@@ -101,6 +102,7 @@ func newServer(t *testing.T) *server {
 			for _, p := range strings.Split(r.Header.Get(permsHeader), ",") {
 				if p != "" {
 					rc.Permissions[p] = struct{}{}
+					rc.PermissionScopes[p] = []identity.Scope{{Type: "TENANT"}}
 				}
 			}
 			if scope := r.Header.Get(scopeHeader); scope != "" {
@@ -205,6 +207,50 @@ func (s *server) do(t *testing.T, req request) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	s.handler.ServeHTTP(w, r)
 	return w
+}
+
+func TestReconciliationAcknowledgeRouteRequiresFinanceSupervisorAndEvidence(t *testing.T) {
+	s := newServer(t)
+	runID := uuid.New()
+	s.h.AdminExec(`INSERT INTO billing.reconciliation_run (tenant_id,id,scope,period_from,period_to,status,settled_total,open_total,difference,difference_count,differences)
+		VALUES ($1,$2,'TENANT','2026-06-14','2026-06-14','DIFFERENCES',125,125,125,1,'[{"reference":"SET-1"}]')`, s.tenant, runID)
+	item, err := s.svc.Raise(t.Context(), s.rc(), application.RaiseInput{
+		QueueID: s.queue, AggregateType: "RECONCILIATION_RUN", AggregateID: runID, Title: "Difference",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/work-items/" + item.ID.String() + "/acknowledge-reconciliation"
+	body := `{"reasonCode":"INVESTIGATED","reasonText":"Checked payment reference"}`
+	for _, tc := range []struct {
+		name, permissions string
+		status            int
+	}{
+		{"no supervisor", "worklist.read,report.read,settlement.read", http.StatusForbidden},
+		{"no report", "worklist.read,worklist.reassign,settlement.read", http.StatusForbidden},
+		{"no settlement", "worklist.read,worklist.reassign,report.read", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := s.do(t, request{method: http.MethodPost, path: path, permissions: tc.permissions, ifMatch: `"1"`, body: body})
+			if rec.Code != tc.status {
+				t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+	full := "worklist.read,worklist.reassign,report.read,settlement.read"
+	if rec := s.do(t, request{method: http.MethodPost, path: path, permissions: full, ifMatch: `"1"`, body: `{"reasonCode":"INVESTIGATED","reasonText":""}`}); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("missing evidence = %d: %s", rec.Code, rec.Body.String())
+	}
+	good := s.do(t, request{method: http.MethodPost, path: path, permissions: full, ifMatch: `"1"`, body: body})
+	if good.Code != http.StatusOK || good.Header().Get("ETag") == "" {
+		t.Fatalf("acknowledge = %d: %s", good.Code, good.Body.String())
+	}
+	if rec := s.do(t, request{method: http.MethodPost, path: path, permissions: full, ifMatch: `"1"`, body: body}); rec.Code != http.StatusPreconditionFailed {
+		t.Fatalf("stale = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := s.do(t, request{method: http.MethodPost, path: path, permissions: full, ifMatch: good.Header().Get("ETag"), body: body}); rec.Code != http.StatusConflict {
+		t.Fatalf("repeat = %d: %s", rec.Code, rec.Body.String())
+	}
 }
 
 func decode[T any](t *testing.T, w *httptest.ResponseRecorder) T {

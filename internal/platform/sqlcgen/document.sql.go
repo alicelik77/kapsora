@@ -22,7 +22,9 @@ SELECT EXISTS (
            AND stored.id = COALESCE(o.duplicate_of_object_id, o.id)
      WHERE b.tenant_id = $2 AND b.id = $3
        AND b.status = 'CONFIRMED'
-       AND p.provider_organization_id = ANY($4::uuid[])
+       AND NOT $4::bool
+       AND ($5::bool
+            OR p.provider_organization_id = ANY($6::uuid[]))
        AND o.owner_tenant_organization_id = p.provider_organization_id
        AND stored.owner_tenant_organization_id = p.provider_organization_id
        AND o.classification <> 'HEALTH' AND stored.classification <> 'HEALTH'
@@ -35,10 +37,12 @@ SELECT EXISTS (
 `
 
 type BookingEvidenceLinkAllowedParams struct {
-	DocumentID uuid.UUID
-	TenantID   uuid.UUID
-	BookingID  uuid.UUID
-	ScopeIds   []uuid.UUID
+	DocumentID      uuid.UUID
+	TenantID        uuid.UUID
+	BookingID       uuid.UUID
+	ScopeDenied     bool
+	ScopeTenantWide bool
+	ScopeIds        []uuid.UUID
 }
 
 // A narrow desk grant never becomes tenant-wide when organization scope is absent.
@@ -48,11 +52,34 @@ func (q *Queries) BookingEvidenceLinkAllowed(ctx context.Context, arg BookingEvi
 		arg.DocumentID,
 		arg.TenantID,
 		arg.BookingID,
+		arg.ScopeDenied,
+		arg.ScopeTenantWide,
 		arg.ScopeIds,
 	)
 	var allowed bool
 	err := row.Scan(&allowed)
 	return allowed, err
+}
+
+const bookingEvidenceReceiptProvider = `-- name: BookingEvidenceReceiptProvider :one
+SELECT p.provider_organization_id
+  FROM accommodation.booking b
+  JOIN accommodation.property p ON p.tenant_id = b.tenant_id AND p.id = b.property_id
+ WHERE b.tenant_id = $1 AND b.id = $2
+`
+
+type BookingEvidenceReceiptProviderParams struct {
+	TenantID  uuid.UUID
+	BookingID uuid.UUID
+}
+
+// Receipt replay checks the persisted source/provider without repeating the
+// historical CONFIRMED predicate, since a booking may progress after linking.
+func (q *Queries) BookingEvidenceReceiptProvider(ctx context.Context, arg BookingEvidenceReceiptProviderParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, bookingEvidenceReceiptProvider, arg.TenantID, arg.BookingID)
+	var provider_organization_id uuid.UUID
+	err := row.Scan(&provider_organization_id)
+	return provider_organization_id, err
 }
 
 const createDocumentLegalHold = `-- name: CreateDocumentLegalHold :one
@@ -180,13 +207,13 @@ const createDocumentObject = `-- name: CreateDocumentObject :one
 
 INSERT INTO document.object (
     id, tenant_id, object_key, classification, original_filename, content_type,
-    owner_tenant_organization_id, uploaded_by, created_by, updated_by)
+    owner_tenant_organization_id, owner_person_id, uploaded_by, created_by, updated_by)
 VALUES ($1, $2, $3,
         $4, $5, $6,
-        $7, $8,
-        $8, $8)
+        $7, $8, $9,
+        $9, $9)
 RETURNING id, object_key, bucket, classification, original_filename, content_type,
-          byte_size, sha256, scan_status, owner_tenant_organization_id,
+          byte_size, sha256, scan_status, owner_tenant_organization_id, owner_person_id,
           duplicate_of_object_id, uploaded_by, uploaded_at, purged_at, created_at, row_version
 `
 
@@ -198,6 +225,7 @@ type CreateDocumentObjectParams struct {
 	OriginalFilename          string
 	ContentType               string
 	OwnerTenantOrganizationID uuid.NullUUID
+	OwnerPersonID             uuid.NullUUID
 	ActorID                   uuid.NullUUID
 }
 
@@ -212,6 +240,7 @@ type CreateDocumentObjectRow struct {
 	Sha256                    []byte
 	ScanStatus                string
 	OwnerTenantOrganizationID uuid.NullUUID
+	OwnerPersonID             uuid.NullUUID
 	DuplicateOfObjectID       uuid.NullUUID
 	UploadedBy                uuid.NullUUID
 	UploadedAt                time.Time
@@ -229,12 +258,12 @@ type CreateDocumentObjectRow struct {
 // store holds the bytes and these rows hold the key they are under. The only bytea that
 // appears at all is a 32-byte digest.
 //
-// The boundary is the same shape the service request and authorization queries apply, over
-// this package's own resource: `scope_ids` is a nullable uuid[] of tenant organization ids,
-// NULL means the caller sees every document of the tenant and a non-null array binds it to
-// the documents those organizations own plus the tenant's own. It is applied in every read
-// including the single-row ones, so a document outside it is answered 404 rather than 403 —
-// that such a document exists at all is somebody else's business.
+// The boundary pairs explicit denial with either a member's bound person or staff's
+// tenant/organization alternatives. Denial wins first. A person scope requires the
+// logical object's owner_person_id; it never inherits the tenant-owned allowance.
+// Staff with NULL scope_ids retain tenant-wide authority, while organization ids
+// include their organizations and tenant-owned rows. These predicates run before
+// paging and in every single-object read, so inaccessible objects answer not found.
 //
 // The scan status is never a parameter. PENDING is the insert default, MarkScanning moves
 // to SCANNING, and CLEAN, INFECTED and FAILED each have a statement of their own whose
@@ -254,6 +283,7 @@ func (q *Queries) CreateDocumentObject(ctx context.Context, arg CreateDocumentOb
 		arg.OriginalFilename,
 		arg.ContentType,
 		arg.OwnerTenantOrganizationID,
+		arg.OwnerPersonID,
 		arg.ActorID,
 	)
 	var i CreateDocumentObjectRow
@@ -268,6 +298,7 @@ func (q *Queries) CreateDocumentObject(ctx context.Context, arg CreateDocumentOb
 		&i.Sha256,
 		&i.ScanStatus,
 		&i.OwnerTenantOrganizationID,
+		&i.OwnerPersonID,
 		&i.DuplicateOfObjectID,
 		&i.UploadedBy,
 		&i.UploadedAt,
@@ -407,32 +438,184 @@ func (q *Queries) DeleteDocumentLink(ctx context.Context, arg DeleteDocumentLink
 	return result.RowsAffected(), nil
 }
 
+const deleteMemberDocumentLink = `-- name: DeleteMemberDocumentLink :execrows
+DELETE FROM document.link l
+ USING service.service_request sr
+ WHERE l.tenant_id = $1 AND l.object_id = $2
+   AND l.id = $3 AND l.aggregate_type = 'SERVICE_REQUEST'
+   AND l.document_type_code = 'RECEIPT' AND l.required_permission IS NULL
+   AND sr.tenant_id = l.tenant_id AND sr.id = l.aggregate_id
+   AND sr.person_id = $4
+`
+
+type DeleteMemberDocumentLinkParams struct {
+	TenantID uuid.UUID
+	ObjectID uuid.UUID
+	ID       uuid.UUID
+	PersonID uuid.UUID
+}
+
+// Delete only a persisted supported link to the member's own request.
+func (q *Queries) DeleteMemberDocumentLink(ctx context.Context, arg DeleteMemberDocumentLinkParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteMemberDocumentLink,
+		arg.TenantID,
+		arg.ObjectID,
+		arg.ID,
+		arg.PersonID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const documentExportAuthorities = `-- name: DocumentExportAuthorities :many
+SELECT e.id, e.kind, e.status, e.provider_organization_id, e.expires_at
+  FROM report.export e
+ WHERE e.tenant_id = $1
+   AND e.document_id = $2
+`
+
+type DocumentExportAuthoritiesParams struct {
+	TenantID   uuid.UUID
+	DocumentID uuid.NullUUID
+}
+
+type DocumentExportAuthoritiesRow struct {
+	ID                     uuid.UUID
+	Kind                   string
+	Status                 string
+	ProviderOrganizationID uuid.NullUUID
+	ExpiresAt              time.Time
+}
+
+// An EXPORT link is descriptive and may be absent or stale. The actual report row's
+// document_id is the authority for every export this object can expose.
+func (q *Queries) DocumentExportAuthorities(ctx context.Context, arg DocumentExportAuthoritiesParams) ([]DocumentExportAuthoritiesRow, error) {
+	rows, err := q.db.Query(ctx, documentExportAuthorities, arg.TenantID, arg.DocumentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DocumentExportAuthoritiesRow
+	for rows.Next() {
+		var i DocumentExportAuthoritiesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Status,
+			&i.ProviderOrganizationID,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const documentHasActiveLegalHold = `-- name: DocumentHasActiveLegalHold :one
 SELECT EXISTS (
     SELECT 1
       FROM document.legal_hold h
-     WHERE h.tenant_id = $1
+      JOIN document.object o ON o.tenant_id = h.tenant_id
+                            AND o.id = $1
+     WHERE h.tenant_id = $2
        AND h.released_at IS NULL
-       AND (h.object_id = $2
+       AND (h.object_id = $1
+            OR (h.person_id IS NOT NULL AND (
+                h.person_id = o.owner_person_id
+                OR EXISTS (SELECT 1 FROM document.link l
+                    WHERE l.tenant_id=o.tenant_id AND l.object_id=o.id AND (
+                        (l.aggregate_type='SERVICE_REQUEST' AND EXISTS (
+                            SELECT 1 FROM service.service_request sr WHERE sr.tenant_id=l.tenant_id
+                              AND sr.id=l.aggregate_id AND sr.person_id=h.person_id))
+                        OR (l.aggregate_type='MEDICAL_REPORT' AND EXISTS (
+                            SELECT 1 FROM health.medical_report mr WHERE mr.tenant_id=l.tenant_id
+                              AND mr.id=l.aggregate_id AND mr.person_id=h.person_id))
+                        OR (l.aggregate_type='CLAIM' AND EXISTS (
+                            SELECT 1 FROM claim.claim c WHERE c.tenant_id=l.tenant_id
+                              AND c.id=l.aggregate_id AND c.person_id=h.person_id))
+                        OR (l.aggregate_type='BOOKING' AND EXISTS (
+                            SELECT 1 FROM accommodation.booking b WHERE b.tenant_id=l.tenant_id
+                              AND b.id=l.aggregate_id AND b.person_id=h.person_id))
+                        OR (l.aggregate_type='HEALTH_CASE' AND EXISTS (
+                            SELECT 1 FROM health.health_case hc WHERE hc.tenant_id=l.tenant_id
+                              AND hc.id=l.aggregate_id AND hc.person_id=h.person_id))
+                        OR (l.aggregate_type='INVOICE' AND EXISTS (
+                            SELECT 1 FROM billing.invoice_claim ic JOIN claim.claim c
+                              ON c.tenant_id=ic.tenant_id AND c.id=ic.claim_id
+                             WHERE ic.tenant_id=l.tenant_id AND ic.invoice_id=l.aggregate_id
+                               AND c.person_id=h.person_id))))
+                OR EXISTS (SELECT 1 FROM billing.reimbursement r WHERE r.tenant_id=o.tenant_id
+                           AND r.receipt_document_id=o.id AND r.person_id=h.person_id)
+                OR EXISTS (SELECT 1 FROM service.provision_artifact pa
+                           JOIN service.service_request sr ON sr.tenant_id=pa.tenant_id AND sr.id=pa.request_id
+                           WHERE pa.tenant_id=o.tenant_id AND pa.document_id=o.id AND sr.person_id=h.person_id)
+                OR EXISTS (SELECT 1 FROM service.provision_signature ps
+                           JOIN service.provision_artifact pa ON pa.tenant_id=ps.tenant_id AND pa.id=ps.artifact_id
+                           JOIN service.service_request sr ON sr.tenant_id=pa.tenant_id AND sr.id=pa.request_id
+                           WHERE ps.tenant_id=o.tenant_id AND ps.signed_document_id=o.id AND sr.person_id=h.person_id)
+                OR EXISTS (SELECT 1 FROM accommodation.no_show ns
+                           JOIN accommodation.booking b ON b.tenant_id=ns.tenant_id AND b.id=ns.booking_id
+                           WHERE ns.tenant_id=o.tenant_id AND ns.evidence_document_id=o.id AND b.person_id=h.person_id)
+                OR EXISTS (SELECT 1 FROM billing.invoice i JOIN billing.invoice_claim ic
+                              ON ic.tenant_id=i.tenant_id AND ic.invoice_id=i.id
+                           JOIN claim.claim c ON c.tenant_id=ic.tenant_id AND c.id=ic.claim_id
+                           WHERE i.tenant_id=o.tenant_id AND i.document_id=o.id AND c.person_id=h.person_id)
+                OR EXISTS (SELECT 1 FROM document.medical_report_protection mp
+                           JOIN health.medical_report mr ON mr.tenant_id=mp.tenant_id AND mr.id=mp.report_id
+                           WHERE mp.tenant_id=o.tenant_id AND mp.object_id=o.id AND mr.person_id=h.person_id)
+                OR EXISTS (SELECT 1 FROM document.invoice_protection ip
+                           JOIN billing.invoice_claim ic ON ic.tenant_id=ip.tenant_id AND ic.invoice_id=ip.invoice_id
+                           JOIN claim.claim c ON c.tenant_id=ic.tenant_id AND c.id=ic.claim_id
+                           WHERE ip.tenant_id=o.tenant_id AND ip.object_id=o.id AND c.person_id=h.person_id)
+            ))
             OR (h.aggregate_id IS NOT NULL AND EXISTS (
                     SELECT 1 FROM document.link l
                      WHERE l.tenant_id = h.tenant_id
-                       AND l.object_id = $2
+                       AND l.object_id = $1
                        AND l.aggregate_type = h.aggregate_type
-                       AND l.aggregate_id = h.aggregate_id)))
+                       AND l.aggregate_id = h.aggregate_id))
+            OR (h.aggregate_type='MEDICAL_REPORT' AND EXISTS (
+                    SELECT 1 FROM document.medical_report_protection mp
+                     WHERE mp.tenant_id=o.tenant_id AND mp.object_id=o.id AND mp.report_id=h.aggregate_id))
+            OR (h.aggregate_type='INVOICE' AND EXISTS (
+                    SELECT 1 FROM document.invoice_protection ip
+                     WHERE ip.tenant_id=o.tenant_id AND ip.object_id=o.id AND ip.invoice_id=h.aggregate_id))
+            OR (h.aggregate_type='INVOICE' AND EXISTS (
+                    SELECT 1 FROM billing.invoice i
+                     WHERE i.tenant_id=o.tenant_id AND i.document_id=o.id AND i.id=h.aggregate_id))
+            OR (h.aggregate_type='EXPORT' AND EXISTS (
+                    SELECT 1 FROM report.export e
+                     WHERE e.tenant_id=o.tenant_id AND e.document_id=o.id AND e.id=h.aggregate_id))
+            OR (h.aggregate_type='BOOKING' AND EXISTS (
+                    SELECT 1 FROM accommodation.no_show ns
+                     WHERE ns.tenant_id=o.tenant_id AND ns.evidence_document_id=o.id
+                       AND ns.booking_id=h.aggregate_id))
+            OR (h.aggregate_type='SERVICE_REQUEST' AND EXISTS (
+                    SELECT 1 FROM service.provision_artifact pa
+                     WHERE pa.tenant_id=o.tenant_id AND pa.document_id=o.id
+                       AND pa.request_id=h.aggregate_id))
+            OR (h.aggregate_type='SERVICE_REQUEST' AND EXISTS (
+                    SELECT 1 FROM service.provision_signature ps
+                    JOIN service.provision_artifact pa ON pa.tenant_id=ps.tenant_id AND pa.id=ps.artifact_id
+                     WHERE ps.tenant_id=o.tenant_id AND ps.signed_document_id=o.id
+                       AND pa.request_id=h.aggregate_id)))
 ) AS held
 `
 
 type DocumentHasActiveLegalHoldParams struct {
+	ObjectID uuid.UUID
 	TenantID uuid.UUID
-	ObjectID uuid.NullUUID
 }
 
-// Whether anything holds this document: a hold on the document itself, or one on a record
-// it is linked to. Both count, because a hold over a case is a hold over the case's
-// documents.
+// Direct, owner-person and linked-aggregate targets all cover the logical object.
 func (q *Queries) DocumentHasActiveLegalHold(ctx context.Context, arg DocumentHasActiveLegalHoldParams) (bool, error) {
-	row := q.db.QueryRow(ctx, documentHasActiveLegalHold, arg.TenantID, arg.ObjectID)
+	row := q.db.QueryRow(ctx, documentHasActiveLegalHold, arg.ObjectID, arg.TenantID)
 	var held bool
 	err := row.Scan(&held)
 	return held, err
@@ -440,25 +623,33 @@ func (q *Queries) DocumentHasActiveLegalHold(ctx context.Context, arg DocumentHa
 
 const findCleanDocumentByDigest = `-- name: FindCleanDocumentByDigest :one
 SELECT o.id, o.object_key, o.bucket, o.classification, o.original_filename, o.content_type,
-       o.byte_size, o.sha256, o.scan_status, o.owner_tenant_organization_id,
+       o.byte_size, o.sha256, o.scan_status, o.owner_tenant_organization_id, o.owner_person_id,
        o.duplicate_of_object_id, o.uploaded_by, o.uploaded_at, o.purged_at, o.created_at,
        o.row_version
   FROM document.object o
  WHERE o.tenant_id = $1
    AND o.sha256 = $2
+   AND NOT $3::bool
    AND o.scan_status = 'CLEAN'
-   AND o.duplicate_of_object_id IS NULL
+   AND ($4::bool OR o.duplicate_of_object_id IS NULL)
    AND o.purged_at IS NULL
-   AND ($3::uuid[] IS NULL
-        OR o.owner_tenant_organization_id IS NULL
-        OR o.owner_tenant_organization_id = ANY($3::uuid[]))
+   AND o.purge_pending_at IS NULL
+   AND (($4::bool AND o.owner_person_id = $5::uuid)
+        OR (NOT $4::bool AND
+            ($6::uuid[] IS NULL
+             OR o.owner_tenant_organization_id IS NULL
+             OR o.owner_tenant_organization_id = ANY($6::uuid[]))))
+ ORDER BY o.created_at DESC, o.id DESC
  LIMIT 1
 `
 
 type FindCleanDocumentByDigestParams struct {
-	TenantID uuid.UUID
-	Sha256   []byte
-	ScopeIds []uuid.UUID
+	TenantID      uuid.UUID
+	Sha256        []byte
+	ScopeDenied   bool
+	ScopePerson   bool
+	ScopePersonID uuid.NullUUID
+	ScopeIds      []uuid.UUID
 }
 
 type FindCleanDocumentByDigestRow struct {
@@ -472,6 +663,7 @@ type FindCleanDocumentByDigestRow struct {
 	Sha256                    []byte
 	ScanStatus                string
 	OwnerTenantOrganizationID uuid.NullUUID
+	OwnerPersonID             uuid.NullUUID
 	DuplicateOfObjectID       uuid.NullUUID
 	UploadedBy                uuid.NullUUID
 	UploadedAt                time.Time
@@ -480,10 +672,18 @@ type FindCleanDocumentByDigestRow struct {
 	RowVersion                int64
 }
 
-// The canonical stored copy of one digest. Duplicates are excluded: they are pointers at
-// this row, and returning one would send the caller to a pointer instead of the file.
+// Staff reuse an eligible canonical stored copy. A member may reuse only its own
+// clean logical row, including an owned duplicate pointing at canonical bytes;
+// another person's digest is a miss and reserves a new upload.
 func (q *Queries) FindCleanDocumentByDigest(ctx context.Context, arg FindCleanDocumentByDigestParams) (FindCleanDocumentByDigestRow, error) {
-	row := q.db.QueryRow(ctx, findCleanDocumentByDigest, arg.TenantID, arg.Sha256, arg.ScopeIds)
+	row := q.db.QueryRow(ctx, findCleanDocumentByDigest,
+		arg.TenantID,
+		arg.Sha256,
+		arg.ScopeDenied,
+		arg.ScopePerson,
+		arg.ScopePersonID,
+		arg.ScopeIds,
+	)
 	var i FindCleanDocumentByDigestRow
 	err := row.Scan(
 		&i.ID,
@@ -496,6 +696,7 @@ func (q *Queries) FindCleanDocumentByDigest(ctx context.Context, arg FindCleanDo
 		&i.Sha256,
 		&i.ScanStatus,
 		&i.OwnerTenantOrganizationID,
+		&i.OwnerPersonID,
 		&i.DuplicateOfObjectID,
 		&i.UploadedBy,
 		&i.UploadedAt,
@@ -554,21 +755,27 @@ func (q *Queries) GetDocumentLegalHold(ctx context.Context, arg GetDocumentLegal
 
 const getDocumentObject = `-- name: GetDocumentObject :one
 SELECT o.id, o.object_key, o.bucket, o.classification, o.original_filename, o.content_type,
-       o.byte_size, o.sha256, o.scan_status, o.owner_tenant_organization_id,
+       o.byte_size, o.sha256, o.scan_status, o.owner_tenant_organization_id, o.owner_person_id,
        o.duplicate_of_object_id, o.uploaded_by, o.uploaded_at, o.purged_at, o.created_at,
        o.row_version
   FROM document.object o
  WHERE o.tenant_id = $1
    AND o.id = $2
-   AND ($3::uuid[] IS NULL
-        OR o.owner_tenant_organization_id IS NULL
-        OR o.owner_tenant_organization_id = ANY($3::uuid[]))
+   AND NOT $3::bool
+   AND (($4::bool AND o.owner_person_id = $5::uuid)
+        OR (NOT $4::bool AND
+            ($6::uuid[] IS NULL
+             OR o.owner_tenant_organization_id IS NULL
+             OR o.owner_tenant_organization_id = ANY($6::uuid[]))))
 `
 
 type GetDocumentObjectParams struct {
-	TenantID uuid.UUID
-	ID       uuid.UUID
-	ScopeIds []uuid.UUID
+	TenantID      uuid.UUID
+	ID            uuid.UUID
+	ScopeDenied   bool
+	ScopePerson   bool
+	ScopePersonID uuid.NullUUID
+	ScopeIds      []uuid.UUID
 }
 
 type GetDocumentObjectRow struct {
@@ -582,6 +789,7 @@ type GetDocumentObjectRow struct {
 	Sha256                    []byte
 	ScanStatus                string
 	OwnerTenantOrganizationID uuid.NullUUID
+	OwnerPersonID             uuid.NullUUID
 	DuplicateOfObjectID       uuid.NullUUID
 	UploadedBy                uuid.NullUUID
 	UploadedAt                time.Time
@@ -591,7 +799,14 @@ type GetDocumentObjectRow struct {
 }
 
 func (q *Queries) GetDocumentObject(ctx context.Context, arg GetDocumentObjectParams) (GetDocumentObjectRow, error) {
-	row := q.db.QueryRow(ctx, getDocumentObject, arg.TenantID, arg.ID, arg.ScopeIds)
+	row := q.db.QueryRow(ctx, getDocumentObject,
+		arg.TenantID,
+		arg.ID,
+		arg.ScopeDenied,
+		arg.ScopePerson,
+		arg.ScopePersonID,
+		arg.ScopeIds,
+	)
 	var i GetDocumentObjectRow
 	err := row.Scan(
 		&i.ID,
@@ -604,6 +819,7 @@ func (q *Queries) GetDocumentObject(ctx context.Context, arg GetDocumentObjectPa
 		&i.Sha256,
 		&i.ScanStatus,
 		&i.OwnerTenantOrganizationID,
+		&i.OwnerPersonID,
 		&i.DuplicateOfObjectID,
 		&i.UploadedBy,
 		&i.UploadedAt,
@@ -652,6 +868,50 @@ func (q *Queries) GetLatestDocumentVersion(ctx context.Context, arg GetLatestDoc
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listDocumentInvoiceProtectionIDs = `-- name: ListDocumentInvoiceProtectionIDs :many
+SELECT invoice_id FROM (
+    SELECT p.invoice_id
+      FROM document.invoice_protection p
+     WHERE p.tenant_id = $1 AND p.object_id = $2
+    UNION
+    SELECT l.aggregate_id AS invoice_id
+      FROM document.link l
+     WHERE l.tenant_id = $1 AND l.object_id = $2
+       AND l.aggregate_type = 'INVOICE'
+    UNION
+    SELECT i.id AS invoice_id
+      FROM billing.invoice i
+     WHERE i.tenant_id = $1 AND i.document_id = $2
+) AS related
+ORDER BY invoice_id
+`
+
+type ListDocumentInvoiceProtectionIDsParams struct {
+	TenantID uuid.UUID
+	ObjectID uuid.UUID
+}
+
+// Keep dangling targets in the result so application authority fails closed.
+func (q *Queries) ListDocumentInvoiceProtectionIDs(ctx context.Context, arg ListDocumentInvoiceProtectionIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listDocumentInvoiceProtectionIDs, arg.TenantID, arg.ObjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var invoice_id uuid.UUID
+		if err := rows.Scan(&invoice_id); err != nil {
+			return nil, err
+		}
+		items = append(items, invoice_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listDocumentLinks = `-- name: ListDocumentLinks :many
@@ -712,31 +972,45 @@ func (q *Queries) ListDocumentLinks(ctx context.Context, arg ListDocumentLinksPa
 
 const listDocumentObjects = `-- name: ListDocumentObjects :many
 SELECT o.id, o.object_key, o.bucket, o.classification, o.original_filename, o.content_type,
-       o.byte_size, o.sha256, o.scan_status, o.owner_tenant_organization_id,
+       o.byte_size, o.sha256, o.scan_status, o.owner_tenant_organization_id, o.owner_person_id,
        o.duplicate_of_object_id, o.uploaded_by, o.uploaded_at, o.purged_at, o.created_at,
        o.row_version
   FROM document.object o
  WHERE o.tenant_id = $1
-   AND ($2::uuid[] IS NULL
-        OR o.owner_tenant_organization_id IS NULL
-        OR o.owner_tenant_organization_id = ANY($2::uuid[]))
-   AND ($3::text IS NULL OR o.scan_status = $3::text)
-   AND ($4::text IS NULL
-        OR o.classification = $4::text)
-   AND ($5::text IS NULL OR EXISTS (
+   AND NOT $2::bool
+   AND (($3::bool AND o.owner_person_id = $4::uuid)
+        OR (NOT $3::bool AND
+            ($5::uuid[] IS NULL
+             OR o.owner_tenant_organization_id IS NULL
+             OR o.owner_tenant_organization_id = ANY($5::uuid[]))))
+   AND ($6::text IS NULL OR o.scan_status = $6::text)
+   AND ($7::text IS NULL
+        OR o.classification = $7::text)
+   AND (NOT $3::bool OR
+        ($8::text IS NULL AND $9::uuid IS NULL) OR
+        $8::text = 'SERVICE_REQUEST')
+   AND ($8::text IS NULL OR EXISTS (
             SELECT 1 FROM document.link l
+             LEFT JOIN service.service_request sr ON sr.tenant_id = l.tenant_id
+                  AND sr.id = l.aggregate_id
              WHERE l.tenant_id = o.tenant_id AND l.object_id = o.id
-               AND l.aggregate_type = $5::text
-               AND ($6::uuid IS NULL
-                    OR l.aggregate_id = $6::uuid)))
-   AND ($7::timestamptz IS NULL
-        OR (o.created_at, o.id) < ($7::timestamptz, $8::uuid))
+               AND l.aggregate_type = $8::text
+               AND (NOT $3::bool OR
+                    (l.aggregate_type = 'SERVICE_REQUEST' AND l.document_type_code = 'RECEIPT'
+                     AND l.required_permission IS NULL AND sr.person_id = $4::uuid))
+               AND ($9::uuid IS NULL
+                    OR l.aggregate_id = $9::uuid)))
+   AND ($10::timestamptz IS NULL
+        OR (o.created_at, o.id) < ($10::timestamptz, $11::uuid))
  ORDER BY o.created_at DESC, o.id DESC
- LIMIT $9
+ LIMIT $12
 `
 
 type ListDocumentObjectsParams struct {
 	TenantID        uuid.UUID
+	ScopeDenied     bool
+	ScopePerson     bool
+	ScopePersonID   uuid.NullUUID
 	ScopeIds        []uuid.UUID
 	ScanStatus      *string
 	Classification  *string
@@ -758,6 +1032,7 @@ type ListDocumentObjectsRow struct {
 	Sha256                    []byte
 	ScanStatus                string
 	OwnerTenantOrganizationID uuid.NullUUID
+	OwnerPersonID             uuid.NullUUID
 	DuplicateOfObjectID       uuid.NullUUID
 	UploadedBy                uuid.NullUUID
 	UploadedAt                time.Time
@@ -772,6 +1047,9 @@ type ListDocumentObjectsRow struct {
 func (q *Queries) ListDocumentObjects(ctx context.Context, arg ListDocumentObjectsParams) ([]ListDocumentObjectsRow, error) {
 	rows, err := q.db.Query(ctx, listDocumentObjects,
 		arg.TenantID,
+		arg.ScopeDenied,
+		arg.ScopePerson,
+		arg.ScopePersonID,
 		arg.ScopeIds,
 		arg.ScanStatus,
 		arg.Classification,
@@ -799,6 +1077,7 @@ func (q *Queries) ListDocumentObjects(ctx context.Context, arg ListDocumentObjec
 			&i.Sha256,
 			&i.ScanStatus,
 			&i.OwnerTenantOrganizationID,
+			&i.OwnerPersonID,
 			&i.DuplicateOfObjectID,
 			&i.UploadedBy,
 			&i.UploadedAt,
@@ -809,6 +1088,43 @@ func (q *Queries) ListDocumentObjects(ctx context.Context, arg ListDocumentObjec
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDocumentReportProtectionIDs = `-- name: ListDocumentReportProtectionIDs :many
+SELECT p.report_id FROM document.medical_report_protection p
+ WHERE p.tenant_id = $1 AND p.object_id = $2
+UNION
+SELECT l.aggregate_id FROM document.link l
+ WHERE l.tenant_id = $1 AND l.object_id = $2
+   AND l.aggregate_type = 'MEDICAL_REPORT'
+ORDER BY report_id
+`
+
+type ListDocumentReportProtectionIDsParams struct {
+	TenantID uuid.UUID
+	ObjectID uuid.UUID
+}
+
+// Keep both retained and active legacy/manual links. A dangling report ID is
+// returned, never joined away, so the health authority fails closed.
+func (q *Queries) ListDocumentReportProtectionIDs(ctx context.Context, arg ListDocumentReportProtectionIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listDocumentReportProtectionIDs, arg.TenantID, arg.ObjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var report_id uuid.UUID
+		if err := rows.Scan(&report_id); err != nil {
+			return nil, err
+		}
+		items = append(items, report_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -870,17 +1186,82 @@ func (q *Queries) ListDocumentScanResults(ctx context.Context, arg ListDocumentS
 	return items, nil
 }
 
+const listMemberDocumentLinks = `-- name: ListMemberDocumentLinks :many
+SELECT l.id, l.object_id, l.aggregate_type, l.aggregate_id, l.document_type_code, l.purpose,
+       l.required_permission, l.created_by, l.created_at
+  FROM document.link l
+  JOIN service.service_request sr ON sr.tenant_id = l.tenant_id AND sr.id = l.aggregate_id
+ WHERE l.tenant_id = $1 AND l.object_id = $2
+   AND l.aggregate_type = 'SERVICE_REQUEST' AND l.document_type_code = 'RECEIPT'
+   AND l.required_permission IS NULL AND sr.person_id = $3
+ ORDER BY l.created_at, l.id
+`
+
+type ListMemberDocumentLinksParams struct {
+	TenantID uuid.UUID
+	ObjectID uuid.UUID
+	PersonID uuid.UUID
+}
+
+type ListMemberDocumentLinksRow struct {
+	ID                 uuid.UUID
+	ObjectID           uuid.UUID
+	AggregateType      string
+	AggregateID        uuid.UUID
+	DocumentTypeCode   string
+	Purpose            *string
+	RequiredPermission *string
+	CreatedBy          uuid.NullUUID
+	CreatedAt          time.Time
+}
+
+// Only the member's supported request receipt links enter metadata projections.
+func (q *Queries) ListMemberDocumentLinks(ctx context.Context, arg ListMemberDocumentLinksParams) ([]ListMemberDocumentLinksRow, error) {
+	rows, err := q.db.Query(ctx, listMemberDocumentLinks, arg.TenantID, arg.ObjectID, arg.PersonID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMemberDocumentLinksRow
+	for rows.Next() {
+		var i ListMemberDocumentLinksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ObjectID,
+			&i.AggregateType,
+			&i.AggregateID,
+			&i.DocumentTypeCode,
+			&i.Purpose,
+			&i.RequiredPermission,
+			&i.CreatedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPurgeableDocuments = `-- name: ListPurgeableDocuments :many
 SELECT o.id, o.object_key, o.bucket, o.classification, o.original_filename, o.content_type,
-       o.byte_size, o.sha256, o.scan_status, o.owner_tenant_organization_id,
+       o.byte_size, o.sha256, o.scan_status, o.owner_tenant_organization_id, o.owner_person_id,
        o.duplicate_of_object_id, o.uploaded_by, o.uploaded_at, o.purged_at, o.created_at,
        o.row_version
   FROM document.object o
  WHERE o.tenant_id = $1
    AND o.scan_status = 'CLEAN'
    AND o.purged_at IS NULL
-   AND o.uploaded_at < $2
- ORDER BY o.uploaded_at
+   AND (o.uploaded_at < $2 OR o.purge_pending_at IS NOT NULL)
+   AND (o.purge_pending_at IS NOT NULL OR o.duplicate_of_object_id IS NOT NULL
+        OR NOT EXISTS (SELECT 1 FROM document.object alias
+                        WHERE alias.tenant_id=o.tenant_id
+                          AND alias.duplicate_of_object_id=o.id
+                          AND alias.purged_at IS NULL))
+ ORDER BY (o.purge_pending_at IS NULL), o.uploaded_at
  LIMIT $3
 `
 
@@ -901,6 +1282,7 @@ type ListPurgeableDocumentsRow struct {
 	Sha256                    []byte
 	ScanStatus                string
 	OwnerTenantOrganizationID uuid.NullUUID
+	OwnerPersonID             uuid.NullUUID
 	DuplicateOfObjectID       uuid.NullUUID
 	UploadedBy                uuid.NullUUID
 	UploadedAt                time.Time
@@ -932,6 +1314,7 @@ func (q *Queries) ListPurgeableDocuments(ctx context.Context, arg ListPurgeableD
 			&i.Sha256,
 			&i.ScanStatus,
 			&i.OwnerTenantOrganizationID,
+			&i.OwnerPersonID,
 			&i.DuplicateOfObjectID,
 			&i.UploadedBy,
 			&i.UploadedAt,
@@ -951,7 +1334,7 @@ func (q *Queries) ListPurgeableDocuments(ctx context.Context, arg ListPurgeableD
 
 const lockDocumentObject = `-- name: LockDocumentObject :one
 SELECT o.id, o.object_key, o.bucket, o.classification, o.original_filename, o.content_type,
-       o.byte_size, o.sha256, o.scan_status, o.owner_tenant_organization_id,
+       o.byte_size, o.sha256, o.scan_status, o.owner_tenant_organization_id, o.owner_person_id,
        o.duplicate_of_object_id, o.uploaded_by, o.uploaded_at, o.purged_at, o.created_at,
        o.row_version
   FROM document.object o
@@ -976,6 +1359,7 @@ type LockDocumentObjectRow struct {
 	Sha256                    []byte
 	ScanStatus                string
 	OwnerTenantOrganizationID uuid.NullUUID
+	OwnerPersonID             uuid.NullUUID
 	DuplicateOfObjectID       uuid.NullUUID
 	UploadedBy                uuid.NullUUID
 	UploadedAt                time.Time
@@ -1001,6 +1385,7 @@ func (q *Queries) LockDocumentObject(ctx context.Context, arg LockDocumentObject
 		&i.Sha256,
 		&i.ScanStatus,
 		&i.OwnerTenantOrganizationID,
+		&i.OwnerPersonID,
 		&i.DuplicateOfObjectID,
 		&i.UploadedBy,
 		&i.UploadedAt,
@@ -1157,6 +1542,27 @@ func (q *Queries) MarkDocumentObjectScanning(ctx context.Context, arg MarkDocume
 	return result.RowsAffected(), nil
 }
 
+const memberDocumentRequestAllowed = `-- name: MemberDocumentRequestAllowed :one
+SELECT EXISTS (
+    SELECT 1 FROM service.service_request sr
+     WHERE sr.tenant_id = $1 AND sr.id = $2
+       AND sr.person_id = $3
+) AS allowed
+`
+
+type MemberDocumentRequestAllowedParams struct {
+	TenantID  uuid.UUID
+	RequestID uuid.UUID
+	PersonID  uuid.UUID
+}
+
+func (q *Queries) MemberDocumentRequestAllowed(ctx context.Context, arg MemberDocumentRequestAllowedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, memberDocumentRequestAllowed, arg.TenantID, arg.RequestID, arg.PersonID)
+	var allowed bool
+	err := row.Scan(&allowed)
+	return allowed, err
+}
+
 const promoteDocumentObject = `-- name: PromoteDocumentObject :execrows
 UPDATE document.object
    SET scan_status = 'CLEAN',
@@ -1194,6 +1600,40 @@ func (q *Queries) PromoteDocumentObject(ctx context.Context, arg PromoteDocument
 	return result.RowsAffected(), nil
 }
 
+const protectDocumentInvoice = `-- name: ProtectDocumentInvoice :exec
+INSERT INTO document.invoice_protection (tenant_id, object_id, invoice_id)
+VALUES ($1, $2, $3)
+ON CONFLICT DO NOTHING
+`
+
+type ProtectDocumentInvoiceParams struct {
+	TenantID  uuid.UUID
+	ObjectID  uuid.UUID
+	InvoiceID uuid.UUID
+}
+
+func (q *Queries) ProtectDocumentInvoice(ctx context.Context, arg ProtectDocumentInvoiceParams) error {
+	_, err := q.db.Exec(ctx, protectDocumentInvoice, arg.TenantID, arg.ObjectID, arg.InvoiceID)
+	return err
+}
+
+const protectDocumentMedicalReport = `-- name: ProtectDocumentMedicalReport :exec
+INSERT INTO document.medical_report_protection (tenant_id, object_id, report_id)
+VALUES ($1, $2, $3)
+ON CONFLICT DO NOTHING
+`
+
+type ProtectDocumentMedicalReportParams struct {
+	TenantID uuid.UUID
+	ObjectID uuid.UUID
+	ReportID uuid.UUID
+}
+
+func (q *Queries) ProtectDocumentMedicalReport(ctx context.Context, arg ProtectDocumentMedicalReportParams) error {
+	_, err := q.db.Exec(ctx, protectDocumentMedicalReport, arg.TenantID, arg.ObjectID, arg.ReportID)
+	return err
+}
+
 const releaseDocumentLegalHold = `-- name: ReleaseDocumentLegalHold :execrows
 UPDATE document.legal_hold
    SET released_at = $1,
@@ -1227,4 +1667,40 @@ func (q *Queries) ReleaseDocumentLegalHold(ctx context.Context, arg ReleaseDocum
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const renderedExportLinkSourceAllowed = `-- name: RenderedExportLinkSourceAllowed :one
+SELECT EXISTS (
+    SELECT 1 FROM report.export e
+    JOIN document.object o ON o.tenant_id = e.tenant_id AND o.id = $1
+    JOIN document.scan_result sr ON sr.tenant_id = o.tenant_id AND sr.object_id = o.id
+    WHERE e.tenant_id = $2 AND e.id = $3
+      AND e.kind = $4 AND e.status IN ('QUEUED', 'RUNNING')
+      AND e.document_id IS NULL
+      AND e.provider_organization_id IS NOT DISTINCT FROM o.owner_tenant_organization_id
+      AND o.scan_status = 'CLEAN' AND o.purged_at IS NULL
+      AND sr.engine = 'kapsora.render' AND sr.outcome = 'CLEAN'
+) AS allowed
+`
+
+type RenderedExportLinkSourceAllowedParams struct {
+	DocumentID uuid.UUID
+	TenantID   uuid.UUID
+	ExportID   uuid.UUID
+	Kind       string
+}
+
+// The report worker links before MarkExportReady writes document_id. Require the
+// persisted queued/running export and a platform-rendered clean object with the
+// same logical owner; an empty actor context is never a general link credential.
+func (q *Queries) RenderedExportLinkSourceAllowed(ctx context.Context, arg RenderedExportLinkSourceAllowedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, renderedExportLinkSourceAllowed,
+		arg.DocumentID,
+		arg.TenantID,
+		arg.ExportID,
+		arg.Kind,
+	)
+	var allowed bool
+	err := row.Scan(&allowed)
+	return allowed, err
 }

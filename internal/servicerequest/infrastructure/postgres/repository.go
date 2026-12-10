@@ -91,7 +91,8 @@ func (Repository) GetRequest(ctx context.Context, tx pgx.Tx, tenantID, id uuid.U
 	scope application.Scope,
 ) (application.RequestRecord, error) {
 	row, err := sqlcgen.New(tx).GetServiceRequest(ctx, sqlcgen.GetServiceRequestParams{
-		TenantID: tenantID, ID: id, ScopeIds: scope.OrganizationIDs,
+		TenantID: tenantID, ID: id, AllowTenant: scope.AllowTenant, ScopeIds: scope.OrganizationIDs,
+		AllowedPersonID: optUUID(scope.AllowedPersonID), MemberPersonID: optUUID(scope.MemberPersonID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.RequestRecord{}, application.ErrRequestNotFound
@@ -107,7 +108,8 @@ func (Repository) LockRequest(ctx context.Context, tx pgx.Tx, tenantID, id uuid.
 	scope application.Scope,
 ) (application.RequestRecord, error) {
 	row, err := sqlcgen.New(tx).LockServiceRequest(ctx, sqlcgen.LockServiceRequestParams{
-		TenantID: tenantID, ID: id, ScopeIds: scope.OrganizationIDs,
+		TenantID: tenantID, ID: id, AllowTenant: scope.AllowTenant, ScopeIds: scope.OrganizationIDs,
+		AllowedPersonID: optUUID(scope.AllowedPersonID), MemberPersonID: optUUID(scope.MemberPersonID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.RequestRecord{}, application.ErrRequestNotFound
@@ -123,12 +125,14 @@ func (Repository) ListRequests(ctx context.Context, tx pgx.Tx, tenantID uuid.UUI
 	q application.RequestQuery,
 ) ([]application.RequestRecord, error) {
 	params := sqlcgen.ListServiceRequestsParams{
-		TenantID: tenantID, ScopeIds: q.Scope.OrganizationIDs,
+		TenantID: tenantID, AllowTenant: q.Scope.AllowTenant, ScopeIds: q.Scope.OrganizationIDs,
+		AllowedPersonID: optUUID(q.Scope.AllowedPersonID), MemberPersonID: optUUID(q.Scope.MemberPersonID),
 		Status: optionalString(q.Status), Channel: optionalString(q.Channel),
 		PersonID: optUUID(q.PersonID), ProgramID: optUUID(q.ProgramID),
 		ProviderID:      optUUID(q.ProviderOrganizationID),
 		ServiceDateFrom: optDate(q.ServiceDateFrom), ServiceDateTo: optDate(q.ServiceDateTo),
 		CreatedFrom: q.CreatedFrom, CreatedTo: q.CreatedTo,
+		CreatedDateFrom: optDate(q.CreatedDateFrom), CreatedDateTo: optDate(q.CreatedDateTo), CreatorID: optUUID(q.CreatorID),
 		PageSize: pageSize(q.PageSize),
 	}
 	if q.After != nil {
