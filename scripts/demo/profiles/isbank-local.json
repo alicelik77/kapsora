@@ -1,0 +1,23 @@
+{
+  "tenantCode": "DEMO_A",
+  "programId": "01a135da-a2f6-7967-a516-1c0937dfcdf7",
+  "programCode": "ISBANK_HEALTH",
+  "programType": "INSURANCE_ASSISTANCE",
+  "originalProgramName": "İş Bankası sağlık finans pilotu",
+  "demoProgramName": "İş Bankası sağlık finans DEMO (temsili)",
+  "planId": "01a135da-a30d-752d-bed0-2e313455b47f",
+  "planCode": "ISBANK_STANDARD",
+  "originalPlanName": "İş Bankası sağlık pilot plan taslağı",
+  "demoPlanName": "İş Bankası sağlık DEMO planı (temsili)",
+  "payerId": "01a135da-a2cf-74a3-838a-1faf82a51775",
+  "sponsorId": "01a09098-b146-74f0-928c-d9ebd798e982",
+  "providerOrganizationCode": "DEMO_HOSPITAL",
+  "serviceCode": "ISBANK_DEMO_INPATIENT_DAY",
+  "entitlementCode": "ISBANK_DEMO_INPATIENT_DAY",
+  "contractCode": "ISBANK_DEMO_INPATIENT",
+  "validFrom": "2026-10-01",
+  "validTo": "2027-01-31",
+  "initialDays": "20",
+  "priceTRY": "1000",
+  "notes": "DEMO / Temsili: 20 yatış günü ve 1000 TRY/gün yalnızca yerel müşteri gösterimi içindir; banka hakkı, sözleşmesi veya tarifesi değildir."
+}

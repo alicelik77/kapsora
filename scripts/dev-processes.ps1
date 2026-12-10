@@ -35,6 +35,8 @@ public static class KapsoraDevJob {
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool TerminateJobObject(IntPtr job, uint exitCode);
     [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool result);
+    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr handle);
     public static IntPtr Create(string name) {
         IntPtr job = CreateJobObject(IntPtr.Zero, name);
@@ -64,9 +66,20 @@ public static class KapsoraDevJob {
         return true;
     }
     public static IntPtr Open(string name) {
-        IntPtr job = OpenJobObject(0x0008, false, name);
+        IntPtr job = OpenJobObject(0x000C, false, name);
         if (job == IntPtr.Zero && Marshal.GetLastWin32Error() != 2) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         return job;
+    }
+    public static bool Contains(IntPtr job, int pid, long created) {
+        if (job == IntPtr.Zero) return false;
+        using (var process = System.Diagnostics.Process.GetProcessById(pid)) {
+            IntPtr processHandle = process.Handle;
+            if (process.StartTime.ToUniversalTime().Ticks != created) return false;
+            bool result;
+            if (!IsProcessInJob(processHandle, job, out result))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            return result;
+        }
     }
     public static void Close(IntPtr job) { if (job != IntPtr.Zero) CloseHandle(job); }
 }

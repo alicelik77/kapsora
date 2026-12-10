@@ -33,6 +33,8 @@ kapsora.example.com {
 	@api path /api/*
 	handle @api {
 		reverse_proxy 127.0.0.1:8080 {
+			# Replace any client-supplied value with Caddy's immediate socket peer.
+			header_up X-Real-IP {remote_host}
 			header_up X-Request-ID {http.request.header.X-Request-ID}
 			header_up X-Forwarded-Proto {scheme}
 			transport http {
