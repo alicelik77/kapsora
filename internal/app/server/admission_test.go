@@ -308,10 +308,15 @@ func TestAdmissionHealthAndStaticBypass(t *testing.T) {
 		close(queued)
 	}()
 	waitPending(t, g, 1)
+	// The web applications are built into assets/ by the release build and are
+	// not in the repository, so what "/" answers depends on whether they were
+	// built. The gate must not change that answer either way.
+	ungated := httptest.NewRecorder()
+	staticHandler().ServeHTTP(ungated, httptest.NewRequest(http.MethodGet, "/", nil))
 	for _, tc := range []struct {
 		path string
 		want int
-	}{{"/health", 200}, {"/health/live", 200}, {"/health/ready", 200}, {"/health/unknown", 404}, {"/", 200}} {
+	}{{"/health", 200}, {"/health/live", 200}, {"/health/ready", 200}, {"/health/unknown", 404}, {"/", ungated.Code}} {
 		rec := httptest.NewRecorder()
 		s.serve(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
 		if rec.Code != tc.want {
