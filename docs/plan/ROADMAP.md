@@ -1,5 +1,56 @@
 # KAPSORA Roadmap
 
+## CURRENT evidence checkpoint — 2026-11-12
+
+`20261112-access-history-rc1` has passed finite hosted acceptance. For current project status and remaining work, use [project completion register](project-completion-20261111.md); this checkpoint does not claim whole-project completion. The 2026-11-11 customer-demo index below remains a historical receipt.
+
+## Historical evidence checkpoint — 2026-11-11
+
+The active release is `20261111-demo-closure-rc2`: the 2026-11-11 17:49:05.899196 UTC live check reports health/readiness `ok`/`ready`, all three app hashes matched, and `restartRequired=false`. The hosted overdue/history regression passed; terminal items are excluded from the operational overdue list and remain in history. E/V/J/D are complete within their documented environments, not whole-roadmap or institutional acceptance. The separately evidenced rc1 17-role suite proves allowed/refused reads, not every role's write workflows, and was not rerun on rc2. Four live S3/MinIO/ClamAV profile checks remain unrun. See the [active rc2 receipt](../../tmp/bioindex-deployment/demo-closure-rc2-staging-live-check.json), [customer-demo closure index](customer-demo-closure-index-20261111.md), and [current remaining-work register](project-completion-20261111.md). Older checkpoints below retain their historical release attribution.
+
+### Historical checkpoint - 2026-11-10
+
+The selected external synthetic target `bioindex.net` has limited, role-account demo access. `20261110-continuation-rc1` was active at this historical checkpoint: at 07:10:21 UTC, health/readiness were `ok`/`ready`, all three app assets matched, and `restartRequired` was false. Its actual-hosted read-only run passed five roles and 58 desktop/mobile views. This covers only observed reads; it does not establish hosted download delivery, business writes, or full institutional acceptance. Prior RC3 acceptance is historical evidence, not a substitute for the RC1 run. See [current activation check](../../tmp/bioindex-deployment/continuation-staging-live-check.json), [RC1 hosted acceptance](../../tmp/bioindex-deployment/continuation-activated-acceptance.json), [combined closeout](../../tmp/bioindex-deployment/continuation-closeout.json), and [customer-test guide](../runbooks/customer-test-guide.md).
+
+O1 and O6 completed bounded operational-disclosure fixes and owner-reported review/test checkpoints; their limited sinks do not close WP-I10-04's broader log/audit review. See [O1 report](../delegation/I10-04-operational-disclosure-report.md) and [O6 report](../delegation/I10-04-outbox-audit-disclosure-report.md). O2's final-source private disposable five-flow functional smoke passed: 15/15 checks, with zero unexpected responses, cleanup failures or reconciliation failures. See the [I10-02 report](../delegation/I10-02-disposable-five-flow-smoke-report.md). Full-data, session, telemetry, latency and capacity targets remain open; this is not capacity acceptance. O3's retained health-calendar gate is **NOT VERIFIED**: no successful scheduler window is recorded for the required 2026-10-30 day; see [read-only receipt](../../tmp/pc05-calendar-20261110-readonly.json). These bounded checkpoints do not mark all M10/I10 work complete.
+
+O7's five clinical/document diagnostic sinks passed independent review and root's native five-package run (166/246, zero failures/skips); the separate post-lint app-server/document-HTTP rerun passed 12/14 with one intentional opt-in skip. These remain bounded sink checks, not complete I10-04 review. See the [O7 report](../delegation/I10-04-clinical-document-diagnostics-report.md). O5's initial four-role/40-view run found a financial-reviewer 403; after the local permission-gated correction was packaged, the actual RC3-hosted run passed five roles/54 views and did not reproduce it. The separate credentialed candidate-preview method remains NOT RUN; it is no longer the evidence route for the now-active RC3. See the [O5 report](../delegation/O5-hosted-readonly-journey-report.md).
+
+The earlier RC3 local frontend run passed **1,287/1,287** tests across 172 files; the first run's three failures were fixed in tests only. Local browsers passed 3/3 for list navigation/exact money and 16/16 for mock-only onboarding/help/financial guidance. Workspace typechecks, ESLint, targeted formatting, and RC1 package/source/Linux checks passed. C1–C6 passed their bounded local tests/reviews; C1 and C6 also passed local desktop/phone browser checks. Their changes are active in `20261110-continuation-rc1`, whose hosted read-only acceptance is now 5 roles/58 views. The hosted journey observed the export list only; C6's file download proof remains local synthetic evidence. C4's synthetic local-profile restore rehearsal is not PITR, production RPO/RTO, or M10 DR acceptance. Full institutional UAT, capacity/recovery acceptance, and PC-05's missing 2026-10-30 health-calendar record remain open. See the [continuation report](../delegation/20261110-devam-tamamlama-raporu.md), [C1 report](../delegation/C1-reconciliation-history-report.md), [C4 report](../delegation/C4-synthetic-local-restore-rehearsal.md), [C5 report](../delegation/C5-local-document-bytes-authority-report.md), and [C6 report](../delegation/C6-context-safe-export-download-report.md).
+
+**Customer-test installer preflight (2026-10-18, COMPLETE LOCALLY):** The installer validates and stages the entire archive before changing installed files or stopping services, uses verified packaged units, and aborts replacement when a required service stop fails. Twelve verifier tests and four fixture-only installer tests passed, with no final failures or skips; helper, syntax and error-level static checks passed. Immutable `20261018-test-rc2` was built and verified/staged on Windows: six Linux amd64 binaries, three web apps, ten deployment files, 26 hashed payload files and 1,818 unchanged source inputs. Its packaged verifier also passed; RC1 was preserved. Existing app/native processes remain healthy and unchanged, without restart, migration or seed. See the [preflight report](../delegation/customer-release-preflight-report.md). Linux/systemd execution and external HTTPS acceptance remain pending; external release is NOT READY. Local participant/data preparation and scenario work can continue independently of server provisioning.
+
+**Customer-test release package (2026-10-17, VERIFIED LOCALLY):** The user selected a separate externally linked site with synthetic data and is provisioning its server. Linux amd64 `20261017-test-rc1` was built and independently checked: six ELF binaries, three production web apps, nine deployment files, 25 hashed payload files and 1,817 unchanged source inputs. Helper tests and PowerShell error checks passed; installer Bash syntax passed, but Linux execution and external deployment have not occurred. Existing app/native processes stayed healthy and unchanged; no restart, migration or seed. See the [release runbook](../runbooks/customer-test-release.md). Next: designated server/hostname/access, installation and one consolidated target acceptance checkpoint. External release remains NOT READY.
+
+**Password-change consistency verification (2026-10-17, COMPLETE LOCALLY):** The [report](../delegation/I10-04-password-change-consistency-report.md) records 49 top-level / 157 including-subtest passes across application, HTTP and authenticated API scopes, zero failures/skips, and 1,388 frozen source files with no drift. Password change and other-session revocation now commit together while preserving the caller session; stale verified-password logins cannot create a session after a password change. Static checks, independent review, app-only reload and private test-DB cleanup passed without seed/migration or native-process changes. WP-I10-04 remains ACTIVE. Next: the [controlled customer-test release checkpoint](../delegation/I10-04-controlled-customer-test-release-assessment.md) and [test guide](../runbooks/customer-test-guide.md); the guide remains NOT READY for external access until a destination and consolidated acceptance are complete.
+
+**Login request-integrity verification (2026-10-17, COMPLETE LOCALLY):** The [report](../delegation/I10-04-login-integrity-verification-report.md) records 166 top-level / 356 including-subtest Go tests across six scopes and 35 web tests, zero failures/skips, stable generation, and zero source/inventory drift across 1,385 files. Login now enforces one JSON object within 4 KiB, same-origin browser metadata, 400/403/415 refusals, and preserves an existing usable session on rejection; successful replacement and rollback cases passed. Five live Vite-proxy HTTP probes passed across Admin, Provider and Member. The ignored local `.env` explicitly sets the HTTP development cookie mode; production defaults are unchanged. Reload and cleanup passed without seed/migration or native-process changes. No valid credentialed live login, browser exploit proof, manual UI, live deployment or full CI is claimed. WP-I10-04 remains ACTIVE. Next: the [controlled customer-test release checkpoint](../delegation/I10-04-controlled-customer-test-release-assessment.md); see the [customer test guide](../runbooks/customer-test-guide.md). See the [execution plan](../delegation/I10-04-login-integrity-verification-plan.md).
+
+**Login abuse-control verification (2026-10-17, COMPLETE LOCALLY):** The [report](../delegation/I10-04-login-abuse-verification-report.md) records 41/93 fresh final-source tests, zero failures/skips, and 1,230 stable source/configuration files. Explicit trusted-proxy CIDRs now give login limiting and audit/session metadata one validated client address; default trust remains empty and proxy installations require the documented opt-in. Lockout/reset/refill, spoof resistance, unchanged login effects on 429 and selected session/CSRF regressions passed. Static/build checks, test-DB cleanup and app-only readiness passed without seed/migration. Live proxy/WAF acceptance and limiter fail-open policy remain separate; WP-I10-04 stays ACTIVE. Next: after-login-integrity password-change consistency assessment.
+
+**Local invoice-to-icmal plan complete (2026-10-14):** Astra’s L1–L9 are delivered: explicit named/tenant payer selection for invoice and icmal creation, DRAFT invoice payer correction, matching-payer membership, and operation-specific grant scope for all invoice/icmal reads, commands and stored-response replays. Independent reviews, 190 scoped frontend tests, authenticated native isolation proof, the full billing application package, eight workspace typechecks, both builds and pinned Go lint across 129 maintained packages pass. The final desktop/mobile rehearsal preserved existing demo records and rights. See the [local completion report](../delegation/HF-01-local-completion-report.md), [checkpoint 22](../pilots/isbank-customer-demo.md#22-invoice-to-icmal-payer-continuity-and-local-plan-completion) and [presentation guide](../runbooks/customer-demo.md). HF-01 remains ACTIVE for the separately recorded institution mappings and production acceptance gates.
+
+**Historical checkpoint 21 — customer presentation phase complete (2026-10-14):** Flexible provider icmal creation and version-safe institution review have completed independent cross-review and one consolidated read-only desktop/mobile rehearsal. Final scoped provider/backoffice tests pass **126/126**; workspace typechecks, both builds and scoped lint/format pass. Existing claims, invoices, batches and rights were preserved. The [presentation guide](../runbooks/customer-demo.md) provides exact accounts and record links; [checkpoint 21](../pilots/isbank-customer-demo.md#21-consolidated-customer-rehearsal-completion) records proof and boundaries. Unnamed-payer creation remains explicit. HF-01 stays ACTIVE for institution-specific acceptance and production work.
+
+**Current İş Bankası customer demo (2026-10-13):** DEMO_A now has an ACTIVE representative program/plan, published 20-night demo rights and an approved invoice-ready 2,000 TRY claim from the real browser/worker walkthrough. Completed balance is 18 / 0 / 2; Ready remains 20 / 0 / 0. See the [presentation guide](../runbooks/customer-demo.md). This supersedes the DRAFT state in the earlier [binding checkpoint](../pilots/isbank-local-binding.md). HF-01 remains ACTIVE; bank acceptance and production activation remain outside this demo.
+
+**Current demo follow-up (2026-10-14):** Checkpoints 14–16 record the member wallet/person-read boundary, selected-claim billing preview and eligibility-to-case handoff. Checkpoint 17's security proof and checkpoint 18's selected-claim invoice preparation are complete. Checkpoint 19 covers invoice-detail draft safety and read-only proof on existing representative invoice `DEMO-0001`: session/provider/invoice/source keyed edits with captured base ETag, retained local draft on external-version conflict, and **Taslağı sil ve yeniden yükle** only for that conflict. During ordinary unsaved edits, return to the invoice list without saving to leave the detail. Fresh identity/provider/currency/earnings/readiness checks apply to new candidates; persisted allocations remain editable. Exact amount strings/rows, a shared mutation lock, dirty/pending submit and cancel guards, and stale-response protection are covered. The real proof showed one persisted allocation, the invoice's own amounts and server difference; unsaved header/allocation edits disabled submit, and list navigation to another REJECTED invoice cleared the prior draft. No writes occurred; existing invoices, saved bank claim and entitlement balances were unchanged. The existing invoice was not issued for the new bank claim. Same-route A→B was covered by mocks, not the real route chain. Desktop 1440 px and mobile 390 px checks had no overflow or page errors. The latest browser proof passed at 2026-10-14T05:34:00Z with no errors or writes; invoices, the bank claim and wallet balances were unchanged. Independent review passed 10/10 focused cases with no remaining material finding. The owner aggregate passed 49/49 tests across five provider files: M7 22, preparation flow 12, pure helper 4, billing claims 1, and detail lifecycle 10. Provider typecheck, lint and formatting passed, as did all eight workspace typechecks. This scoped result does not claim full CI success. Receipt: `tmp/customer-invoice-allocation/receipt.json`. No new institution rule, zero-difference policy or bank acceptance is claimed. See the [presentation guide](../runbooks/customer-demo.md) and [pilot dossier](../pilots/isbank-customer-demo.md).
+
+**Live scanner verification (2026-10-16, COMPLETE LOCALLY):** [The checkpoint report](../delegation/I10-04-live-scanner-verification-report.md) records ClamAV+MinIO antivirus 4/4 and document/application 28/47 tests (32 top-level / 51 including subtests), zero skips/failures, with both live EICAR tests passed. The test-only exact-key cleanup fix left 118 sources stable; 43 Go static/vet/pinned-lint checks had zero issues, 239 existing object metadata and 32 DEMO_A table fingerprints were unchanged, and 22 cleanup receipts confirmed 42 owned destinations absent. Private PostgreSQL 56432 stopped at 20:39:52Z with zero clients/test databases; apps and native PIDs remained unchanged, with no reload/migration/seed. Historical ClamAV skips remain historical; manual UI is deferred, full CI/external acceptance remain unclaimed, and WP-I10-04 stays ACTIVE.
+**Dependency and secret verification (2026-10-17, COMPLETE LOCALLY):** The [verification report](../delegation/I10-04-dependency-secret-verification-report.md) records four resolutions across three libraries addressing six HIGH package/version matches plus an adjacent MODERATE, and a CI guard covering development dependencies and unfixed HIGH/CRITICAL findings. Final Trivy covered 30 Go and 503 pnpm records with zero HIGH/CRITICAL; govulncheck found zero reachable vulnerable symbols (OpenPGP is module-only, absent from 687 application/test dependencies). Gitleaks raw exits remain 1 for 18 configured, 26 unsuppressed current and two historical findings; all were context-reviewed as noncredentials, so this is not a raw clean-scan pass. Composed checks report 1136/1136 tests across 147 files: two initial M6 fixture failures were corrected and final M6 passed 9/9; typecheck, ESLint, three app builds and unchanged API generation passed. The accepted 2,210-file snapshot differs in four recorded files; apps and native PIDs stayed stable, with no database or reload. Manual UI is deferred, full hosted CI is unclaimed, and WP-I10-04 remains ACTIVE.
+**Session and CSRF verification (2026-10-17, COMPLETE LOCALLY):** The [report](../delegation/I10-04-session-csrf-verification-report.md) records six final-source scopes at 158 top-level / 293 including subtests, zero failures/skips, all 16 selected test names reconciled, and 1,216 sources stable. Suspended sessions now receive 403 on the first protected request and 401 on a later stale-cookie request; invalid sessions and CSRF are refused before protected effects, while valid command/replay and public login/logout controls pass. Static checks, private test-DB cleanup and app-only readiness passed; no seed/migration occurred. WP-I10-04 remains ACTIVE; manual UI, hosted CI and institutional acceptance remain unclaimed.
+
+**Checkpoint 20 (2026-10-14):** Provider batch membership uses a versioned local draft keyed by actor/tenant/provider/batch/source. First edit captures the base ETag; dirty changes block submit with a save-first explanation. Save and submit share a mutation lock and frozen selection set, including off-page IDs. Each mutation rechecks current context, permissions, provider, status and version; stale callbacks cannot affect newer context. Conflicts preserve edits until explicit discard/reload; clean refetch adopts server state. Server count-range errors explain current and configured bounds without treating the browser as policy authority. Read-only browser proof used existing draft `IC-202609-4BQ65NPQ`: one candidate was selected, the warning and enabled save were observed, then the selection was reverted. Its initial empty selection already had submit disabled, so dirty nonempty submit behavior is mock-tested. A separate decided batch was inspected at desktop 1440 px and mobile 390 px. No writes occurred; existing invoices, batches, saved bank claim and wallet balances were unchanged. No new bank claim/invoice or 50-invoice fixture was created. Password submit, ETag conflict, count errors and permission-loss replay were covered by focused mocks. A delayed step-up A→B race was independently reproduced and fixed with batch-context keyed dialog state; B's dialog survives A's late auth response and can be cancelled to release the lock, with no stale A submission. No global auth-store change was made. The latest read-only browser proof passed at 2026-10-14T06:24:17.692Z with no errors or writes; desktop/mobile screenshots were visually reviewed. Receipt: `tmp/customer-batch-composition/receipt.json`. Owner provider aggregate passed 59/59 across six files (M7 22, invoice preparation 12, helper 4, invoice detail 10, claims cancel 1, batch lifecycle 10); independent batch review passed 10/10 and final M7+batch tests passed 32/32. Provider typecheck, all eight workspace typechecks, production provider build, lint and formatting passed. This is scoped verification, not an overall CI claim; no new policy is claimed.
+
+**HF-01.3m closeout (2026-10-13):** Bounded source-evidence and local pilot verification is complete, including policy PostgreSQL, API regression, scoped vet/gofmt, UI formatting/lint/build, mobile browser/visual review, generator no-drift and disposable-service cleanup. The earlier 900-second db/tests attempt had a stale expected value (67 vs 69) and timed out; the serial isolated retry passed in 907.628s (205 top-level tests, zero failures/skips, exit 0). No institution acceptance, production IAM certification, bank activation, deployment or commit is claimed. See [HF-01.3m report](../delegation/HF-01.3m-report.md).
+
+**HF-01.3n current evidence (2026-10-13):** Authenticated source-linked policy/consumer tests passed (5.042s/15.056s), and the scoped six-package API aggregate passed 67 tests. Maintained lint (129 packages), scoped vet/gofmt and the 61-file generated-hash comparison pass. The billing application aggregate passed 116 tests in 523.503s; cleanup is verified (`tmp/hf013n-cleanup.log`). ADR-024 is Accepted as project architecture; HF-01 remains ACTIVE. Test IDs/dates/scopes are synthetic, with numeric rules from the accepted PDF baseline; no live institution or production IAM acceptance is claimed. See [3n report](../delegation/HF-01.3n-report.md).
+
+**HF-01.3o closeout (2026-10-13):** The bounded local payer-admission implementation and review are complete. The initial aggregate privilege failures remain documented; the migration grant scope was corrected without weakening tests. Corrected policy PostgreSQL/cmd-api retry passed 79; composed latest-per-package evidence totals 211 unique affected Go tests passing. Full `db/tests` passed 206 tests, final UI passed 25 serialized tests, and builds, lint, scoped vet, generator no-drift, browser review and native cleanup pass. See [3o report](../delegation/HF-01.3o-report.md). HF-01 remains ACTIVE; ADR-024 is Accepted as project architecture. No live activation, institution acceptance, full MEDIGAP parity or outcome parity is claimed.
+
+
+**HF-01.3m checkpoint (2026-10-13):** Immutable source references and advisory coverage are implemented for policy content and eligibility schedules, with legacy request-hash/receipt compatibility. The synthetic regular-count pilot records 49/50/100/101 outcomes and source-linked IDs; final review confirmed mid-hash reference bytes in 7.618s. The complete policy PostgreSQL package passed in 333.237s, targeted migration-from-empty in 5.297s, maintained-package lint passed across 129 packages with zero issues, eight workspace TypeScript projects and all three workspace builds passed (workspace config explicitly skipped; informational large-chunk warning). Frontend seven-file/31-test and scoped checks pass. API regression, scoped vet, diff check, final mobile browser flow and 61-file no-drift generation passed. Screenshot review, scoped ESLint/Prettier, backoffice rebuild and final cleanup passed. The earlier broad db/tests attempt failed on a stale 67-vs-69 expectation and timed out at 900s; the later serial isolated retry passed in 907.628s: 205 top-level tests passed, 0 failures, 0 skipped, exit 0. Command: go test ./db/tests -count=1 -p=1 -parallel=1 -timeout=30m -json with KAPSORA_TEST_ADMIN_DATABASE_URL set to the disposable native PostgreSQL instance. TestWorkflowCompositeKeysStayInsideTheTenant passed. Logs: tmp/hf013m-db-retry.jsonl (PowerShell UTF-16 JSONL), tmp/hf013m-db-retry-exit.txt; status parser: tmp/hf013m-retry-status.py. The db/tests retry does not establish all-repository test success, production-IAM certification, bank acceptance, or complete MEDIGAP parity is claimed. See [HF-01.3m report](../delegation/HF-01.3m-report.md). HF-01 remains ACTIVE and ADR-024 Proposed.
+
 > **Türkçe özet.** Bu yol haritası master planın (docs/plan) artımlarını kilometre taşlarına
 > ve dış geliştiricilere verilebilecek iş paketlerine (WP) böler. Claude mimar, entegratör ve
 > reviewer'dır; iş sahibi kurye ve karar vericidir; delegeler WP'leri uygular ve
@@ -14,20 +65,81 @@ Authoritative sources: [docs/plan/KAPSORA_Master_Plan_v2.0.md](KAPSORA_Master_Pl
 (Turkish, normative), [docs/adr](../adr/README.md), the frozen v1.2 specification under
 [docs/baseline-v1.2](../baseline-v1.2/). When they disagree, the master plan and ADRs win.
 
-## Current snapshot (2026-10-12)
+## Current snapshot (2026-10-15)
 
 PC-01 through PC-04 are verified locally for the defined health/hospital demo scope.
-PC-05 financial journeys passed local technical acceptance; formal owner acceptance and
-true October 15/30 scheduler observations remain open. PC-06 capped cancellation and
-retained zero-fee no-show report/review effects passed bounded live technical acceptance.
-This zero-fee result does not verify a fee-bearing no-show claim; formal owner acceptance and
-October 15/30 scheduler observations remain open. MGT-02 invitation/membership, MGT-03A ordinary role
+PC-05 financial journeys passed local technical acceptance. The retained-hotel October 15
+calendar gate passed in the API-only `tests/e2e/pc05-calendar.config.ts` run: hotel 2.758s
+PASS, 1 health skip explicitly because the October 30 window is in the future, 3.580s
+total, exit 0 (`tmp/pc05-calendar-20261015/results.json`; receipt observed at
+2026-10-15T05:18:53.4346395Z / 08:18 Istanbul). The actual scheduled job ran naturally on
+the date at 03:00:07.251082–03:00:07.303662 Istanbul (00:00:07Z); the checker did not
+trigger it. The retained baseline's receipt SHA matched
+`tmp/pc05-calendar-baseline.json`. The run performed session login/switch/logout, GET
+requests and read-only Go database windows. Original payment identities, amounts and
+statuses were unchanged; the retained settlement remained `RECONCILED`. Paired-report,
+arithmetic and provider-isolation checks passed, and independent review approved HOTEL only.
+No UI/browser was opened and no financial command ran. The health October 30 calendar gate
+and manual owner walkthrough remain pending. PC-06 capped cancellation and retained zero-fee no-show
+report/review effects passed bounded live technical acceptance; the zero-fee result does not
+verify a fee-bearing no-show claim. MGT-02 invitation/membership, MGT-03A ordinary role
 mutations, MGT-03B pending/self-denial/cancel plus distinct-checker approval, and MGT-04
-settings changes now pass bounded live technical acceptance. Positive MGT-03B evidence uses
+settings changes pass bounded live technical acceptance. Positive MGT-03B evidence uses
 the explicitly authorized one-off DEMO_B bootstrap exception; general bootstrap helpers
-remain excluded from product acceptance. Formal owner review and October 15/30
-observations remain separate gates. This snapshot supersedes dated next-step instructions
-in historical checkpoints.
+remain excluded from product acceptance. No full PC-05/PC-06, health, or institutional
+acceptance is claimed. This snapshot supersedes dated next-step instructions in historical
+checkpoints.
+
+**Health and finance policy follow-up (2026-10-12):**
+[HF-01](../delegation/WP-HF-01-health-finance-policy.md) is ACTIVE to define scoped,
+effective-dated policies and typed health/finance administration.
+[ADR-024](../adr/ADR-024.md) records the proposed resolution contract and remaining details.
+HF-01.3a through HF-01.3e delivered typed resolution, policy persistence/publication, admin
+API/UI, invoice shadow observation and invoice activation/runtime. HF-01.3f adds read-only
+health admission observation to real `CreateStay`; its UTC legacy gate remains authoritative,
+with actual and proposed tenant-local outcomes recorded separately in the existing audit.
+Targeted health admission, health-policy, billing and settings tests, scoped vet, gofmt on all
+12 changed/added Go files, sqlc generation/hash checks and independent core review are confirmed.
+The initial broad run timed out during a fixture migration after confirmed Windows Modern
+Standby (46m57s); this interrupted run is incomplete, not a pass. Other health, policy and API
+packages passed in that command. Serial health application and HTTP reruns passed (191.861s and
+159.806s), completing scoped regression verification. Scoped Go lint exits 1 because the
+analyzer supports Go export format v4 while the compiler provides v5; zero reported issues are
+not a pass. The disposable PostgreSQL cluster at `127.0.0.1:56432` was stopped after tests. No
+health activation, live DB change, deployment, institution acceptance, or other-consumer cutover
+occurred. See the [3f design](../delegation/HF-01.3f-implementation-design.md) and [report]
+(../delegation/HF-01.3f-report.md). ADR-024 remains Proposed; health date-compatibility
+activation, HF-01.4 and broader policy acceptance remain pending.
+HF-01.2b completes the RETURNED-only invoice correction contract across domain, guarded SQL, API copy and mock behavior; focused database/review, client checks and the broad billing/API suite pass. Repeat generator checks across 52 files show zero SHA256 drift after final contract regeneration. See the [2b report](../delegation/HF-01.2b-report.md). ADR-024 remains Proposed; period/carry-over, batch settings, remaining consumers and HF-01.4 acceptance remain pending.
+HF-01.3g now implements grouped inpatient-window activation after exhaustive numeric parity and
+explicit `utc_to_tenant_calendar_day_v1` acknowledgement; outcome parity remains unproven and the
+exact tenant zone is permanently bound. Active runtime fails closed on zone mismatch; no rebind or
+deactivation operation exists. Completed checks and the Go lint toolchain blocker are recorded in the
+[3g report](../delegation/HF-01.3g-report.md). No live activation, deployment or institutional
+acceptance occurred; HF-01.4 remains pending and ADR-024 remains Proposed.
+HF-01.3h adds read-only batch submit/decision shadow comparisons at consumer-specific dates;
+legacy gates remain authoritative, and snapshot row metadata is not provenance for the actual
+gate inputs. Focused policy/adapter, publication/head-race, predicate-boundary, API wiring and
+independent-review checks and the broad policy/API and billing suites passed, along with scoped
+vet and disposable PostgreSQL cleanup. Go lint is toolchain-blocked. See the [3h report](../delegation/HF-01.3h-report.md).
+No activation, schema/API/UI change, deployment or institutional acceptance occurred; HF-01.4
+remains pending and ADR-024 stays Proposed.
+HF-01.3i adds explicit one-way grouped batch count activation after exhaustive source, payer and
+civil-date parity, with the real submit runtime using the stored period start's civil date.
+Threshold stays legacy-authoritative/shadow-only and mixed audit namespaces remain distinct.
+Focused control/database/UI/static checks, final runtime rollback/replay coverage, independent
+Sol review, final synthetic desktop/mobile browser flow, production build and OpenAPI checks pass.
+The real `SubmitBatch` publication/activation test verifies count boundaries and denial without
+effects while threshold step-up behavior remains unchanged.
+Workspace typecheck and scoped ESLint pass. UI evidence is 25 tests from a six-file run plus two
+safety tests on a serial rerun, across separate runs. Both broad backend suites pass. Disposable
+PostgreSQL and Vite cleanup left no test databases/connections or listeners. Go lint remains
+toolchain-blocked. No live activation or deployment
+occurred; see the [3i report](../delegation/HF-01.3i-report.md). HF-01 remains ACTIVE and ADR-024
+Proposed.
+**2026-10-13 HF-01.3l:** The neutral typed monthly count-exception capability is implemented with explicit schema-2 condition data, tenant-scoped aggregate/proof, a separate one-way activation, and immutable first HEALTH-submit class capture. It does not establish or activate İş Bankası values. Five narrowly scoped native PostgreSQL reviewer groups, four monthly billing fixtures, and corrected focused native `TestMonthlyCount*` reviewer cases pass. The final frontend aggregate passed 10 files/52 tests; three focused post-MSW pair-parity client tests and the final six-stage browser flow also passed. Workspace typecheck (8 projects; config explicitly skipped), all three workspace builds, generation with no drift across 61 generated files, maintained-package lint (129 packages, zero issues), scoped vet/gofmt, and OpenAPI checks pass. The policy PostgreSQL package passed in 392.525s. Initial billing aggregate timed out during ordinary reimbursement-read fixture migration. A later 1800-second billing-only run exited 1 after 694.452s with one stale fixture failure in `TestMonthlyCountReviewActualSourceRowsAt49And50`, missing the new writer acknowledgement; its binary predated the fixture correction, and other billing tests passed per owner evidence. The corrected fixture and focused reviewer cases pass. The final post-lint native monthly guard/proof command passed; owned PostgreSQL/Vite services and the timed-out fixture database were cleaned up. The broad billing aggregate remains incomplete, and no full-suite pass is claimed. A separate six-package Go aggregate exited 1 only on missing problem-message entries; focused HTTP catalog repair passes, aggregate not rerun. The 47-page catalogue records 52 atomic entries; these are source observations, not evidence of complete MEDIGAP implementation or parity. The official public-source audit has 69 HTML records (68 HTTP 200 and one linked VakifBank guide 404), 32 paired identical static Facility pages, and one sampled UAT video. See [3l report](../delegation/HF-01.3l-report.md), [pilot dossier](../pilots/isbank-health-finance-pilot.md), [source catalogue](../pilots/isbank-rule-catalogue.md), and [public-source audit](../pilots/medigap-public-source-audit.md).
+PC-02 through PC-05 retain their recorded demo/technical scopes; multi-institution policy
+acceptance is unestablished. Formal owner and October 15/30 calendar gates remain open.
 
 **Standing product priority, confirmed 2026-10-11:** health is KAPSORA's primary product
 purpose; this is the established purpose, not a newly introduced priority. Lodging and other
@@ -826,6 +938,10 @@ Broader product sign-off is not implied.
 authorization provenance and before/after balances match; all newly found blocking defects
 have regression coverage. Keep the resulting request/authorization as PC-03's input.
 
+Policy generalization is tracked separately in
+[HF-01](../delegation/WP-HF-01-health-finance-policy.md). Its new acceptance criteria extend
+coverage without reopening the completed PC-02 demo scope.
+
 References: [eligibility](../delegation/WP-I2-04-eligibility.md), existing M4 packages,
 [provider flow](../../tests/e2e/provider.spec.ts),
 [request UI](../../web/apps/provider/src/NewRequestPage.tsx).
@@ -1131,6 +1247,111 @@ does not verify an actual bank transfer.
 payment records, with exact reconciled totals and rejection/correction paths proven.
 This is local product financial acceptance, not a claim of fiscal submission or bank transfer.
 References: [M7 work packages](#m7-work-packages-issued-2026-09-07).
+
+### HF-01 - health and finance policy follow-up (ACTIVE)
+
+See the [work package](../delegation/WP-HF-01-health-finance-policy.md) and
+[proposed ADR-024](../adr/ADR-024.md). The sequence is:
+
+1. HF-01.1: finalize the policy contract, decision dates and correction semantics.
+2. HF-01.2: deliver independent consistency fixes, starting with invoice-picker pagination;
+   period and correction changes depend on their relevant contracts.
+3. HF-01.3a: deliver the typed pure resolver, preview and read-only legacy inventory.
+   HF-01.3b: persist typed content and proposals with internal publication and authenticated reads.
+   HF-01.3c: deliver typed administration HTTP and UI; consumer activation requires a separate gate.
+4. HF-01.4: collect focused and real-role acceptance evidence.
+
+**2026-10-12 bounded delivery:** HF-01.1's resolution contract is detailed and independently
+reviewed; ADR-024 remains Proposed. The HF-01.2 invoice picker now has cursor paging,
+retry/selection retention, dedupe, payer/currency filtering and selection reset on scope or
+ETag changes. Provider billing tests pass 15/15; provider typecheck and scoped lint/format
+pass. Domain filtering remains a backend save check because the summary API lacks that
+field. See the work package's delivery checkpoint for exact evidence and remaining work.
+
+**2026-10-12 HF-01.3a foundation:** the typed nine-field resolver, schedule validation,
+application preview and read-only legacy inventory/SQL adapter are implemented. Domain and
+application tests, four isolated PostgreSQL adapter tests, existing billing/health/tenant-settings
+regressions, vet, formatting/import checks, and diff check pass. golangci-lint is blocked by
+its Go 1.27.1 analyzer's inability to decode Go 1.27.2 export format v5. No schema, routes,
+grants, UI, persisted publication, consumer cutover, or broad acceptance is claimed. See the
+[HF-01.3a report](../delegation/HF-01.3a-report.md).
+
+**2026-10-12 HF-01.3b implementation:** migration 62, six policy tables, immutable content and
+schedule proposals, identity-backed current authority, internal create/submit/publish/read
+operations, receipts, and atomic audit/head updates are implemented. No role grants or seed
+changes, routes, UI, deployment, operator database migration, or consumer cutover are included.
+Focused policy, identity-authority, migration constraint, existing schema and tenant-settings
+tests pass on isolated PostgreSQL. Vet, formatting and diff checks pass. Lint remains
+toolchain-blocked, and the temporary test cluster is stopped. See the
+[HF-01.3b design](../delegation/HF-01.3b-implementation-design.md) and
+[report](../delegation/HF-01.3b-report.md). ADR-024 remains Proposed.
+
+**2026-10-12 HF-01.3c delivery checkpoint:** 11 typed administration operations, current
+identity-backed capabilities, generated contracts/client and stored-schedule backoffice
+management/preview are implemented under the [approved design](../delegation/HF-01.3c-implementation-design.md).
+Focused policy/API/cmd-api Go tests, full identity application, tenant-settings regressions,
+vet, ten focused page/API-mock/safety tests and 18 shared UI/auth regressions pass. Workspace
+typecheck, scoped ESLint/Prettier and generation checks pass; Spectral reports no errors and
+11 existing warnings, with no OpenAPI breaking changes. The synthetic author-to-separate-
+publisher browser flow passes with step-up; desktop/mobile screenshots were visually checked.
+The backoffice build passes with a non-blocking chunk-size warning. Go lint remains blocked
+by the analyzer/compiler export-format mismatch. The isolated PostgreSQL cluster and Vite
+server were stopped after verification. No 3c migration, grants, deployment, operator/live
+database changes or consumer cutover were added. See the [report](../delegation/HF-01.3c-report.md).
+ADR-024 remains Proposed; HF-01.4 and broader policy acceptance remain pending.
+
+**2026-10-12 HF-01.3d delivered:** invoice submission compares allocation tolerance and
+image requirements with published policy inside its tenant transaction, while legacy settings
+remain authoritative. Flat evidence in the existing successful `invoice.submit` audit retains
+actual values, captured policy versions and safe inventory observations. Savepoint recovery,
+exact HTTP replay, rollback, tenant isolation and immutable history have native PostgreSQL
+evidence. All 75 billing application tests pass with the observer installed; eight final
+observer tests, vet, formatting and sqlc regeneration checks pass. The initial five-minute
+billing suite limit was resolved by a passing 322-second run with a ten-minute limit. Go lint
+remains toolchain-blocked. The isolated test cluster is stopped. No activation switch,
+migration or UI/API change was added; other consumers and cutover remain pending. See the
+[design](../delegation/HF-01.3d-implementation-design.md) and
+[report](../delegation/HF-01.3d-report.md). ADR-024 remains Proposed.
+
+**2026-10-12 HF-01.3e implemented and locally verified:** migration 63 adds explicit append-only
+activation for the two invoice fields after exhaustive parity validation against the complete
+legacy source. Production invoice gates now use activated policy values, with activation,
+published head and legacy provenance captured in one SQL snapshot. Focused PostgreSQL, identity,
+API, real billing transaction and independent review evidence pass. Frontend typecheck, 15
+focused UI/client tests, scoped lint/format, generator repeat/hash checks, Spectral and pre-stage
+oasdiff pass. The broad Go suite and backoffice production build pass; the broad Go run preceded
+the final runtime/reviewer changes, which passed focused tests. Go lint remains toolchain-blocked. No live
+activation, deployment or institution acceptance occurred. See the [3e design]
+(../delegation/HF-01.3e-implementation-design.md) and [report]
+(../delegation/HF-01.3e-report.md). ADR-024 remains Proposed.
+
+**2026-10-12 HF-01.3j focused implementation evidence:** The three remaining finance consumers
+have explicit activation and runtime paths. Independent Sol review passed for real batch and
+reimbursement commands selecting distinct policy revisions and identity-backed activation
+authority/replay. The admin browser flow, including the tuple-fingerprint regression, passes at
+desktop and mobile widths. The original affected-package aggregate exited 1 solely on missing HTTP
+problem messages; all other package results passed, and targeted `httpx` passed after correction.
+The aggregate was not rerun; see the [3j report](../delegation/HF-01.3j-report.md).
+
+**2026-10-12 HF-01.3k focused implementation evidence:** Typed inclusive batch periods, explicit
+bounded carry-over and optional exact health case-type grouping are implemented. Focused policy,
+migration 67, billing runtime and 27 UI tests pass. Independent review found a proof-link issue;
+composite FK/trigger and hypothetical-preview context fixes passed reviewer reproduction.
+The real same-date two-tenant `SubmitBatch` regression also passes (minimum 1 submits, minimum 2
+denies without effects). The affected-package aggregate exited 1 solely on 26 missing Turkish HTTP problem messages;
+all other package results passed and targeted `httpx` passed after correction. The aggregate was
+not rerun; see the 3k report for details. No legacy parity is claimed for these newly enforced gates. Go lint remains toolchain-blocked.
+The bounded local HF-01.4 technical evidence matrix is complete; external institution/calendar and
+ADR acceptance remain pending. See the [3k report](../delegation/HF-01.3k-report.md).
+
+HF-01 remains ACTIVE, ADR-024 remains Proposed, and live activation, deployment, operator DB,
+grants and institutional acceptance remain outside this local evidence.
+
+**Exit (not yet verified):** two institutions apply different configured rules to the same
+service/date, effective boundaries select the correct versions, and prior decisions remain
+reproducible. Administration, invoice grouping/periods and correction behavior agree across
+API and UI. Existing PC-02 through PC-05 verification retains its recorded scope;
+owner/calendar gates remain separate.
 
 ### PC-06 — accommodation and combined acceptance
 
@@ -1888,8 +2109,30 @@ only against a named pilot and completed evidence.
 | [WP-I10-01](../delegation/WP-I10-01-imports-webhooks.md) | HR/policy import adapters and webhooks | PLANNED; source format and consumer to be named |
 | [WP-I10-02](../delegation/WP-I10-02-load-performance.md) | k6 workloads, measured load and corrections | ACTIVE: harness and four-flow API smoke; import role corrected; live five-flow smoke and full-capacity evidence pending |
 | [WP-I10-03](../delegation/WP-I10-03-operations-recovery.md) | Ubuntu deployment verification, backup and restore drill | DEFERRED by owner; finish working product first |
-| [WP-I10-04](../delegation/WP-I10-04-security.md) | Security review, negative tests and finding closure | READY for local review; external test scope to be named |
+| [WP-I10-04](../delegation/WP-I10-04-security.md) | Security review, negative tests and finding closure | ACTIVE: bounded authority slices complete locally; medical-report attachment package complete; wider threat review, manual checks and pilot acceptance remain open |
 | [WP-I10-05](../delegation/WP-I10-05-pilot-acceptance.md) | Pilot data reconciliation and signed UAT | PLANNED; pilot institution, program and users required |
+
+### Current I10-04 local snapshot — 2026-10-16
+
+The finite [claim authority package](../delegation/I10-04-claim-authority-report.md) remains COMPLETE LOCALLY for nine reads, eleven command routes and ten receipt codes; its evidence is preserved in the [claim report](../delegation/I10-04-claim-authority-report.md).
+
+The [request/authorization authority package](../delegation/I10-04-request-authorization-authority-report.md) is COMPLETE LOCALLY for 25 routes (eight reads, seventeen writes) and fourteen receipts, including the independently reviewed booking-withdrawal correction. Composed acceptance records 597 unique top-level / 1,024 including-subtest passes, with zero skips, failures or source drift. It combines an initial 572-pass/19-failure run with focused reruns, not a single full-green run. Six new real-DB booking tests pass, including resolved `PROVIDER_RESERVATION` and both request-lock orders. Static evidence records 359 Go files formatted; 194 contract files (190 unchanged, four planned internal SQL changes); 62 sqlc outputs stable; maintained compile, API build, vet, pinned lint and diff check passing. Mock parity is 148 tests across five files with typecheck, ESLint and Prettier passing; the report records the mock's scope/durability limits. Reload found all four apps healthy with listener ownership verified and native processes unchanged; cleanup stopped only test PostgreSQL 56432 with zero other clients/fixture databases, API/Admin 200 and durable PostgreSQL 5432 alive. No seed or migration ran. See the [completion report](../delegation/I10-04-request-authorization-authority-report.md) and its `tmp/i10-04-request-authorization-authority/` receipts.
+
+The [ordinary document and link authority package](../delegation/I10-04-document-link-authority-report.md) is COMPLETE LOCALLY for seven ordinary routes, three successful receipts, the narrow booking-evidence alternative and the trusted rendered-export link seam. Composed acceptance records 246 unique top-level / 430 including subtests, zero failures and one explicit live-ClamAV EICAR skip; overlapping base and corrected document/authenticated runs mean this is not one all-packages final-source run. Static checks passed (182 Go files formatted, vet, pinned lint/build, sqlc 62/62 with no drift); 297 final Go sources and inventory were stable. App-only reload found all four apps healthy with listeners owned, native processes unchanged and no seed/migration. Cleanup stopped only owned PostgreSQL 56432 after confirming zero clients/leftover test databases; API/Admin returned 200 and durable PostgreSQL 5432 remained alive. No browser walkthrough, external store/scanner integration, deployment or commit is claimed. Member ownership was still open at that closeout and has since completed as recorded below; scoped generic targets and broader WP-I10-04 review remain open. The next [legal-hold authority package](../delegation/I10-04-legal-hold-authority-report.md) is now COMPLETE LOCALLY; its bounded acceptance and open limits are recorded in its report. HF-01 L1-L9 remains locally complete. WP-I10-04 stays ACTIVE; this is scoped local verification, not full repository CI or institutional acceptance.
+
+The [legal-hold authority package](../delegation/I10-04-legal-hold-authority-report.md) is COMPLETE LOCALLY for two command routes and two receipts. One final-source campaign passed 146 unique top-level / 234 including subtests, zero failures and one explicit live-ClamAV EICAR skip across three serial runs on the same 304-Go-source inventory, with zero drift. The independent authenticated 5/21 review overlaps the API run and is not additive. Static checks passed (189 Go files formatted, vet, pinned lint/build/diff; 194 contracts unchanged, no query/schema/envelope delta); mock parity passed 442 tests/34 files and focused 55/3, plus typecheck, ESLint and Prettier. App-only reload and owned-service cleanup passed: all apps healthy, listeners owned, no seed/migration, no test clients/databases left, API/Admin 200 and durable PostgreSQL 5432 alive. Organization-scoped person/aggregate ownership, person-hold retention, aggregate-link deletion, canonical-byte lifecycle, hold/purge concurrency and external integration remain open. The [medical-report type-filter package](../delegation/I10-04-report-type-filter-authority-report.md) is now COMPLETE LOCALLY. WP-I10-04 remains ACTIVE.
+
+The [medical-report type-filter package](../delegation/I10-04-report-type-filter-authority-report.md) is COMPLETE LOCALLY for `GET /api/v1/medical-reports` `reportType`. Root acceptance passed 131 unique top-level / 209 including subtests, zero failures/skips across query 6/17, health 91/153 and API 34/39, three serialized runs on the same 266-Go-file inventory with zero drift. The independent authenticated 3-test GREEN and native focused runs overlap and are not additive. Static checks passed (172 Go files formatted, vet, pinned lint/build/diff; 194 final contracts stable; sqlc 62 repeat stable; Spectral 0 errors/11 existing warnings). Mock parity passed 450 tests/35 files, plus typecheck, ESLint and Prettier. App-only reload found API/Admin/Provider/Member healthy, listeners owned and native PIDs unchanged, with no seed/migration; cleanup stopped only owned test PostgreSQL 56432 after confirming zero clients/databases, API/Admin 200 and durable PostgreSQL 5432 alive. Final source hashes were stable. No public-shape, grant, role or migration change was made. Response timing, other inference channels and wider security review remain open. The following [health access-log authority report](../delegation/I10-04-health-access-log-authority-report.md) is COMPLETE LOCALLY. WP-I10-04 remains ACTIVE.
+
+The [health access-log tenant authority package](../delegation/I10-04-health-access-log-authority-report.md) is COMPLETE LOCALLY for GET `/api/v1/health-access-log`, its application entry point, and the maintained mock route. Final acceptance passed 137 top-level / 234 including-subtest tests, zero failures/skips across query 6/17, health 94/173 and API 37/44. The 270-file inventory had no production source drift; the sole recorded test import-format delta was reconciled from its recovered pre-format hash, and authenticated API/static runs followed the correction. Static checks passed (176 Go files formatted, vet, pinned lint/build/diff; 194 contracts, two expected description-comment changes, no SQL/schema/grant/migration/public-shape changes). Mock parity passed 457/36, automated security UI 7, plus workspace typecheck, ESLint, Prettier and Spectral (0 errors, 11 existing warnings). Reload, cleanup, and final source checks passed at 06:49:02Z, 06:49:27Z and 06:49:42Z respectively: all apps healthy/owned, only owned test PostgreSQL stopped with zero clients/test databases, durable PostgreSQL and API/UI healthy, and 270 Go/194 contract/3 web files matching accepted hashes. No manual UI, external integration, deployment, or institutional acceptance is claimed. The subsequent [member document-ownership package](../delegation/I10-04-member-document-ownership-report.md) is now COMPLETE LOCALLY; WP-I10-04 remains ACTIVE.
+
+The [bounded member document-ownership package](../delegation/I10-04-member-document-ownership-report.md) is COMPLETE LOCALLY. Root composed five serial PostgreSQL-backed scopes: document 36/55, idempotency 13/15, document-schema 10/10, reimbursement 23/43, and selected authenticated API regression campaign 30/37 (top-level / including subtests), for 112 / 160 total, zero remaining failures, and one explicit live-ClamAV EICAR skip. Document and selected API scopes were rerun on final source; idempotency, schema, and reimbursement results remained unchanged. Final source inventory was 536 files stable across reruns; static checks passed, sqlc was stable at 62 generated files, and current mock/member flow passed 463/37 and 6/1. Migration 000071 applied cleanly from schema 70, preserving all 59 existing document rows and fields while leaving owners unbound; no seed/backfill ran. Reload, cleanup and final source verification passed at 13:14:28Z, 13:15:07Z and 13:15:25Z. The canonical signed-URL UUID/date inference residual remains open without risk acceptance; legacy unbound documents remain denied to members. Worker concurrency/promotion, external integrations, manual UI, full CI, deployment and institutional acceptance are not claimed. WP-I10-04 remains ACTIVE.
+
+The [medical-report attachment authority package](../delegation/I10-04-report-attachment-authority-report.md) is COMPLETE LOCALLY. Migration 000072 applied cleanly from schema 71 to 72, preserving 59 documents, 57 links and 40 reports and adding 30 exact protection relations without owner/classification backfill. Root's serialized campaign passed 198 top-level / 323 including-subtest tests with zero failures: document 37/56 (one live-ClamAV EICAR skip), health 94/173, idempotency 13/15, document-schema 16/27 and selected authenticated API 38/52. The top-level `TestRequestAuthorizationAuthoritySevenAuthorizationReceipts` that timed out in the initial API run passed on recheck in 29.48s; the initial fixture and shared-SENSITIVE 428-vs-404 defects and corrections are documented in the report. Four nonbehavioral source reconciliations were proved; final receipt records 562 sources with zero hash/inventory drift after reconciliation. Static checks passed across 182 Go files and 64 generated outputs including 62 SQLC files were repeat-stable. Web coverage passed 484 API-client tests, two attachment UI tests, seven workspace TypeScript projects, scoped lint/format checks and provider/backoffice builds. App-only reload found API/Admin/Provider/Member ready with owned listeners and unchanged native PIDs; cleanup stopped only private PostgreSQL 56432 after confirming zero other clients/fixture DBs, API/UI 200 and durable PostgreSQL 5432 alive. Manual UI, external integration, deployment and institutional acceptance are not claimed. Invoice document source-ingress is COMPLETE LOCALLY: the serialized native campaign passed 232/355 tests with zero failures and one explicit live-ClamAV skip; authenticated review, final web checks, static checks and contract generation passed on 591 native and 146 web files without drift. App-only reload at 17:03:00.908Z and owned test-database cleanup at 17:03:24.227Z passed; no migration/seed ran, all apps remained ready, API/UI returned 200, and durable PostgreSQL 5432 stayed up. See the [package report](../delegation/I10-04-invoice-document-authority-report.md). The next-slice assessment recommends generic INVOICE target mutation and link-receipt authority first, with durable/read decisions separate. WP-I10-04 remains ACTIVE.
+
+**Invoice generic attachment target authority (2026-10-16):** The [bounded package](../delegation/I10-04-invoice-target-authority-report.md) is COMPLETE LOCALLY. Generic INVOICE link/unlink requires current source `document.link` and `invoice.manage` over the persisted invoice provider, with DRAFT-only mutation and current-authority receipt replay. Root acceptance passed 254 top-level / 409 including-subtest tests, zero failures: billing 154/251, document 37/56 (one explicit live-ClamAV EICAR skip), idempotency 14/16, provider-grants 1/1, selected authenticated API 48/85; the independent review passed 8/17. Static checks passed (167 Go files formatted, vet, pinned lint/build/diff); the 599 campaign source files and 148-file web manifest had zero drift. Web passed 506 API-client tests/45 files and 35 provider tests/3 files plus typechecks, lint, format and provider build. Among 196 contract files, only OpenAPI and generated TypeScript descriptions changed; Go output and SQLC 62 were unchanged, Spectral 0 errors/11 existing warnings. Reload at 17:45:42.127Z and cleanup at 17:46:05.868Z passed, without migration/seed/native-service restart; apps were ready/owned, only private PostgreSQL was stopped after zero-client/database/listener checks, API/UI 200 and durable PostgreSQL alive. No manual UI, full repository CI, external integration, deployment or institutional acceptance is claimed. Invoice disclosure was assessed separately at that checkpoint and is completed in the entry below; WP-I10-04 remains ACTIVE.
+
+**Invoice document disclosure authority (2026-10-16):** The [bounded package](../delegation/I10-04-invoice-disclosure-authority-report.md) is COMPLETE LOCALLY. Migration 000073 applied from schema 72 to 73, preserving all observed rows and fields and retaining the exact 14 invoice/document pairs without owner/classification backfill or seed. Six selected scopes passed 281 top-level / 444 including-subtest tests with zero final failures and one explicit live-ClamAV skip; 647 source files had zero final drift after one test-fixture reconciliation. Static checks passed across 212 Go files; web passed 512 API-client tests/46 files and 35 provider tests/3 files on 150 frozen files. Contract generation was repeat-stable; five existing contract files changed plus migration 73, generated Go API output was unchanged, and Spectral had 0 errors/11 existing warnings. Reload and cleanup passed with native services unchanged, no seed, API/UI 200 and durable PostgreSQL alive. Evidence limits are recorded in the report; manual UI, full CI, external integrations, deployment and institutional acceptance are not claimed. The separate [API-only customer-demo checkpoint](../delegation/I10-04-customer-demo-readiness-report.md) passed 42 requests across five roles with 32 selected business tables unchanged and no business mutations; it is not a manual walkthrough. WP-I10-04 remains ACTIVE.
 
 ### Readiness corrections delivered with this preparation
 
@@ -2258,3 +2501,5 @@ problem-message gaps are closed by these changes; other recorded gaps are not im
 - H11 remains partial: live report proof does not certify case/claim/stay boundaries or
   own-claim decisions. Finish the remaining outpatient H11 scope and H05/H09 exceptions
   before PC-03 closure; then continue PC-04 inpatient and PC-05 finance.
+
+**2026-10-13 HF-01 lint remediation:** The Go export v5/v4 tool mismatch is being addressed by pinning golangci-lint 2.14.0 and using workspace-version/compiler/OS/architecture keyed verified caches. PowerShell and Git Bash helper checks and uncapped HF-scoped lint pass with zero findings. Maintained-package repository lint passes with zero issues across 129 packages after the literal `./...` scan hit ignored scratch files; focused native int32-guard tests and cleanup pass. The remediation is complete for maintained source. See [lint remediation report](../delegation/HF-01-lint-remediation-report.md). HF-01 remains ACTIVE; ADR-024 Proposed and institutional acceptance pending.

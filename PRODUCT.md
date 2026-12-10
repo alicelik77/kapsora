@@ -71,6 +71,14 @@ Standalone opening requires a successful eligibility read. Changing the source c
 draft; a delayed create result from a source the provider has left cannot navigate away or
 show feedback there. A pending create also prevents a repeated submission.
 
+Eligible standalone results can open a person-specific case draft through **Bu kişi için
+vaka aç**. The handoff carries the selected person, configured service, date, exact quantity
+and resolved enrollment context in a memory-only opaque token. The case destination runs a
+fresh eligibility check and records its evaluation snapshot; quantity informs eligibility
+only, and staff explicitly choose the case type. A reload or expired token returns the
+provider to eligibility. Linked requests retain precedence, and ordinary standalone case
+creation remains available.
+
 Clinical diagnosis editing starts from a successfully loaded diagnosis set. A pending or
 failed read cannot open a blank replacement form; retry restores the existing choices.
 A fresh read or a case change closes the old editor, and a successful save leaves it closed.
@@ -116,6 +124,15 @@ The main Billing entry opens a list the active role can read: invoice batches, s
 or reimbursements. Approval, cancellation and payment controls require their own existing
 grants; reading a record alone does not enable a financial command.
 
+Provider billing can prepare an invoice from selected claims. The source panel shows each
+selected claim's reference, its own server-approved amount and currency. Fresh server checks
+at entry, refresh and save confirm the current provider, claim membership, readiness and
+currency; stale, unavailable or mixed-currency selections block creation and direct staff to
+retry or return to earnings. A source change clears the old context, and a late response
+cannot affect the new one. Staff enter fiscal header details themselves; the invoice date
+uses the tenant's time zone. Saving creates the header first, then claim allocations continue
+on the next page.
+
 The provider portal opens the account's permitted work: clinical staff start a request,
 billing staff open earnings, and reservation staff open the lodging desk. Navigation and
 direct links use the same existing permissions. Switching the account or its tenant scope
@@ -127,6 +144,13 @@ choices do not promise coverage, and calculating a quote moves no entitlement ba
 
 The wallet entry helps staff allowed to read members and entitlements find a person, open
 their balances and inspect account movements without changing those balances.
+
+Members can read their own current and historical entitlements, account movements, and
+available paged fulfilment and voucher records. They cannot use member access to read another
+person's records. Staff continue to use their existing operation-specific access. A claim can
+be created, edited, or advanced only when its request or authorization belongs to the same
+person, enrollment, program, provider, and trusted source; its entitlement movements stay
+within that same lineage.
 
 The backoffice Security entry shows tenant-wide health data access records to staff with
 `audit.read`, including denied attempts. It does not represent a general security event log.
@@ -178,6 +202,40 @@ changing access. Tenant administration does not confer clinical access automatic
 Success is a payer operator onboarding a provider, a provider checking eligibility and
 submitting a request, and a member seeing the result, without anyone leaving the
 product or asking whose data they are looking at.
+
+Provider billing keeps invoice edits attached to the active session, provider, invoice and
+source. Existing allocations remain editable; new candidates must pass fresh identity,
+provider, currency, earnings and readiness checks. An external version conflict preserves
+the local draft and offers **Taslağı sil ve yeniden yükle** to discard it and load the current
+server draft. During ordinary unsaved edits, return to the invoice list without saving to
+leave the detail; the discard-and-reload action is shown only for an external-version
+conflict. Unsaved edits and pending writes block submit and cancel, and late responses
+cannot overwrite newer state. These controls preserve operator work and do not add
+institution-specific financial rules.
+
+Provider batch membership follows the same draft discipline. Selection edits are keyed by
+actor, tenant, provider, batch and source; the first edit captures the batch ETag. Unsaved
+membership changes block submit and explain that selections must be saved first. Save and
+submit share a mutation lock and recheck the current context and server version before
+acting. Version conflicts retain the local choices until the operator explicitly discards
+them and reloads. Server count-limit errors explain the current and configured range while
+the server remains the authority for final membership.
+
+Creating a provider invoice or batch requires an explicit payer choice; a batch also requires domain, three-letter currency
+and period in the tenant's local date. Known payers come from that provider's invoices,
+contracts and claim/program relationships through a minimal billing reference lookup; they
+are not an unrestricted organization directory. The tenant/unnamed option is an explicit
+choice. Server creation validates tenant membership independently of those advisory options,
+preserving manual, sponsor and historical payer references. A DRAFT invoice can change its
+stored payer or explicitly clear it to the tenant/unnamed value; dirty edits block submission
+until saved or discarded. Submitted and terminal invoice headers remain read-only. Invoice
+and batch reads, commands and saved-response replays require the provider scope on the same
+grant as that operation's permission; a different operation's scope cannot widen it.
+A create-only user receives the batch reference and stored payer name
+without protected detail reads. Provider and institution detail show the actual header payer.
+In backoffice review, unanswered invoices retain a blank decision and cannot be finalized.
+Stored batch totals and the decision breakdown, including pending rows, are shown separately;
+decisions and cut reasons remain subject to server rules.
 
 ## Aesthetic direction
 

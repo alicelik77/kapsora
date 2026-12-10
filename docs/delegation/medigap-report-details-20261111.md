@@ -1,0 +1,20 @@
+# MEDIGAP report details — P2 receipt (2026-11-11)
+
+Source: accepted revision 1.9, 47-page PDF pp. 20–28 (MED-REPORT-001/003/004/005/007/008/009) and public [`AddHealthFacilityTreatmentReport`](https://medigap.isbank.com.tr/Documents/AddHealthFacilityTreatmentReport.htm). The [source contract](medigap-source-contract-20261111.md) records code conflicts and unknown values. This is a generic product implementation, not a live bank connector or a claim of bank approval.
+
+## Changes
+
+- Migration `000078_medical_report_specialty` adds tenant-scoped immutable schema versions and a per-report-version clinical detail snapshot. Schema content and decided report detail are database guarded; only a different checker can activate a draft, and same-effective-day active duplicates are excluded. Application report details include external report number, preparation type, optional specialty facts and an explicit schema version. An omitted boolean remains unknown; `false` persists as false.
+- The server selects the active schema by tenant, type, subtype and report issue date; validates permitted fields, preparation vocabulary, count/text bounds and tenant-active permitted service definitions. The bounded attempt-count limit 0–1000 is a product safety bound, **not** a MEDIGAP numeric rule. No five-item speech list or HUV formula was created.
+- Existing report create, draft patch, clinical read and decided correction now persist and copy detail snapshots. Financial projection omits every new clinical field. Existing scanned-document and review gates remain in the same lifecycle. Admin list/create/activate API requires backoffice tenant grants, step-up for writes, strong If-Match on activation, and a different activation actor. Idempotent stored-response replay rechecks those grants.
+- Provider report editor renders fields exposed by active configuration, requires a successful config read before save, preserves false/unknown, and shows details on frozen reads. Reviewer details show the same clinical facts. Backoffice includes a schema administration page with source reference, allowed keys/services/preparation types, active date, step-up and a separate-checker notice.
+
+## Verification
+
+- Native PG18 at `127.0.0.1:56432` with `KAPSORA_TEST_ADMIN_DATABASE_URL`: `go test ./internal/health/transport/http -run '^TestReport(DetailSchemaCreateActivateAndAuthority|SpecialtyRoundTripCorrectionAndFinancialRedaction)$' -count=1 -v` passed (2 parent tests, 5 invalid-input subcases). The tests exercise real migration/persistence, permission/step-up, maker/checker, stale activation, schema immutability, create/read, false versus unknown, correction copy, prior-version retention and financial redaction.
+- Root Vitest invocation `pnpm exec vitest run web/apps/provider/src/health/reportStateSafety.test.tsx web/apps/provider/src/health/reportHistoryRead.test.tsx web/apps/backoffice/src/health/reportReviewStateSafety.test.tsx` passed 3 files/17 tests, including configured provider form submission.
+- API-client and provider TypeScript checks passed. Backoffice TypeScript initially passed; the most recent rerun failed only in concurrent P5 `BatchMonthlyCountExceptionSection.tsx:458–459` on a preview `definition` shape. P2 files compiled in that run. A per-package Vitest invocation failed before any tests because it lacked the root jsdom setup; the root invocation above corrected that and passed.
+
+## Remaining integration boundary
+
+The shared OpenAPI/generated types and `ReportDetailSchemaRoutes` runtime mount are integrated by root. The later aggregate TypeScript check passed for every workspace package. Clinical users need an authorized tenant schema configured and activated before specialty detail entry. The PDF does not supply speech service codes, preparation vocabulary, report-number uniqueness or subtype-specific mandatory rules; administrators must configure those from an authoritative source. The public report-type table's psychiatry code differs from the PDF example, so no universal bank code mapping was seeded.

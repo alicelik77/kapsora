@@ -1,42 +1,46 @@
 ---
 name: KAPSORA
-description: A benefits ledger for banks, insurers and providers — quiet, exact, and always able to say which tenant you are acting for.
+description: An institutional benefits workspace with confident hierarchy, exact records, and an unmistakable tenant context.
 colors:
-  bg: '#F7F8FA'
+  bg: '#F3F6FB'
   surface: '#FFFFFF'
-  surface-2: '#EEF1F5'
-  surface-3: '#DFE4EB'
-  border: '#DCE2EA'
-  border-strong: '#B9C3D0'
-  fg: '#14202E'
-  fg-muted: '#4B5A6B'
-  fg-subtle: '#8A97A8'
-  primary: '#1F5FA8'
-  primary-hover: '#184C88'
+  surface-2: '#EAF0F8'
+  surface-3: '#D9E3F1'
+  border: '#DBE4EF'
+  border-strong: '#B4C4D7'
+  fg: '#13243B'
+  fg-muted: '#52647B'
+  fg-subtle: '#71839B'
+  nav: '#10243E'
+  nav-fg: '#F5F8FF'
+  nav-muted: '#B4C5DC'
+  nav-active: '#294668'
+  primary: '#2454C5'
+  primary-hover: '#1C43A0'
   primary-fg: '#FFFFFF'
-  primary-soft: '#E3EDF8'
+  primary-soft: '#E7EDFC'
   success: '#1E7F4F'
   success-soft: '#E4F4EB'
   warning: '#9A6700'
   warning-soft: '#FBF1D6'
   danger: '#B42318'
   danger-soft: '#FBE7E4'
-  info: '#1F5FA8'
-  info-soft: '#E3EDF8'
+  info: '#2454C5'
+  info-soft: '#E7EDFC'
   focus: '#3B82F6'
 typography:
   display:
     fontFamily: 'var(--font-sans)'
-    fontSize: '1.75rem'
+    fontSize: '2.15rem'
     fontWeight: 600
-    lineHeight: '2.25rem'
-    letterSpacing: '-0.01em'
+    lineHeight: '2.5rem'
+    letterSpacing: '-0.025em'
   headline:
     fontFamily: 'var(--font-sans)'
-    fontSize: '1.5rem'
+    fontSize: '1.65rem'
     fontWeight: 600
     lineHeight: '2rem'
-    letterSpacing: '-0.01em'
+    letterSpacing: '-0.02em'
   title:
     fontFamily: 'var(--font-sans)'
     fontSize: '1.125rem'
@@ -70,8 +74,8 @@ typography:
 rounded:
   sm: '0.25rem'
   md: '0.375rem'
-  lg: '0.5rem'
-  xl: '0.75rem'
+  lg: '0.625rem'
+  xl: '0.875rem'
   full: '9999px'
 spacing:
   xs: '0.25rem'
@@ -134,14 +138,14 @@ components:
     rounded: '{rounded.full}'
     size: '0.625rem'
   nav-item:
-    backgroundColor: '{colors.bg}'
-    textColor: '{colors.fg}'
+    backgroundColor: '{colors.nav}'
+    textColor: '{colors.nav-muted}'
     typography: '{typography.label}'
     rounded: '{rounded.md}'
     padding: '0.5rem 0.75rem'
   nav-item-active:
-    backgroundColor: '{colors.primary-soft}'
-    textColor: '{colors.primary-hover}'
+    backgroundColor: '{colors.nav-active}'
+    textColor: '{colors.nav-fg}'
   receipt:
     backgroundColor: '{colors.surface}'
     textColor: '{colors.fg}'
@@ -166,17 +170,19 @@ components:
 
 ## Overview
 
-**Creative North Star: The Ledger.**
+**Creative North Star: The Institutional Workspace.**
 
 KAPSORA records who is entitled to what, who provided it, and what it cost — for a
 bank, an insurer or a sponsor, and for the providers that serve their members. A ledger
-is trusted because every line is plain, every state is visible and nothing is decided
-by tone. That is the governing rule, and it settles the three qualities the interface
+is trusted because the context is explicit, the next action is clear and every recorded
+value can be traced. That is the governing rule, and it settles the three qualities the interface
 needs:
 
-1. **Be plain.** Data, labels and actions in the same quiet voice. No hero numbers, no
-   gradients, no illustration. Emphasis is reserved for state (pending, suspended,
-   conflict) and for the tenant the user is acting for.
+1. **Give work a hierarchy.** Navigation is a deep navy anchor; a cool page canvas gives
+   crisp white work surfaces room to breathe. Page titles, useful figures and the next
+   permitted action should be easy to find. Large figures are welcome when they are real,
+   timestamped and linked only to a matching detail view. Illustration and restrained
+   gradients may support orientation or an empty state when they do not obscure records.
 2. **Be exact.** Money always carries its ISO code, dates are shown in the tenant's time
    zone, identifiers are masked the same way the server masks them. What the screen
    shows is what the record holds; the client never invents a rounding or a status.
@@ -184,8 +190,8 @@ needs:
    header on every screen, with a colour derived from its code. Switching tenant is a
    deliberate act on its own page, never a dropdown on a form.
 
-**Mood:** calm, precise, institutional without being cold. A back office people work
-in for hours, on wide screens, with keyboard and tab order that just work.
+**Mood:** capable, precise and institutional without being cold. The workspace should look
+finished enough to show customers and remain comfortable for long operational sessions.
 
 **Modes:** the backoffice is _Operate_ (dense lists, forms, review). The provider portal
 is _Operate_ with a fast-entry bias, and from M7 that includes the money it is owed —
@@ -193,16 +199,14 @@ earnings, invoices, icmaller and the cari ekstre. The member app is _Read_ on th
 and _Operate_ on the search-hold-confirm flow and on the three-step reimbursement; from M6
 it is a product rather than a placeholder, and its first viewport is a 390px phone.
 
-**Anti-references:** the consumer fintech dashboard (big rounded metric cards, pastel
-gradients, celebratory copy); the crowded insurer portal (nested tabs, everything on one
-screen); and the default AI look (beige surfaces, thick coloured side borders, italic
-serif headlines, vague headings like "Welcome back").
+**Anti-references:** decorative figures with no source, an insurer portal that crowds every
+workflow onto one screen, and vague headings such as "Welcome back". Avoid generic empty
+cards; each surface should have a purpose and a clear reading order.
 
 ### Open decisions — do not treat as settled
 
-- **Typeface.** Inter via `--font-sans` with a system fallback; it is a neutral default,
-  not a chosen identity. Replacing it is a product decision. Reference the variable,
-  never hard-code a family.
+- **Typeface.** The application uses `--font-sans`, currently led by Segoe UI and system
+  fallbacks. A licensed brand face can replace this centrally later.
 - **Per-tenant skins.** The tenant colour is derived (hash of the tenant code) and is
   only used for the header badge, the accent stripe and status dots. Whether tenants get
   configurable branding is undecided.
@@ -224,18 +228,19 @@ fails if the two copies ever stop matching.
 
 | Role                                      | Light                                         | Dark                                          | Use                                                           |
 | ----------------------------------------- | --------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------- |
-| `bg`                                      | `#F7F8FA`                                     | `#0F1620`                                     | Page ground and sidebar. Never a card.                        |
-| `surface`                                 | `#FFFFFF`                                     | `#172130`                                     | Cards, panels, inputs, menus, header.                         |
-| `surface-2`                               | `#EEF1F5`                                     | `#1F2B3D`                                     | Table headers, hover fills, code chips.                       |
-| `surface-3`                               | `#DFE4EB`                                     | `#2A3850`                                     | Deepest tonal step; rare.                                     |
-| `border`                                  | `#DCE2EA`                                     | `#2A3850`                                     | Default separation.                                           |
-| `border-strong`                           | `#B9C3D0`                                     | `#3B4C66`                                     | Interactive edges: inputs, secondary buttons.                 |
-| `fg`                                      | `#14202E`                                     | `#EEF2F7`                                     | Primary text.                                                 |
-| `fg-muted`                                | `#4B5A6B`                                     | `#A6B3C4`                                     | Secondary text, labels, captions.                             |
-| `fg-subtle`                               | `#8A97A8`                                     | `#6E7E93`                                     | Placeholders, disabled. Never for meaning.                    |
-| `primary`                                 | `#1F5FA8`                                     | `#6FA3E8`                                     | The one call to action, active nav, links.                    |
-| `primary-soft`                            | `#E3EDF8`                                     | `#1E3552`                                     | Active nav background, selected rows.                         |
-| `success` / `warning` / `danger` / `info` | `#1E7F4F` / `#9A6700` / `#B42318` / `#1F5FA8` | `#4CC38A` / `#E5B546` / `#F0736A` / `#6FA3E8` | Status only: badges, alerts, toasts. Each has a `-soft` fill. |
+| `bg`                                      | `#F3F6FB`                                     | `#0D1727`                                     | Cool page ground.                                             |
+| `surface`                                 | `#FFFFFF`                                     | `#17253A`                                     | Cards, panels, inputs, menus, header.                         |
+| `surface-2`                               | `#EAF0F8`                                     | `#22344D`                                     | Table headers, hover fills, code chips.                       |
+| `surface-3`                               | `#D9E3F1`                                     | `#2C415E`                                     | Deepest tonal step; rare.                                     |
+| `border`                                  | `#DBE4EF`                                     | `#30435D`                                     | Default separation.                                           |
+| `border-strong`                           | `#B4C4D7`                                     | `#526882`                                     | Interactive edges: inputs, secondary buttons.                 |
+| `fg`                                      | `#13243B`                                     | `#EEF2F7`                                     | Primary text.                                                 |
+| `fg-muted`                                | `#52647B`                                     | `#B6C5D8`                                     | Secondary text, labels, captions.                             |
+| `fg-subtle`                               | `#71839B`                                     | `#91A4BC`                                     | Placeholders, disabled. Never for meaning.                    |
+| `nav` / `nav-fg` / `nav-muted` / `nav-active` | `#10243E` / `#F5F8FF` / `#B4C5DC` / `#294668` | `#081426` / `#F5F8FF` / `#B4C5DC` / `#223D60` | Navigation rail and drawer, text and selected link. |
+| `primary`                                 | `#2454C5`                                     | `#8EAAFF`                                     | Calls to action and links.                                    |
+| `primary-soft`                            | `#E7EDFC`                                     | `#263E66`                                     | Selected rows and subtle emphasis.                            |
+| `success` / `warning` / `danger` / `info` | `#1E7F4F` / `#9A6700` / `#B42318` / `#2454C5` | `#4CC38A` / `#E5B546` / `#F0736A` / `#8EAAFF` | Status only: badges, alerts, toasts. Each has a `-soft` fill. |
 | `focus`                                   | `#3B82F6`                                     | `#3B82F6`                                     | The focus ring, 2px, offset 2px, everywhere.                  |
 
 Rules: one primary action per screen; status colours never decorate; text on `-soft`
@@ -244,22 +249,24 @@ colour is never used for text.
 
 ## Typography
 
-Six roles, one family. Headlines are semibold and slightly tight; body and labels are
-regular/medium at 14px, captions at 12px uppercase-free (uppercase only for table
-headers, tracked 0.02em). Monospace is for identifiers, codes and trace ids only.
+Six roles, one family. Page headings are confident, semibold and slightly tight;
+supporting copy is restrained. Body and labels remain readable at 14px, table headers
+use tracked uppercase labels, and monetary figures may be larger when the underlying
+amount is authoritative. Monospace is for identifiers, codes, trace ids and money.
 
 ## Layout
 
-Backoffice: 56px header, 256px sidebar on ≥768px, content padding 24px, max content
+Backoffice and provider: 64px header, 256px independently scrolling navy sidebar on ≥768px,
+content padding 24–32px, max content
 width unconstrained (tables need it). Below 768px the same navigation is a drawer opened
 from a drawn menu icon at the header's left; Escape, the backdrop and a chosen link close
 it. Cards separate concerns, never nest, and may shrink (`min-w-0`), because a grid child
 that cannot shrink makes its widest line the page's width. Tables are the primary reading
-surface: 12px uppercase headers on `surface-2`, 8px/12px cell padding, hover fill
-`primary-soft` at 40%, no zebra stripes. A table scrolls inside its own container, and
+surface: 11px tracked uppercase headers on `surface-2`, 12px/16px cell padding, hover fill
+`primary-soft`, no zebra stripes. A table scrolls inside its own container, and
 that container is positioned, so an sr-only header label cannot widen the document.
 
-Member app: no sidebar. A 56px header carries the wordmark, the tenant badge and the exit;
+Member app: no sidebar. A 64px header carries the wordmark, the tenant badge and the exit;
 the three tabs stand in that header on ≥768px and are a fixed bottom bar below it, inside
 `env(safe-area-inset-bottom)`. Content is padded 16px and capped at `max-w-5xl` on a wide
 screen. At ≥1024px the search, booking and reimbursement screens split into content and a
@@ -455,6 +462,15 @@ creation waits for a successful eligibility read. Changing source resets the dra
 create result cannot navigate or notify after the provider leaves that source. A pending
 create blocks repeated submission.
 
+Eligible standalone results can also offer **Bu kişi için vaka aç**. Its draft preserves the
+selected person, service, date, exact quantity and resolved enrollment context in a
+memory-only opaque token bound to that source identity; none of those values belong in the
+URL or browser storage. The destination performs a fresh eligibility evaluation against
+current data and records its evaluation snapshot. The quantity is an eligibility input only,
+so the provider explicitly selects the case type before opening the case. Reload or token
+expiry discards the handoff and sends the provider back to eligibility. This entry does not
+change linked-request precedence or remove the ordinary standalone case-opening path.
+
 **A whole-set clinical editor starts from a successful read.** The encounter diagnosis
 editor stays unavailable while its source is loading or failed. A retry loads existing
 choices before editing; a failed or new read invalidates the open draft. Saving closes the
@@ -538,6 +554,30 @@ strings without rounding; numbers are right-aligned monospace and each invalid f
 an associated correction message. An uncertain creation freezes the case and charges and
 retries the same payload, version and key; a definite refusal offers an explicit reload
 before editing resumes.
+
+**Invoice preparation keeps the selected source exact.** The source panel lists each selected
+claim reference with its own server-approved amount and currency; it does not substitute a
+filtered earnings total or fill fiscal header fields. Fresh unfiltered server checks at entry,
+refresh and save confirm provider membership, claim readiness and a single matching currency.
+The save action stays blocked until verification succeeds. A stale, unavailable, mixed-currency
+or mismatched-currency source explains the problem and offers retry or a return to earnings.
+The invoice date follows the tenant's time zone, while invoice number and financial header
+values remain staff-entered. Saving first creates the header; claim allocation follows on the
+next page. Changing source context resets its draft and rejects late callbacks from the prior
+context.
+
+**Invoice detail preserves the operator's draft across conflicts and navigation.** Key
+the draft by session, provider, invoice and source; capture the edit base ETag and retain
+local edits when a newer server version arrives. Only in that external-version conflict,
+explain the conflict and offer **Taslağı sil ve yeniden yükle** to discard the draft and load
+the current server version. During ordinary unsaved edits, return to the invoice list
+without saving to leave the detail. Existing allocations
+stay editable even when they are no longer eligible as new candidates; candidate entry
+uses fresh identity, provider, currency, earnings and readiness data. A shared mutation
+lock prevents overlapping writes, unsaved or pending changes block submit and cancel, and
+late callbacks or a late response from an older request cannot overwrite newer cache state.
+Preserve exact amount strings and every persisted allocation row. These safeguards add no
+new institutional rule or zero-difference requirement to unrelated paths.
 
 **A column the caller may not read does not exist.** The claim and the case carry the
 provider's id and not its name, and resolving that name needs `organization.read`; without
@@ -755,17 +795,12 @@ decision — and only the button is absent. Absent-not-disabled was never about 
 step: an operator who cannot see that the step exists cannot plan the day around it, and one
 looking at a greyed button cannot find out why it is grey.
 
-**A dashboard is rows of figures, not tiles.** The operations panel on the home page is
-three cards — claims by status and claim aging side by side, and what is waiting across both,
-capped so its figures stay near their labels — and each is a list of rows in the figures
-block's grammar: the label, the count, the amount, both monospaced and right-aligned. The
-list is the grid (`minmax(0,1fr) auto auto`) and every row sits on its tracks as a subgrid,
-so the counts and the sums stand under one another down the card; a row with no amount
-leaves its track empty rather than sliding its count into it.
-There is no hero number and no "tümünü gör" under a card; a row is the way into its list,
-when it has one. The as-of time stands beside the heading, because a figure without its
-moment is a figure from nobody knows when. The claims under an invoice on the icmal review
-are the same row with the count taken out: reference, then amount.
+**A dashboard leads with the actual work.** The home page can use a small number of
+well-composed summary cards or prominent figures to show verified work counts, financial
+totals and pending decisions. Each figure names its scope and as-of time; monetary values
+stay monospaced and right-aligned. Supporting rows can use the figures block's grammar so
+counts and amounts align across the card. A figure is omitted when its source is absent.
+The claims under an invoice on the icmal review remain reference and amount rows.
 
 **A figure links to a list only when that list shows the same number.** The lists filter by
 one status and no date window, so a claims row for a single status opens the claims list on
@@ -800,18 +835,12 @@ field's own label already says what is shown and a second control called "Parola
 would be two things answering to one name. Showing changes the type and nothing else; the
 value never leaves the input. The sign-in screens and the step-up dialog use it.
 
-**The way in says what this is.** The sign-in page is two columns on a wide screen: the product
-name as the page's one h1, "Hak ve fayda defteri" under it, one 16px sentence of what KAPSORA
-keeps, and the three apps as a 1px-ruled definition list. The app this screen belongs to carries
-"Buradasınız" in primary, and it is the row a narrow screen keeps when the other two fall away —
-the member app's first viewport is a phone, and "which app am I in" may not be what drops. The
-sign-in card sits beside it, is the only raised surface, and holds the h2. Both columns start at
-the same top edge. On a development server the account shortcuts occupy the left column below
-the introduction, and the form keeps its own height on the right. The development layout grows
-to 80rem, while the production introduction keeps its 64rem measure. No gradient, no
-illustration, no hero number: a ledger introduces itself by saying what it holds. The three apps
-share the layout, so whichever door the single sign-in hands a person to looks like the one they
-left.
+**The way in says what this is.** The three sign-in routes share a polished layout with a
+clear product introduction, explicit destination and a focused form. A restrained graphic
+or gradient may help establish the identity. The current app remains identifiable on a
+phone, and development account shortcuts remain visibly separate from production sign-in.
+The three apps share the same visual language so the landing experience and workspace
+feel connected.
 
 **Help explains the unfamiliar, never the obvious.** A circled question drawn in the icon
 stroke, 18px in a 24px box, muted (`fg-muted`, never `fg-subtle`: 2.97:1 on white is under
@@ -839,6 +868,31 @@ each status means and what happens next. The content is data, not code: one `hel
 file per app plus the shared terms, keyed by route through each app's `help.ts`, and a test
 in each app fails when a route has no page written. When nothing is written for a route the
 drawer shows the app's own help rather than nothing.
+
+**A first visit teaches a short route through the work.** After authentication and institution
+selection have settled, a safe app landing page offers a skippable guide to a real task. Its
+steps come from the current app's permitted tasks, never a demo username or a hardcoded
+institution. A spotlight identifies the actual link, field, result or decision control;
+a compact, nonmodal coachmark gives one instruction beside it. Navigation steps advance
+when the user clicks the highlighted control. Input steps wait for the user's entry and
+confirmation; read steps let the user inspect the highlighted result. Mutation steps wait
+for a new server-confirmed result, never just a click. The guide itself never fills fields,
+submits forms, chooses decisions or changes business records. Missing data, validation
+errors, pending scans and denied requests do not become fabricated successes. Disabled
+controls remain identifiable; hidden mobile navigation first highlights its menu toggle.
+The coachmark must fit the viewport without covering the target, and follow layout changes.
+Record deep links and creation forms are not interrupted by an automatic tour. The provider's
+default new-request landing is eligible only on initial entry before work begins.
+
+Skip, Escape and Finish remember a presentation-only marker for the opaque account,
+institution, app and tour version in this browser. This is a narrow exception to the general
+browser-storage restriction: no names, email addresses, credentials, permissions, health
+data, form contents or session tokens are persisted. Storage failures must not block the
+application. A different account or institution has a separate preference. The help drawer
+offers "Tanıtım turunu yeniden başlat" so dismissal never hides the guidance permanently.
+On desktop the header shows "Yardım" beside its question icon; mobile retains the labelled
+button. Help closes before the nonmodal guide starts. Tour content is localized data; destinations
+are app-owned and checked against existing navigation permissions.
 
 **A demo account list exists only where the demo does.** On a development server — with the
 in-browser sample data or against a local API loaded by the demo seed — every sign-in screen
@@ -922,6 +976,14 @@ use the existing financial projection or plain fallback when member/catalog read
 **Wallets reuse member discovery.** The member list offers a direct entitlement-tab link;
 its URL keeps the selected tab on reload and history navigation. Ledger movements show
 changes in each balance bucket, so a transfer with no total change is still understandable.
+
+**A member's records stay with that member.** Members can read their own current and
+historical entitlements, account movements, and paged fulfilment and voucher records; another
+person's records remain unavailable to them. Staff use the existing permission for each
+operation. Claims remain attached to one person, enrollment, program, provider, and trusted
+source from creation through edits and status changes, and entitlement movements follow that
+same lineage. Optional authorization remains optional, and existing unassigned-request
+provider behavior is preserved.
 
 **Pricing choices belong to pricing.** The quote form asks its own narrow lookups for active
 provider and service labels, without requiring access to directory or catalog maintenance
@@ -1024,10 +1086,11 @@ Context changes discard pending commands and late results, including away-and-ba
 
 ## Motion
 
-Toasts slide up 160ms ease-out. The member surface adds the system's one authored moment:
+Toasts slide up 160ms ease-out. The member surface adds an authored moment:
 `.receipt-line` settles in 260ms on an exponential ease-out
 (`cubic-bezier(0.16, 1, 0.3, 1)`) from an already-visible resting state — opacity 0.35 and
-6px down, so a line reads as settling and never as missing. Nothing else animates.
+6px down, so a line reads as settling and never as missing. Other transitions are brief
+and communicate hover, focus or drawer state.
 `prefers-reduced-motion` disables the slide, the settle and the spinner rotation.
 
 ## Accessibility
@@ -1035,3 +1098,29 @@ Toasts slide up 160ms ease-out. The member surface adds the system's one authore
 WCAG 2.2 AA: skip link, `<main>` landmark, `aria-current` on navigation, labelled
 controls, `role="alert"` on errors, visible focus ring, Escape closes dialogs and
 menus, keyboard-only flows covered by tests.
+
+**Batch membership is a versioned draft.** Provider invoice selections stay local until
+saved against the batch ETag. While selections are dirty, submit is disabled and a short
+instruction says to save first. Save and submit share one pending state; the selected
+membership is frozen during the operation, including selections on other pages. A version
+conflict keeps the operator's choices and exposes an explicit discard-and-reload action.
+Count-limit errors show the server's current count and configured minimum/maximum. Context,
+permission and version checks run again before each mutation, so an old response cannot
+replace a newer provider or batch view.
+
+**Choose the payer explicitly.** New invoice and icmal forms begin with no payer selected and offer
+named references from the current provider's billing context plus an explicit tenant/unnamed
+choice. Loading and failed reads explain their state and provide retry; an unavailable former
+choice cannot silently become unnamed. The reference list is advisory, not the whole tenant
+directory. A named creation rechecks the current choices before sending the frozen request.
+Creation receipts and both detail views identify the actual stored header payer; a missing
+display name retains the payer ID instead of presenting the batch as unnamed. No bank is the
+implicit first choice and selection does not activate institution policies.
+
+The editable DRAFT invoice starts from its stored payer. Clearing a named payer sends an
+explicit null value; an omitted field does not mean clearing it. Changing the payer marks
+the header dirty and blocks submission until saved or discarded. An unchanged historical
+payer remains editable even when it is absent from current advisory choices. Submitted and
+terminal invoice headers show the stored payer without offering edits. A claim's program
+can supply a reference choice but never silently sets the invoice payer. Invoice-to-icmal
+membership retains the server's requirement for matching header payers.

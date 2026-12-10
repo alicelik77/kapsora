@@ -1,10 +1,23 @@
 # PC06 · Partial-approval penalty decision gate
 
-Status (updated 2026-10-12): cap policy approved; cancellation/no-show source/UI
+Status (updated 2026-10-15): cap policy approved; cancellation/no-show source/UI
 implementation and isolated technical validation are complete on `bcf0798`. Capped
 cancellation and the retained zero-fee capped no-show have bounded live technical
-acceptance. This zero-fee result does not verify a fee-bearing no-show claim; formal owner
-acceptance and calendar checks remain open. This is not full PC-06 or health acceptance.
+acceptance. The retained-hotel October 15 calendar gate passed in the API-only
+`tests/e2e/pc05-calendar.config.ts` run: hotel 2.758s PASS, 1 health skip explicitly
+because its October 30 window is in the future, 3.580s total, exit 0
+(`tmp/pc05-calendar-20261015/results.json`; receipt observed at
+2026-10-15T05:18:53.4346395Z / 08:18 Istanbul), using retained baseline
+`tmp/pc05-calendar-baseline.json`. The actual scheduled job ran naturally on the date at
+03:00:07.251082-03:00:07.303662 Istanbul (00:00:07Z); the checker did not trigger it.
+The retained baseline's receipt SHA matched the saved baseline. Original payment
+identities, amounts and statuses were unchanged; the retained settlement remained
+`RECONCILED`. Paired-report, arithmetic and provider-isolation checks passed, and
+independent review approved HOTEL only. The run used session login/switch/logout, GET
+requests and read-only Go database windows; it opened no UI/browser and ran no financial
+command. The health October 30 gate and manual owner walkthrough remain pending. This is
+not full PC-05/PC-06 or health acceptance, and the zero-fee result does not verify a
+fee-bearing no-show claim.
 All six jobs passed in
 [CI run 38079516012](https://github.com/celikbros/kapsora/actions/runs/38079516012): SQL cap
 preflight 11/11 without skips (7.741 s), with restored-public-projection and cap-removal

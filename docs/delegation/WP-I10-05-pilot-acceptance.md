@@ -1,5 +1,7 @@
 # WP-I10-05 · Pilot migration and user acceptance
 
+**Bounded external-test preparation (2026-10-17):** I10-04 password-change consistency is COMPLETE LOCALLY; see the [verification report](I10-04-password-change-consistency-report.md). A limited synthetic customer test is the next release checkpoint, before broader pilot acceptance. The [controlled-test assessment](I10-04-controlled-customer-test-release-assessment.md) and [customer test guide](../runbooks/customer-test-guide.md) define its scope and exclusions. Local guided demo is available; external test remains NOT READY until the destination and consolidated acceptance are complete, with the test group and support/reset owners identified. WP-I10-05 remains PLANNED for the wider named-institution pilot and user acceptance described below.
+
 | Field | Value |
 | --- | --- |
 | Milestone | M10 |

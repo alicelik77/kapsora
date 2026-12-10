@@ -1,5 +1,19 @@
 # KAPSORA Master Plan v2.0 - Yeniden Başlangıç
 
+**Local invoice-to-icmal plan complete (2026-10-14):** Astra’s L1–L9 are delivered: explicit named/tenant payer selection for invoice and icmal creation, DRAFT invoice payer correction, matching-payer membership, and operation-specific grant scope for all invoice/icmal reads, commands and stored-response replays. Independent reviews, 190 scoped frontend tests, authenticated native isolation proof, the full billing application package, eight workspace typechecks, both builds and pinned Go lint across 129 maintained packages pass. The final desktop/mobile rehearsal preserved existing demo records and rights. See the [local completion report](../delegation/HF-01-local-completion-report.md), [checkpoint 22](../pilots/isbank-customer-demo.md#22-invoice-to-icmal-payer-continuity-and-local-plan-completion) and [presentation guide](../runbooks/customer-demo.md). HF-01 remains ACTIVE for the separately recorded institution mappings and production acceptance gates.
+
+**Historical checkpoint 21 — local customer rehearsal (2026-10-14, complete):** Flexible provider batch creation and institution review are delivered together with independent cross-review and one consolidated read-only desktop/mobile rehearsal. Final scoped tests pass **126/126** (provider 81, backoffice 45), all eight workspace TypeScript projects and both application builds pass, and scoped lint/format checks pass. The rehearsal preserved existing claims, invoices, batches and rights with no business mutation requests or page errors. Use the [presentation guide](../runbooks/customer-demo.md) and [checkpoint 21](../pilots/isbank-customer-demo.md#21-consolidated-customer-rehearsal-completion). Receipt: `tmp/customer-rehearsal/receipt.json`. The unnamed-payer creation form does not create an İş Bankası-specific batch; institution acceptance and production activation remain separate.
+
+1. **Flexible batch creation:** explicit domain/currency, tenant-local period dates, frozen creation payload and duplicate/context guards. A batch-create-only actor can create without forbidden lookup/read calls; follow-up navigation must respect actual invoice-read permission. The existing unnamed-payer grouping is explicit, without guessing a bank payer.
+2. **Institution review:** explicit decisions for unanswered invoices, version-bound editing and conflict recovery, synchronized review/finalization, permission-aware secondary reads, summary-error retry, and no obsolete callbacks.
+3. **Integrated rehearsal and close-out (complete):** focused provider/backoffice regressions, independent cross-review, workspace typechecks, both builds, and a consolidated read-only desktop/mobile walkthrough. The existing bank claim, financial records and rights were preserved. The role-ordered 10–15 minute guide contains exact existing record links and distinguishes mock write verification from the read-only presentation.
+
+**Current İş Bankası customer demo (2026-10-13):** DEMO_A has an ACTIVE representative program/plan and published 20-night demo rights. The real browser/worker walkthrough reached an approved, invoice-ready 2,000 TRY claim with balance 18 available / 0 reserved / 2 consumed; an untouched person remains at 20 / 0 / 0. See the [presentation guide](../runbooks/customer-demo.md). The earlier [binding checkpoint](../pilots/isbank-local-binding.md) preserves the preceding DRAFT state. This local demo is not bank acceptance, production activation, or confirmation of contractual policy.
+
+**Current demo follow-up (2026-10-14):** Checkpoints 14–16 record the member wallet/person-read boundary, selected-claim billing preview and eligibility-to-case handoff. The security proof in checkpoint 17 is complete; checkpoint 18 records selected-claim invoice preparation. Checkpoint 19 adds invoice-detail draft safety: edits are keyed by session/provider/invoice/source and the edit-base ETag; external-version conflicts retain the draft and offer **Taslağı sil ve yeniden yükle** to discard it and load the current server version. During ordinary unsaved edits, return to the invoice list without saving to leave the detail; the conflict action is not shown. Fresh candidate identity/provider/currency/earnings/readiness checks, persisted-allocation exemptions, exact string and row preservation, a shared mutation lock, submit/cancel blocking while dirty or pending, and stale-response guards are covered. The real read-only detail proof used existing representative invoice `DEMO-0001`; it had one persisted allocation and showed its own amounts and server difference. Unsaved header/allocation edits disabled submit, and returning through the invoice list to another REJECTED invoice cleared the prior draft. No writes occurred; invoices, the saved bank claim and entitlement balances stayed unchanged. The bank claim was not issued on this invoice. The actual browser did not exercise a same-route A→B chain; mock tests cover A→B. Desktop 1440 px and mobile 390 px checks found no overflow or page errors. The latest browser proof passed at 2026-10-14T05:34:00Z with no errors or writes; invoices, the bank claim and wallet balances were unchanged. Independent review passed 10/10 focused cases with no remaining material finding. The owner aggregate passed 49/49 tests across five provider files: M7 22, preparation flow 12, pure helper 4, billing claims 1, and detail lifecycle 10. Provider typecheck, lint and formatting passed, as did all eight workspace typechecks. This scoped result does not claim full CI success. Evidence: `tmp/customer-invoice-allocation/receipt.json`. This establishes no new institutional policy, zero-difference requirement or bank acceptance. See the [presentation guide](../runbooks/customer-demo.md) and [pilot dossier](../pilots/isbank-customer-demo.md).
+
+**Checkpoint 20 (2026-10-14):** Provider batch membership now follows a versioned draft flow. Local selections are keyed by actor/tenant/provider/batch/source; first edit captures the base ETag. Dirty edits block submit and explain that the operator must save first. Save and full submit share a mutation lock; selected IDs stay frozen, including off-page selections. Context, permission, provider, status and version are rechecked before each mutation, while stale callbacks cannot affect a newer context. Conflicts preserve the local draft until explicit discard/reload; clean refetch adopts server state. Server count-range errors explain the current/configured range without making client policy authoritative. The real read-only browser proof changed one membership on existing draft `IC-202609-4BQ65NPQ`, displayed the unsaved warning and enabled save, then reverted it. Its initial empty selection already had submit disabled, so the dirty nonempty submit transition is mock-tested. A separate existing decided batch was inspected at 1440 px and 390 px. No business writes occurred; existing invoices, batches, saved bank claim and both wallet balances stayed unchanged. No new bank claim/invoice or 50-invoice fixture was created. Password submit, ETag conflict, count errors and permission-loss replay were covered by focused mocks. A delayed step-up A→B race was independently reproduced and fixed with batch-context keyed dialog state; B's dialog survives A's late auth response and can be cancelled to release the lock, with no stale A submission. No global auth-store change was made. The latest read-only browser proof passed at 2026-10-14T06:24:17.692Z with no errors or writes; screenshots were reviewed at desktop and mobile widths. Evidence: `tmp/customer-batch-composition/receipt.json`. The owner provider aggregate passed 59/59 across six files (M7 22, invoice preparation 12, helper 4, invoice detail 10, claims cancel 1, batch lifecycle 10); independent batch review passed 10/10, final M7+batch tests passed 32/32, provider typecheck passed, and all eight workspace typechecks plus the production provider build passed. Lint and formatting passed. This scoped evidence is not an overall CI claim and establishes no new institutional policy.
+
 | Alan | Değer |
 |---|---|
 | Durum | Onaylandı (iş sahibi, 02.09.2026). Ad: KAPSORA. I0 tamamlandı 02.09.2026: migration, 16 şema testi, sağlık uç noktaları yerelde; CI GitHub'da yeşil (`github.com/celikbros/kapsora`). Docker kaldırıldı (ADR-021). I1 iş paketleri delegasyona açıldı (docs/plan/ROADMAP.md, issues #1-#6). |
@@ -8,6 +22,15 @@
 | Bu planın rolü | v1.2 üzerine yazılan kapsam değişikliği ve düzeltme kaydı. Çelişki halinde bu plan geçerlidir; v1.2 dosyaları dondurulmuş tarihsel baseline olarak kalır. |
 | Uygulayıcı | Claude (Claude Code): kod, migration, API sözleşmesi, test, CI ve dokümantasyon |
 | Karar sahibi | İş sahibi: kapsam, ürün adı, entegratör ve muhasebe programı seçimi, pilot müşteri |
+
+**HF-01.3m checkpoint (2026-10-13):** Immutable source references and advisory coverage are implemented for scalar content and eligibility schedules, with legacy receipt compatibility. The synthetic regular-count scenario records 49/50/100/101 outcomes and source-linked IDs; final review confirmed mid-hash reference bytes in 7.618s. The complete policy PostgreSQL package passed in 333.237s and targeted migration-from-empty passed in 5.297s. Maintained-package lint passed across 129 packages with zero issues; eight workspace TypeScript projects and all three workspace builds passed (workspace config explicitly skipped; informational large-chunk warning). Frontend seven-file/31-test and scoped checks pass; API regression, scoped vet, diff check, final mobile browser flow and 61-file no-drift generation passed. Screenshot review, scoped ESLint/Prettier, backoffice rebuild and final cleanup passed. The earlier broad db/tests attempt failed on a stale 67-vs-69 expectation and timed out at 900s; the later serial isolated retry passed in 907.628s: 205 top-level tests passed, 0 failures, 0 skipped, exit 0. Command: go test ./db/tests -count=1 -p=1 -parallel=1 -timeout=30m -json with KAPSORA_TEST_ADMIN_DATABASE_URL set to the disposable native PostgreSQL instance. TestWorkflowCompositeKeysStayInsideTheTenant passed. Logs: tmp/hf013m-db-retry.jsonl (PowerShell UTF-16 JSONL), tmp/hf013m-db-retry-exit.txt; status parser: tmp/hf013m-retry-status.py. This does not establish production IAM, bank activation, institution/ADR acceptance, or complete MEDIGAP parity. See [HF-01.3m report](../delegation/HF-01.3m-report.md). HF-01 remains ACTIVE.
+
+**HF-01.3m closeout (2026-10-13):** Bounded source-evidence and synthetic regular-count pilot verification is complete, including policy PostgreSQL, API regression, scoped vet/gofmt, UI formatting/lint/build, mobile browser/visual review, generation and disposable-service cleanup. The earlier 900-second db/tests attempt had a stale expected value (67 vs 69) and timed out; the serial isolated retry passed in 907.628s (205 top-level tests, zero failures/skips, exit 0). This is not institution/ADR acceptance, production IAM certification, bank activation, deployment or commit. See [HF-01.3m report](../delegation/HF-01.3m-report.md).
+
+**HF-01.3n current evidence (2026-10-13):** Authenticated source-linked policy/consumer tests passed (5.042s/15.056s), and the scoped six-package API aggregate passed 67 tests. Maintained lint (129 packages), scoped vet/gofmt and the 61-file generated-hash comparison pass. The billing application aggregate passed 116 tests in 523.503s; cleanup is verified (`tmp/hf013n-cleanup.log`). HF-01 remains ACTIVE; ADR-024 is Accepted as project architecture only. Test IDs/dates/scopes are synthetic, with numeric rules from the accepted PDF baseline. No live tenant or institutional acceptance is inferred. See [3n report](../delegation/HF-01.3n-report.md).
+
+**HF-01.3o closeout (2026-10-13):** Payer-scoped admission remains limited to the two admission-window fields with locked, server-derived case lineage. The initial Go aggregate's two monthly-count privilege failures were corrected by narrowing migration grants without weakening tests. Corrected policy PostgreSQL/cmd-api retry passed 79; composed latest-per-package evidence totals 211 unique affected Go tests passing. Full `db/tests` passed 206 tests, final UI passed 25 serialized tests, and builds, lint, scoped vet, generator no-drift, browser review and native cleanup pass. See [HF-01.3o](../delegation/HF-01.3o-report.md). HF-01 remains ACTIVE; ADR-024 is Accepted as project architecture. No live activation, institution acceptance, full MEDIGAP parity, or outcome parity is inferred.
+
 
 ## 0. Neden yeni plan
 
@@ -252,6 +275,129 @@ Her artım şu dört şeyle biter: çalışan kod, geçen test (unit + Testconta
 
 Frontend: I1'den itibaren her artım kendi ekranlarını getirir (v1.2 46 sırası); backoffice önce, sağlayıcı portalı I4'ten, hak sahibi PWA'sı I6'dan itibaren.
 
+### 5.1 Health and finance policy follow-up (2026-10-12)
+
+This dated follow-up maps to I3 (policy and versioning), I5 (health), I7 (billing), and
+management. It reuses the existing CEL and versioned-plan/contract foundations. The proposed
+contract resolves fields within tenant and payer/program/contract/service context, with
+explicit precedence, business dates, and effective policy versions retained with each decision.
+[Proposed ADR-024](../adr/ADR-024.md) specifies the resolution contract, remaining details and
+compatibility controls; this subsection does not mark that proposal accepted.
+
+Domain services retain ownership of actions. In particular, a `REJECT` action routing a
+request to review is not automatically a defect. Correction semantics require a consistent
+domain contract. Historical Medigap examples are not defaults; a direct connector is outside
+this follow-up. The [HF-01 work package](../delegation/WP-HF-01-health-finance-policy.md)
+defines scope, delivery order, typed administration and acceptance still to be demonstrated.
+
+**HF-01.3e implementation checkpoint (2026-10-12):** Explicit append-only activation now
+gates the two invoice policy fields on exhaustive parity with the complete legacy source, and
+invoice submission applies activated values from a single captured activation/head/source
+snapshot. Focused PostgreSQL, identity, API and billing evidence plus independent review pass;
+frontend typecheck and focused tests, generator drift checks, Spectral and pre-stage OpenAPI
+compatibility also pass. The broad Go suite and backoffice build pass; final additions have
+separate focused coverage. Go lint remains toolchain-blocked. No live
+activation or deployment occurred. See the [3e report](../delegation/HF-01.3e-report.md).
+ADR-024 remains Proposed; other consumers and HF-01.4 acceptance remain pending.
+
+**HF-01.3f implementation checkpoint (2026-10-12):** Real `CreateStay` records a read-only
+comparison of its unchanged UTC legacy gate and proposed tenant-local policy outcomes. The
+actual gate remains authoritative; one snapshot captures tenant zone, policy head and observed
+settings, while observed source versions are not claimed as provenance for the earlier gate.
+Targeted health admission, health-policy, billing/settings tests, scoped vet, gofmt on all 12 changed/added Go files, sqlc generation/hash
+checks and independent core review are confirmed. The initial broad run timed out during a fixture migration after confirmed Windows Modern
+Standby (46m57s). Serial health application and HTTP reruns passed (191.861s and 159.806s);
+combined scoped regression verification is complete. Scoped lint
+exits 1 because the analyzer supports Go export format v4 while the compiler supplies v5. No
+health activation or deployment occurred. ADR-024 remains Proposed; health date-compatibility
+activation, other consumers and HF-01.4 acceptance remain pending. See the
+[3f report](../delegation/HF-01.3f-report.md).
+
+**HF-01.2b implementation checkpoint (2026-10-12):** Invoice correction now requires a
+RETURNED parent across the domain predicate, atomic SQL guard, API copy and mock submit path.
+Focused PostgreSQL rollback and independent-review tests, provider/mock checks, frontend static
+checks/build, scoped Go vet, OpenAPI validation and the broad billing/API suite pass. See the [2b report](../delegation/HF-01.2b-report.md) for the completed evidence and Go lint toolchain blocker. Final
+REJECTED remains terminal; undecided review reversal and historical chains/replays remain intact.
+No migration, activation, deployment or institution acceptance occurred. ADR-024 remains Proposed,
+HF-01 ACTIVE, with period/carry-over, batch settings, remaining consumers and HF-01.4 pending.
+
+**HF-01.3g implementation checkpoint (2026-10-12):** Grouped health admission-window activation
+requires exhaustive numeric parity and an explicit `utc_to_tenant_calendar_day_v1` acknowledgement;
+this does not prove equal admission outcomes. Active runtime uses a captured activation/head and
+immutable schedule, while inactive behavior retains the UTC legacy gate and 3f shadow. Migration 64
+is append-only with forced tenant RLS. The exact tenant zone is permanently bound and mismatch fails
+closed; rebind/deactivation is not implemented. Completed checks and the Go lint toolchain blocker are recorded in the
+[3g report](../delegation/HF-01.3g-report.md). No live activation,
+deployment or institution acceptance occurred. ADR-024 remains Proposed, HF-01 ACTIVE and HF-01.4 pending.
+
+**HF-01.3h implementation checkpoint (2026-10-12):** Real batch submission and decision record
+read-only comparisons of the relevant legacy count/threshold predicates against tenant policy
+in their existing success audits. Submit counts resolve at the batch period's civil date and
+threshold at its local command date; decide resolves only threshold at its own local command
+date. Legacy gates remain authoritative. One SQL snapshot captures tenant zone, policy head,
+payer and all seven billing settings rows. Actual legacy scalars remain memory-only; observed
+row metadata is not provenance for the actual gate read. Focused policy/adapter, captured-head,
+publication, predicate-boundary and independent-review checks passed; scoped vet passed and
+sqlc repeat generation had zero drift across 51 files. Broad policy/API and billing suites passed,
+and the disposable PostgreSQL test instance was stopped cleanly. Go lint is blocked by analyzer
+export-format v4 versus Go v5. See
+the [HF-01.3h report](../delegation/HF-01.3h-report.md). No activation, migration, API/UI,
+grants, deployment or institution acceptance occurred. ADR-024 remains Proposed, HF-01 ACTIVE
+and HF-01.4 pending.
+
+**HF-01.3i implementation checkpoint (2026-10-12):** Migration 65 adds explicit one-way grouped
+activation for batch minimum/maximum after exhaustive source, payer and civil-date parity. Real
+submission selects policy with the stored period start's civil date. Active submission excludes
+retired count rows from legacy settings loading while preserving the other five legacy settings;
+the decision threshold remains legacy-authoritative and shadow-only with a separate audit
+namespace. Focused proof/control/PostgreSQL/HTTP/migration tests, scoped UI/static checks, generator
+no-drift and final synthetic desktop/mobile flow pass. Independent Sol review found no defect;
+final runtime tests cover audit-failure rollback and exact HTTP replay without another resolver
+call. The final production build, OpenAPI checks and both broad backend suites pass. The real
+`SubmitBatch` publication/activation test verifies count boundaries, denial without effects and
+unchanged threshold step-up. Workspace typecheck and scoped ESLint pass; UI evidence is 25 tests
+in the six-file run plus two safety tests on a serial rerun, across separate runs. Disposable
+PostgreSQL and Vite cleanup left no test databases/connections or listeners. Go lint is
+toolchain-blocked.
+No live activation, deployment, operator DB/grant work, or commit occurred. HF-01 remains ACTIVE,
+ADR-024 Proposed; threshold activation, period/carry-over/grouping, other consumers and HF-01.4
+remain pending. See the [3i report](../delegation/HF-01.3i-report.md).
+
+**HF-01.3j implementation checkpoint (2026-10-12):** The remaining three finance consumers
+have focused activation and runtime evidence. Independent Sol review passed for actual batch and
+reimbursement commands selecting distinct revisions and identity-backed activation authority,
+replay, expiry/revocation and atomic audit failure. The three-field administration browser flow
+passes with the fingerprint regression and desktop/mobile review. The original aggregate exited 1
+solely on missing HTTP problem messages; all other package results passed, and targeted `httpx`
+passed after repair. The aggregate was not rerun. See [3j report](../delegation/HF-01.3j-report.md).
+
+**HF-01.3k implementation checkpoint (2026-10-12):** Typed inclusive batch periods, bounded
+carry-over and optional exact health case-type grouping are implemented with focused migration,
+runtime and 27-test UI evidence. Independent review found a proof-link issue; composite
+FK/trigger and preview-context fixes passed reviewer reproduction. The same-date two-tenant
+`SubmitBatch` regression also passes (minimum 1 submits, minimum 2 denies without effects). The
+affected-package aggregate exited 1 solely on missing HTTP catalog messages; all other package
+results passed, and targeted `httpx` passed after correction. The aggregate was not rerun; see [3k
+report](../delegation/HF-01.3k-report.md). No
+legacy parity or live acceptance is claimed. The bounded local HF-01.4 matrix is complete; external
+institution/calendar and ADR acceptance remain pending.
+
+HF-01 remains ACTIVE and ADR-024 Proposed. No live activation, deployment, operator DB/grants,
+commit or institutional acceptance occurred.
+
+**HF-01.3l implementation checkpoint (2026-10-13):** A generic typed monthly count-exception
+capability is implemented with tenant-scoped aggregate/proof, separate activation and immutable
+first HEALTH-submit classification capture. The source catalogue covers all 47 PDF pages and
+records 52 atomic observations; this is source coverage, not complete MEDIGAP implementation or
+parity. Final workspace typecheck (8 projects; workspace config explicitly skipped), all three
+workspace builds, maintained-package lint (129 packages, zero issues), scoped vet/gofmt and
+61-file generator no-drift checks pass. Frontend 52-test aggregate and focused native monthly
+checks pass. A broad billing aggregate remains incomplete after a stale compiled reviewer fixture
+failed; a separate six-package aggregate also exited 1 on missing HTTP problem-message entries,
+with focused catalog repair passing and the aggregate not rerun. The final focused post-lint native
+monthly command passed and test-service cleanup is complete. No bank-specific configuration,
+activation, deployment or institution acceptance is claimed. See the [3l report](../delegation/HF-01.3l-report.md).
+
 ## 6. Çalışma yöntemi
 
 - Her artım bir branch ve PR serisidir; her PR CI'dan geçer. Onay, kullanıcı tarafından PR veya artım sonunda verilir.
@@ -276,3 +422,5 @@ Frontend: I1'den itibaren her artım kendi ekranlarını getirir (v1.2 46 sıras
 ## 8. Hemen sonraki adım
 
 Bu plan onaylandığında I0 başlar. I0'ın ilk günü: ad kararı uygulanır, kök dizin `docs/baseline-v1.2/` ve yeni repo yapısı olarak düzenlenir, git başlatılır, v1.2 SQL bölünüp D1-D12 düzeltmeleri migration'lara işlenir, OpenAPI v1 D2/D4/D11 ile güncellenir, Docker Compose ve CI kurulur.
+
+**HF-01 lint remediation checkpoint (2026-10-13):** Pinned golangci-lint 2.14.0 and workspace-toolchain-aware cache/install helpers are implemented. PowerShell, Git Bash, focused uncapped HF lint and exit-code forwarding checks pass. Maintained-package repository lint passes with zero issues across 129 packages after literal `./...` encountered ignored scratch files; focused native int32-guard tests and cleanup pass. No live or institutional acceptance is implied. See [remediation report](../delegation/HF-01-lint-remediation-report.md). HF-01 remains ACTIVE, ADR-024 Proposed, and institutional acceptance remains pending.

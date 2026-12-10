@@ -1,0 +1,43 @@
+# I10-04 Health Access-Log Tenant Authority Report
+
+## Status
+
+Status: **COMPLETE LOCALLY (2026-10-16)** for the bounded implementation, final test/static acceptance, and shared local service lifecycle. WP-I10-04 remains ACTIVE. This does not claim full repository CI, manual UI acceptance, external integration, deployment, penetration testing, or institutional acceptance. See the approved bounded plan in `I10-04-health-access-log-authority-plan.md`.
+
+## Result
+
+The access-log route now requires `audit.read` permission provenance containing a well-formed TENANT scope for `audit.read` itself. The application rejects missing or unsupported authority before paging/storage. The HTTP route applies the same authority check before parsing filters and sends refusal through the existing `audit.read` permission denier. Current TENANT staff audit readers retain tenant-wide HEALTH history; optional `personId` narrows that history but grants no authority. No clinical or member-read grant is required, and no MEMBER self-service access is defined.
+
+The mock route applies the exact audit-grant and app-context gate. Existing mock coverage preserves tenant-wide staff listing without clinical/member grants, standard role outcomes, unsupported and malformed scope refusal, and optional person filtering. The OpenAPI and SDK descriptions now describe the current staff route rather than implying a member entitlement.
+
+## Finding evidence
+
+| Gate | Evidence observed | Status and limit |
+|---|---|---|
+| Authenticated baseline RED | The independent `cmd/api` review fixture provisioned a nonstandard persisted ORGANIZATION-scoped `audit.read` grant and an unrelated tenant grant. Before the fix, requests through provider and `AppAny` resolver contexts returned 200 with tenant HEALTH history, including a synthetic `health_case` event; the fixture also observed zero denials where two were expected. | Reproduced against the source baseline. `review-red-baseline.log` is a transcription of captured tool output, not a direct `Tee` capture. This is a nonstandard grant configuration, not a standard provider/member role exploit or evidence that the role UI provisions it. The data and event text were synthetic. |
+| Application baseline RED | Direct `ListAccessLog` tests showed an unauthorized call entered the transaction path; an invalid cursor was rejected before permission. | Reproduced as a service-layer authority gap, separate from an unauthenticated HTTP claim. |
+| HTTP baseline RED | A scoped `audit.read` request with malformed `personId` received 422 validation before permission refusal. | Reproduced; request parsing disclosed filter validation ahead of authorization. |
+| Application GREEN | Focused tests pass for refusal before paging/storage (including invalid cursor) and the exact provenance truth table: absent flat permission, absent/empty provenance, unrelated TENANT authority, unsupported scope types, malformed TENANT UUID values, AppAny, and a valid TENANT alternative beside malformed entries. | Focused receipt passes. It does not by itself establish all authenticated identity, data selection, paging, or side-effect gates. |
+| HTTP GREEN | Focused test confirms scoped audit refusal precedes query parsing and routes one denial through `audit.read`. | Focused receipt passes; final authenticated denial and audit-effect review is included in root's accepted campaign. |
+| Authenticated reviewer GREEN | Independent authenticated review passes 3 top-level / 5 including subtests. It covers nonstandard ORGANIZATION and PERSON audit grants, standard caller outcomes, expired/revoked grants, suspended membership, wrong active tenant, app boundaries, tenant history with tied timestamps, paging, and exact SECURITY denial effects without recursive HEALTH events. | These tests overlap the final API campaign and are not additive. No standard provider/member exploit is claimed. |
+| Mock/UI preservation | API-client mock suite: 457 tests across 36 files passed. Automated backoffice security tests: 7 passed. | Existing tenant-wide security list/no-member-read behavior remains covered. These are separate test runs and are not added to the native campaign totals. |
+
+## Contract and static evidence
+
+The OpenAPI route description now states that this is tenant-wide HEALTH audit history for current staff authorized by exact TENANT-scoped `audit.read`; it explicitly does not define MEMBER self-service. The optional `personId` description says it narrows authorized history and does not grant access. `web/packages/api-client/src/health.ts` and the generated TypeScript declaration carry matching wording.
+
+Root's 194-file contract inventory reports exactly the OpenAPI YAML and generated TypeScript declaration as contract-delta files; generated Go output is unchanged. The SDK helper comment is a separately owned source edit. Cached Spectral CLI 6.17 reports 0 errors and 11 warnings in the current OpenAPI document. The API-client and workspace typechecks passed; the mock handler and focused test ESLint passed with zero warnings; Prettier passed. Pinned Go and TypeScript OpenAPI generators were repeated and produced stable output for the contract delta. The Go generated file was byte-identical to the local pre-edit baseline. `static-receipt.json` reports 176 Go files formatted, vet/lint/build/diff-check exit 0, 194 contract files with no frozen contract drift, and zero migration/public-shape changes.
+
+Root's accepted three-run campaign records 137 top-level / 234 including-subtest passes, zero failures/skips: query 6/17, health 94/173, and API 37/44. The focused reviewer 3/5 and native GREEN runs overlap those totals and are not added. The 270-file inventory had no production source drift. The campaign recorded one source hash change in `cmd/api/health_access_log_authority_review_test.go`; root recovered its exact pre-format hash and verified the only change was import grouping. The authenticated API campaign and successful static repeat ran after that formatting correction. The initial source guard exited 1 on the import-only delta; the reconciler resolved that single delta with an accepted exit 0. This is not represented as zero all-source drift across one immutable campaign. Detailed receipts are under `tmp/i10-04-health-access-log-authority/`.
+
+## Scope and limits
+
+The approved boundary covers `GET /api/v1/health-access-log`, `listHealthAccessLog`, and `ListAccessLog`. No SQL, migration, schema, permission catalog, role-template, response-envelope, or access-event shape change is part of this slice. Authorized reads remain tenant-wide HEALTH history and may be narrowed by `personId`. No current-resource ownership join, provider ownership inference, MEMBER route grant, or additional clinical permission is introduced.
+
+The mock test double uses a dedicated `healthAccessEvents` collection and offset pagination; neither reproduces the native audit table or its keyset paging. It rejects one synthetic mock grant containing multiple scopes because native stored grants have one scope; separate eligible mock grants are evaluated as alternatives. Unscoped seed grants stand for TENANT. These mock representations are useful for route authority behavior but are limited parity evidence, not a database or grant-storage simulation.
+
+The evidence does not establish a standard-role provider/member exploit. Standard role templates grant `audit.read` only to TENANT_ADMIN and AUDITOR, normally at TENANT scope; the authenticated RED required a nonstandard stored grant. No SQL/query, schema, migration, public data-shape, role-template, permission-catalog, or production grant change is part of this slice; persisted nonstandard grants were used only in disposable test fixtures. The evidence also does not establish a general ownership model for historical events or resolve separate retention, redaction, purpose/reason, or member-disclosure policy.
+
+## Service lifecycle and limits
+
+App-only reload at 2026-10-16T06:49:02.832Z found API/Admin/Provider/Member healthy, listeners owned, native listener processes unchanged, and no seed/migration; the entry remained `http://127.0.0.1:5181/`. Cleanup at 06:49:27.637Z stopped only owned test PostgreSQL 56432 after confirming zero other clients and zero remaining test databases; no test listener remained, API/UI returned 200, and durable PostgreSQL 5432 remained alive. Final source verification at 06:49:42.927Z confirmed 270 Go files, 194 contract files, and 3 web files matched accepted manifests. No manual UI walkthrough, external integration, deployment, or commit is claimed. Broader WP-I10-04 security review and institutional acceptance remain open.

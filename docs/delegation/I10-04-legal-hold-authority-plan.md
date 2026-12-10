@@ -1,0 +1,92 @@
+# I10-04 legal-hold authority plan
+
+Date: 2026-10-16. Planning owner: Astra (`gpt-6-astra`). Integration owner: root.
+Status: **COMPLETE LOCALLY (2026-10-16)** for the bounded two-route/two-receipt technical slice, final-source verification, and shared service lifecycle closeout. See [the accepted report](I10-04-legal-hold-authority-report.md). WP-I10-04 remains ACTIVE and the report's explicit target/lifecycle nonclaims remain open.
+
+## Finite boundary
+
+The next executable package is **legal-hold operation provenance, object-side authority and current successful receipt authorization**. It covers two routes and two receipt codes. It preserves the established tenant administrator path and does not require resolving ordinary member document ownership or clinical target policy.
+
+| Method/path | Entry point | Permission | Receipt code |
+| --- | --- | --- | --- |
+| POST `/api/v1/legal-holds` | `PutLegalHold` | `document.legal_hold.manage` | `legal_hold.place` |
+| POST `/api/v1/legal-holds/{legalHoldId}/release` | `ReleaseLegalHold` | `document.legal_hold.manage` | `legal_hold.release` |
+
+There is no public legal-hold GET/list route in `LegalHoldRoutes`. Release requires If-Match; place returns 201 and release 200, with ETag. Audit action names are `document.legal_hold.place` and `document.legal_hold.release`, distinct from the receipt codes.
+
+This is a source-based plan, not authenticated RED/GREEN evidence. Its preparation performed no tests, database access, service changes, browser work, migrations, grants, seed execution, commits or external integration. Existing local acceptance claims remain those of the preceding package reports. WP-I10-04 remains ACTIVE.
+
+## Source observations and settled decisions
+
+| Source | Observation | Package decision |
+| --- | --- | --- |
+| `internal/document/application/legalhold.go` | Place checks an object target using `legacyScopeOf(rc)`; release loads the tenant-scoped hold but does not check its object's organization. Neither application method currently checks its own permission provenance. | Enforce the legal-hold permission in the application and use that permission's scope for every object-bearing hold, including release and successful receipt disclosure. |
+| `internal/document/application/ports.go` | The preceding document work introduced explicit denied scope and retained `legacyScopeOf` specifically for legal holds. Valid organization scope historically includes tenant-owned objects. | Reuse the accepted explicit-deny query contract after the preceding freeze. Preserve own-organization plus tenant-owned object access; never borrow document.read/upload/link scopes. |
+| `internal/identity/application/roles.go`, `authorizer.go` | TENANT_ADMIN is the only standard role carrying `document.legal_hold.manage`, with TENANT scope. The resolver records app-filtered `PermissionScopes`. Standard MEMBER and provider roles lack this permission. | Preserve real backoffice TENANT_ADMIN place/release without adding document.read or clinical permissions. Custom organization grants are test fixtures for the already implemented object-scope boundary, not a new standard-role entitlement. |
+| `internal/identity/identity.go`, member resolution tests | Actual member authority is PERSON in AppMember; staff SelfPersonID does not transfer member authority into a staff app. | Legal holds have no established member caller or reimbursement dependency. Do not reuse ordinary documents' member compatibility fallback. AppMember, AppAny, unsupported PERSON provenance and actorless requests must not acquire legal-hold management through the new helper. |
+| `cmd/api/main.go`, `internal/document/transport/http/legalhold.go` | Both route middleware entries use raw `d.idempotent(...)`; permission checking occurs inside the handler. | Add current-authority checks after the actual receipt lock wait and refreshed session/app context for both successful receipt codes. |
+| `db/migrations/000028_document_pipeline.up.sql`, `db/queries/document.sql` | Hold rows retain targets and reasons; release changes release fields/version. Object and person have tenant-composite foreign keys; aggregate has syntax checks but no target FK. No application target-update/delete operation was found. | Persisted hold targets can potentially supply legacy receipt authority. Verify immutability and exact binding before adding a private receipt envelope; do not assume new metadata is necessary. |
+| `internal/document/domain/document.go`, migration 28 | Validation requires at least one target. Multiple simultaneous targets are allowed; this is not an exclusive choice. | Preserve multi-target input. An authorized object must not be represented as proof of authority over additional person/aggregate targets. Do not silently impose XOR validation. |
+| `internal/document/application/pipeline_test.go` | Existing tests cover direct object retention/release and an aggregate hold linked to a document. The aggregate fixture uses a code-shaped synthetic record ID. | Preserve this established behavior; do not introduce a universal aggregate registry or new owner policy. |
+| `internal/document/application/retention.go`, `cmd/scheduler/main.go` | Retention is an explicit system operation using `withSystemTx`; it reads holds and never invokes public place/release. Scanner/export paths are separate system operations. | Keep those system paths working. No public actorless bypass or new trusted place/release seam is justified by current callers. |
+| `web/packages/api-client/src/mocks/document-handlers.ts`, `mocks/m4.test.ts`, `document.ts` | Maintained mocks/client model both operations; mocks currently use general document lookup for place and tenant-only lookup for release. | Align the finite operation/object-side contract after native behavior settles. Do not claim PostgreSQL receipt durability or lock-wait behavior from mocks. |
+
+Maintained application-call search found only the legal-hold HTTP handlers and document pipeline tests calling public place/release; no seed, report gateway or scheduler caller requires bypassing interactive authority. Recheck this narrow inventory against the accepted baseline at package start because the preceding implementation is still active.
+
+## Explicit target-policy boundary
+
+**Tenant authority is already established.** A valid tenant-wide legal-hold grant can operate on the tenant's existing object/person/aggregate hold forms without additional document-read or clinical grants. Legal-hold responses expose the hold record, not clinical content or document bytes. Preserve existing validation, tenant composite constraints, duplicate-active-target indexes and return fields. This package does not claim that arbitrary aggregate IDs resolve to real business records.
+
+**Object-side organization authority is already established by place.** For any supplied/stored ObjectID, enforce current `document.legal_hold.manage` scope against that logical object's stored owner. Apply the same predicate on release before exposing the hold reason, version or release status. Tenant-owned objects remain accessible to valid organization legal-hold grants. Alias/canonical storage relations do not invent additional legal ownership.
+
+**Scoped person/aggregate target authority is unresolved.** Existing person-only and aggregate-only paths do not resolve a provider/subject owner; multi-target records can contain such targets alongside an object. This finite package may enforce the exact legal-hold operation grant on these paths, but it must preserve and explicitly name their remaining tenant-local legacy target behavior. A valid organization grant is not proof of ownership of those targets. Do not manufacture a provider association, treat uploaded_by/placed_by as ownership, derive person ownership from any document link, require clinical access, or claim a generic target-authority fix. The final report must distinguish operation-provenance coverage from this still-open target boundary. This limitation does not block implementing the independent tenant administrator and document-object checks.
+
+**Person retention coverage is a separate source gap.** `DocumentHasActiveLegalHold` currently matches direct object IDs and linked aggregate IDs; it has no person-to-document predicate. The schema's person FK proves tenant membership, not which bytes a person hold protects. No person-hold retention guarantee, aggregate-link deletion guarantee, universal canonical-byte protection or hold-versus-purge concurrency proof follows from the two existing retention tests. Record these as open lifecycle work; do not expand this authority package into guessed person/document linkage or silently certify the API's broad retention wording.
+
+## Implementable contract
+
+Use a dedicated legal-hold authorization helper or an explicitly staff-only branch of the accepted document helper. Require a real authorized request context, nonzero actor, `rc.Has(document.legal_hold.manage)` and valid app-filtered provenance for that same permission. TENANT requires no scope ID; ORGANIZATION requires a valid nonzero ID. Missing, unsupported or malformed provenance denies; a malformed grant must not veto another valid alternative. Do not default an empty scope list to unrestricted access. Never let `SelfPersonID`, `AppAny`, nil actor, missing provenance or the ordinary member compatibility branch become an alternative grant.
+
+For object-bearing place, check actual stored object ownership with the operation scope before insertion or duplicate-target disclosure. For release, load the tenant-scoped hold, derive its stored object target and apply legal-hold authority before released/version checks or response serialization. Return a non-disclosing hold-not-found result for an existing release target outside object scope, matching an unknown hold. Preserve object-not-found behavior for unknown/foreign place targets. Keep actual permission denials and audit permission labels tied to legal-hold management; the current shared error mapper's `PermissionUpload` label must not mislabel a new legal-hold denial.
+
+Place and release remain atomic with their business audit rows. Denial must not change hold rows, row versions, release actor/time, document state, storage, retention, scan/outbox or success audit/access records. Existing denial audit is allowed. Reasons remain free text in the authorized hold response and stored row, but must not be added to audit details or evidence logs. No new step-up, maker/checker rule, grant, schema migration or public API is proposed.
+
+## Two successful receipt gates
+
+Use the established platform receipt mechanism and session refresh from the accepted predecessor. The gate must run after any real PostgreSQL idempotency lock wait, with live membership/grants/session and current app. Do not replay cached success before that gate. Keep unsuccessful cached outcomes and original successful bytes/status/headers according to the existing platform contract.
+
+- `legal_hold.place`: bind original response hold ID and target fields to the persisted same-tenant hold. Recheck legal-hold operation provenance and any stored object target. Replaying a placement after a legitimate release remains a receipt of the original placement; do not recreate a hold, require it to remain active, return the current release state or rerun duplicate-active-target checks.
+- `legal_hold.release`: bind route hold ID, original response ID and persisted targets. Recheck current operation/object authority. The hold is now released: do not rerun the original active/version transition, reject merely because its current version exceeds the submitted If-Match, or overwrite ReleasedBy/ReleasedAt.
+
+Persisted retained hold targets may be sufficient for old receipts because public commands do not edit them. Demonstrate that fact with legacy fixtures and source/SQL checks. Validate nonzero IDs, tenant, route, target combinations and response bindings. If any original authority cannot be recovered from trusted stored facts, use a versioned private envelope or fail closed for that specific receipt; do not authorize from request payload, cached success alone or guessed ownership. Unknown metadata versions and contradictory proof must fail closed if metadata is introduced. No deletion/rebuilding of old receipts.
+
+Current object authority still applies after scan/status/purge changes, but a command receipt is not a file download. Do not require CLEAN bytes, current storage existence or a fresh presigned URL. No storage or scan call is needed to authorize these holds. Target-policy limitations above apply equally to receipts and must be visible in the report.
+
+## Work ownership and gates
+
+1. **Root acceptance gate:** finish and accept the ordinary document/link package, then capture this package's maintained-source/contract baseline. No overlapping edits during the predecessor's verification freeze. Root owns all database/service lifecycle, final integration, reload and cleanup.
+2. **Sol native implementation (`gpt-6-sol`):** own legal-hold application/transport authorization, the two production receipt wrappers and necessary bounded query changes/tests. Prefer dedicated legal-hold files. Reconfirm accepted helper semantics, retained-row receipt proof and direct callers; do not repeat the broader document-policy investigation.
+3. **Independent Sol review (`gpt-6-sol`):** own separate authenticated review tests and evidence. Reproduce before claiming a vulnerability, use actual app/session grant resolution, review fresh/replay/lock-wait effects and the explicit target nonclaims. Coordinate shared router/helpers with the implementation owner.
+4. **Mock work:** substantial handler/receipt changes belong to Sol in separate web files after the native contract settles. Luna (`gpt-6-luna`) may perform bounded parity checks and routine documentation/evidence reconciliation. Do not delegate a substantial security implementation as a routine edit.
+5. **Root verification gate:** serialize disposable-DB tests, freeze source, run affected suites and static checks, independently reconcile counts/failures/source drift, then publish a finite report. Luna can reconcile documentation after root supplies exact results. A planned package alone does not advance any completion status.
+
+Useful independence is native implementation versus authenticated review, followed by native verification versus bounded web parity/documentation. Do not spawn agents solely to meet a model preference. Root assigns disjoint files explicitly; shared `ports.go`, `main.go`, query/generated output and mock handler edits are serialized.
+
+## Meaningful acceptance matrix
+
+| Area | Required evidence |
+| --- | --- |
+| Real standard caller | Resolved TENANT_ADMIN can place/release tenant object, tenant person and aggregate holds without document.read or clinical grants. Standard MEMBER, provider billing/reservation and sponsor HR remain denied; no grants are added. |
+| Exact provenance | Custom legal-hold(A) plus unrelated read/upload/link(B) cannot place/release or replay an object hold in B. Valid tenant legal-hold authority survives unrelated narrow grants. Test missing/empty/zero/malformed/unsupported scopes, valid-plus-malformed alternatives, other-app grants, AppAny and actorless contexts. |
+| Object boundaries | Own organization, tenant-owned object, foreign provider, foreign tenant and unknown ID. Place and release use the same legal-hold permission scope. Hidden released hold/ETag/reason must not be revealed through status-dependent errors. Include multi-target holds to prove that ObjectID is checked without claiming the other targets are authorized. |
+| Legacy target preservation | Valid tenant person/aggregate and multi-target behavior is preserved. Any retained organization person/aggregate branch is explicitly tested/documented as compatibility, not a target-authority pass. No person ownership inference or new aggregate registry. |
+| Both receipt codes | Exact status/body/ETag replay, permission removal/restoration, expired/revoked session or membership, wrong app/tenant, real lock-wait revocation, foreign route/response ID, malformed proof and legacy stored success. Place replay after release and release replay after the version transition return original bytes without business effects. |
+| Effects and constraints | One placement/release and one corresponding business audit per successful command; no duplication on replay. Denied requests leave rows/versions/release actor/time and storage calls unchanged. Preserve active-target uniqueness, If-Match missing/stale behavior, released conflict for fresh commands, transactional audit and free-text audit redaction. |
+| Preservation | Existing direct-object retention/release and aggregate-linked retention tests, affected document pipeline/transport suites, predecessor document receipt tests, identity grant cases and relevant export/booking smoke regressions where shared helpers changed. No generic person-retention or concurrency claim from these tests. |
+| Maintained mock | Scope/refusal and response/ETag parity for the selected routes with explicit in-memory limitations. Typecheck, ESLint and Prettier for changed web files. |
+
+Capture evidence beneath ignored `tmp/i10-04-legal-hold-authority/`, with redacted request identities and no free-text reasons/tokens. Root records exact test names/counts, skipped cases, composed versus single-green results, source hashes before/after, formatting/build/vet/pinned lint and diff checks. If internal SQL changes, verify planned query diff and sqlc repeat output without unplanned public-contract drift. No durable seed or migration is needed by this plan.
+
+## Non-claims at completion
+
+Completion means exact legal-hold operation provenance, the existing object-side staff scope and current successful receipt gates for these two routes. It does not close organization-scoped person/aggregate ownership, member document ownership, clinical-purpose/target policy, generic link authorization, person-hold retention coverage, link deletion/canonical-sharing lifecycle, all retention races, health access-log/report-type inference, wider security review, dependency rescanning, browser/manual screens, external penetration testing, deployment or institutional acceptance. Any authenticated finding beyond this boundary is recorded explicitly for the next package; it is not waived or described as fixed by this plan.
