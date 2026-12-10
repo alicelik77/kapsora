@@ -76,7 +76,7 @@ func (s *seeder) ensureDemoContracts(ctx context.Context, sc *scenario) error {
 			},
 		},
 		// Thirty days, which is what a health provider is ordinarily paid in — and what makes
-		// an icmal decided a month ago a settlement that falls due today.
+		// an icmal decided 26 days ago a settlement that falls due in four.
 		DueDays: 30,
 	}); err != nil {
 		return err
@@ -331,9 +331,13 @@ func (s *seeder) ensureDemoProgram(ctx context.Context, sc *scenario) error {
 	// The service → entitlement mappings, written through the same step `seed demo` already
 	// runs for every tenant. It is called again here because it is what turns "the member has
 	// 40 000 lira of health budget" into "a consultation draws on it".
+	//
+	// The money factors are the tariff prices. That stands in for amount-based consumption,
+	// which the product does not do yet: a money right is charged by quantity times factor, so
+	// a factor of 1 would make a 1 500 lira visit cost the member one lira of a 40 000 budget.
 	mappings := []benefitapp.MappingInput{
-		{ServiceDefinitionID: sc.services[serviceGPVisit], EntitlementCode: entitlementMoney, UnitFactor: "1"},
-		{ServiceDefinitionID: sc.services[serviceMRI], EntitlementCode: entitlementMoney, UnitFactor: "1"},
+		{ServiceDefinitionID: sc.services[serviceGPVisit], EntitlementCode: entitlementMoney, UnitFactor: priceGPVisit},
+		{ServiceDefinitionID: sc.services[serviceMRI], EntitlementCode: entitlementMoney, UnitFactor: priceMRI},
 		{ServiceDefinitionID: sc.services[servicePhysio], EntitlementCode: entitlementPhysio, UnitFactor: "1"},
 		{ServiceDefinitionID: sc.services[serviceLodgingNight], EntitlementCode: entitlementNights, UnitFactor: "1"},
 	}

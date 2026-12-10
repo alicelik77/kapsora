@@ -42,7 +42,7 @@ func newPanelFiscalPilot(t *testing.T) panelFiscalPilot {
 		}
 		h.AdminExec(`INSERT INTO platform.panel_demo_actor(username,actor_id) VALUES($1,$2)`, name, actor)
 	}
-	h.AdminExec(`INSERT INTO platform.panel_demo_installation(singleton,fixture_version,status,completed_at) VALUES(true,1,'COMPLETE',clock_timestamp())`)
+	h.AdminExec(`INSERT INTO platform.panel_demo_installation(singleton,fixture_version,status,completed_at) VALUES(true,$1,'COMPLETE',clock_timestamp())`, panelFixtureVersion)
 	return p
 }
 

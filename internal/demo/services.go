@@ -10,6 +10,8 @@ import (
 	accommodationgw "github.com/celikbros/kapsora/internal/accommodation/infrastructure/gateway"
 	accommodationpg "github.com/celikbros/kapsora/internal/accommodation/infrastructure/postgres"
 	auditpg "github.com/celikbros/kapsora/internal/audit/postgres"
+	authorizationapp "github.com/celikbros/kapsora/internal/authorization/application"
+	authorizationpg "github.com/celikbros/kapsora/internal/authorization/infrastructure/postgres"
 	benefitapp "github.com/celikbros/kapsora/internal/benefit/application"
 	benefiteligibility "github.com/celikbros/kapsora/internal/benefit/eligibility"
 	benefitpg "github.com/celikbros/kapsora/internal/benefit/infrastructure/postgres"
@@ -72,6 +74,11 @@ type verticals struct {
 	documents     *documentapp.Service
 	entitlements  *benefitledger.Service
 	workflows     *workflowapp.Service
+	// authorizations is where an approved request starts costing the member something: it
+	// reserves the entitlement, and a claim that names it consumes it.
+	authorizations *authorizationapp.Service
+	// eligibility answers the provider desk's "is this person covered" and stores the answer.
+	eligibility *benefiteligibility.Service
 }
 
 // seedDeps are what a seeder is built from. The object store is a parameter rather than
@@ -155,13 +162,21 @@ func newVerticals(d seedDeps) (*verticals, error) {
 	}); err != nil {
 		return nil, err
 	}
+	// The authorization service, wired the way cmd/api wires it: an approved request becomes a
+	// hold on the member's balance, and a claim naming the authorization draws on that hold.
+	// Without it every demo claim would be approved care that spent nothing.
+	if out.authorizations, err = authorizationapp.New(authorizationapp.Deps{
+		Pool: d.Pool, Repo: authorizationpg.New(), Ledger: out.entitlements.Ledger(),
+		Audit: auditpg.New(), Cursors: cursors, Logger: logger, Now: now,
+	}); err != nil {
+		return nil, err
+	}
 	if out.health, err = healthapp.New(healthapp.Deps{
 		Pool: d.Pool, Repo: healthpg.New(), Reports: healthpg.NewReports(),
-		StayRepo: healthpg.NewStays(),
-		Requests: healthgw.NewRequests(out.requests),
-		// No authorization port: the seed opens no stay, and a bug that tried to take a
-		// hold here would refuse rather than quietly working.
-		WorkItems: healthpg.NewWorkItems(logger), Audit: auditpg.New(),
+		StayRepo:       healthpg.NewStays(),
+		Requests:       healthgw.NewRequests(out.requests),
+		Authorizations: healthgw.NewAuthorizations(out.authorizations),
+		WorkItems:      healthpg.NewWorkItems(logger), Audit: auditpg.New(),
 		Cursors: cursors, Logger: logger, Now: now,
 	}); err != nil {
 		return nil, err
@@ -174,12 +189,13 @@ func newVerticals(d seedDeps) (*verticals, error) {
 	}
 	if out.claims, err = claimapp.New(claimapp.Deps{
 		Pool: d.Pool, Repo: claimpg.New(),
-		Pricing:   claimgw.NewPricing(pricing),
-		Rules:     claimgw.NewRules(logger),
-		Reports:   out.health,
-		Policies:  claimgw.NewPolicies(out.workflows),
-		WorkItems: claimgw.NewWorkItems(logger),
-		Audit:     auditpg.New(), Cursors: cursors, Logger: logger, Now: now,
+		Pricing:        claimgw.NewPricing(pricing),
+		Rules:          claimgw.NewRules(logger),
+		Authorizations: claimgw.NewAuthorizations(out.authorizations),
+		Reports:        out.health,
+		Policies:       claimgw.NewPolicies(out.workflows),
+		WorkItems:      claimgw.NewWorkItems(logger),
+		Audit:          auditpg.New(), Cursors: cursors, Logger: logger, Now: now,
 	}); err != nil {
 		return nil, err
 	}
@@ -216,10 +232,12 @@ func newVerticals(d seedDeps) (*verticals, error) {
 	}
 	eligibility, err := benefiteligibility.New(benefiteligibility.Deps{
 		Pool: d.Pool, Audit: auditpg.New(), Ledger: out.entitlements.Ledger(), Logger: logger,
+		Now: func() time.Time { return now().UTC() },
 	})
 	if err != nil {
 		return nil, err
 	}
+	out.eligibility = eligibility
 	if out.accommodation, err = accommodationapp.New(accommodationapp.Deps{
 		Pool: d.Pool, Repo: accommodationpg.New(), Bookings: accommodationpg.NewBookings(),
 		Ledger:      out.entitlements.Ledger(),

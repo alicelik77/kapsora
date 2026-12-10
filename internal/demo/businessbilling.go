@@ -37,8 +37,10 @@ const (
 	invoiceDecidedA   = "DEMO-0004" // scenario 2: already approved by the reviewer
 	invoiceDecidedB   = "DEMO-0005" // scenario 2: already approved by the reviewer
 	invoiceSettling   = "DEMO-0006" // scenario 3: the icmal whose settlement waits for approval
-	invoicePaid       = "DEMO-0007" // scenario 6: the icmal whose settlement was paid
+	invoicePaid       = "DEMO-0007" // scenario 6: the demo member's visit, in the icmal that was paid
 	invoiceApproved   = "DEMO-0008" // scenario 6: the settlement approved and waiting for the bank
+	invoicePaidPhysio = "DEMO-0009" // scenario 6: her physiotherapy, cut by the reviewer, then paid
+	invoiceShortPaid  = "DEMO-0010" // scenario 6: the settlement the payer paid short
 )
 
 // The amounts. They are round so that the 500 lira cut of scenario 2 is arithmetic anybody
@@ -53,6 +55,18 @@ const (
 	amountSettling   = "2500"
 	amountPaid       = "1500"
 	amountApproved   = "2500"
+	amountPaidPhysio = "2400" // six sessions of 400
+	amountShortPaid  = "2500"
+)
+
+// The two deliberate figures of the finished icmals. The reviewer paid five of the six sessions,
+// because the signature sheet of one is missing; and the bank paid 500 short on one settlement,
+// which is the one reconciliation difference of the demo world and its one overdue item.
+const (
+	cutPhysioTo     = "2000"
+	cutPhysioReason = "DOCUMENT_MISSING"
+	cutPhysioText   = "Bir seansın imzalı katılım formu eksik."
+	shortPayment    = "2000"
 )
 
 // ensureBillingStory builds every invoice, icmal and settlement the guide opens on.
@@ -63,60 +77,84 @@ const (
 // which is what gives the reconciliation of scenario 6 a day that balanced.
 func (s *seeder) ensureBillingStory(ctx context.Context, sc *scenario) error {
 	today := s.today()
-	// The icmals are anchored to the month rather than to the day this runs, so a second run on
-	// another day finds the icmals the first one opened instead of opening a month of its own.
-	month := monthStart(today)
-	if err := s.ensureDemoHealthCase(ctx, sc); err != nil {
-		return err
-	}
 
 	// Scenario 1. The draft whose allocation is 300 short of its header, so "Gönder" is
 	// refused and says why; and the submitted invoice sitting in a draft icmal, so the next
-	// step of the same scenario has something to send.
+	// step of the same scenario has something to send. Each icmal covers the month its
+	// invoices were raised in.
 	s.clock.at = today
 	if err := s.ensureDraftInvoiceWithGap(ctx, sc); err != nil {
 		return err
 	}
-	if err := s.ensureDraftBatch(ctx, sc, month); err != nil {
+	if err := s.ensureDraftBatch(ctx, sc, monthStart(today)); err != nil {
 		return err
 	}
 
 	// Scenario 2. An icmal already under review: three invoices, two of them answered by the
 	// financial reviewer and one still saying "Karar bekliyor".
 	s.clock.at = today.AddDate(0, 0, -5)
-	if err := s.ensureBatchUnderReview(ctx, sc, month.AddDate(0, -1, 0)); err != nil {
+	if err := s.ensureBatchUnderReview(ctx, sc, monthStart(s.clock.at)); err != nil {
 		return err
 	}
 
-	// Scenario 3. An icmal decided a month ago, whose settlement therefore falls due today and
-	// is still waiting for the approver.
-	s.clock.at = today.AddDate(0, 0, -30)
+	// Scenario 3. An icmal decided 26 days ago, whose settlement therefore falls due in four
+	// days and is still waiting for the approver.
+	s.clock.at = today.AddDate(0, 0, -26)
 	if err := s.ensureSettledBatch(ctx, sc, settledBatchSpec{
-		Period: month.AddDate(0, -2, 0), Invoice: invoiceSettling, Amount: amountSettling,
+		Invoices: []settledInvoice{{invoiceSettling, amountSettling,
+			claimSpec{who: "sevgi", service: serviceMRI, quantity: "1"}}},
 	}); err != nil {
 		return err
 	}
 
-	// Scenario 6. An icmal decided five weeks ago, approved and paid, whose settlement fell due
-	// a week ago and balanced. It is what makes one reconciliation day BALANCED beside the one
-	// that has a difference on it.
+	// Scenario 6. The demo member's own icmal: her visit and six of her ten approved
+	// physiotherapy sessions, decided five weeks ago with one session cut for a missing
+	// signature sheet, approved and paid on the day it fell due a week ago. It is what makes
+	// one reconciliation day BALANCED, and it is the end of the chain her story starts at the
+	// provider desk's eligibility check.
 	s.clock.at = today.AddDate(0, 0, -37)
+	reportID := sc.melis.physioReport
 	if err := s.ensureSettledBatch(ctx, sc, settledBatchSpec{
-		Period: month.AddDate(0, -3, 0), Invoice: invoicePaid, Amount: amountPaid,
+		Invoices: []settledInvoice{
+			{invoicePaid, amountPaid, claimSpec{
+				who: "melis", service: serviceGPVisit, quantity: "1",
+				from: sc.melis.visit, to: sc.melis.visit, authorization: sc.melis.gpAuth,
+			}},
+			{invoicePaidPhysio, amountPaidPhysio, claimSpec{
+				who: "melis", service: servicePhysio, quantity: melisBilledSessions,
+				from: sc.melis.physioFrom, to: sc.melis.physioTo,
+				authorization: sc.melis.physioAuth, report: &reportID,
+			}},
+		},
+		Cut: &batchCut{
+			Invoice: invoicePaidPhysio, ApprovedAmount: cutPhysioTo,
+			ReasonCode: cutPhysioReason, ReasonText: cutPhysioText,
+		},
 		Approve: true, Pay: true,
 	}); err != nil {
 		return err
 	}
 
-	// And one more that the approver has released and the bank has not yet paid, due in three
-	// days. It is what puts a figure on the "ödenecek" row of the operations dashboard scenario
-	// 6 opens on: that row counts APPROVED, POSTED and PARTIALLY_PAID and nothing else, so a
-	// world holding only a settlement waiting for approval and one already paid would show a
-	// dashboard of zeroes.
-	s.clock.at = today.AddDate(0, 0, -27)
+	// And one that the approver has released and the bank has not yet paid, due in five days.
+	// It is what puts a figure on the "ödenecek" row of the operations dashboard scenario 6
+	// opens on: that row counts APPROVED, POSTED and PARTIALLY_PAID and nothing else.
+	s.clock.at = today.AddDate(0, 0, -25)
 	if err := s.ensureSettledBatch(ctx, sc, settledBatchSpec{
-		Period: today.AddDate(0, -4, 0), Invoice: invoiceApproved, Amount: amountApproved,
+		Invoices: []settledInvoice{{invoiceApproved, amountApproved,
+			claimSpec{who: "elif", service: serviceMRI, quantity: "1"}}},
 		Approve: true,
+	}); err != nil {
+		return err
+	}
+
+	// The one deliberate difference: a settlement that fell due ten days ago and that the bank
+	// paid 500 short. The reconciliation of that day catches it and raises the finance
+	// queue's work item, and it is the only thing in the demo world that is overdue.
+	s.clock.at = today.AddDate(0, 0, -40)
+	if err := s.ensureSettledBatch(ctx, sc, settledBatchSpec{
+		Invoices: []settledInvoice{{invoiceShortPaid, amountShortPaid,
+			claimSpec{who: "onur", service: serviceMRI, quantity: "1"}}},
+		Approve: true, Pay: true, PayAmount: shortPayment,
 	}); err != nil {
 		return err
 	}
@@ -134,7 +172,9 @@ func (s *seeder) ensureBillingStory(ctx context.Context, sc *scenario) error {
 		return err
 	}
 	if invoiceable == "" || invoiceable == "0" {
-		if _, err := s.ensureApprovedClaim(ctx, sc, serviceGPVisit, "1", "earnings"); err != nil {
+		if _, err := s.ensureApprovedClaim(ctx, sc,
+			claimSpec{who: "onur", service: serviceGPVisit, quantity: "1"},
+			"henüz faturalanmamış muayene", ""); err != nil {
 			return err
 		}
 	}
@@ -160,23 +200,26 @@ func (s *seeder) invoiceableTotal(ctx context.Context, sc *scenario) (string, er
 	return "", nil
 }
 
-// ensureDemoHealthCase opens the episode of care the claims hang off, so the case screens of the
-// back office and the provider portal are about something.
-func (s *seeder) ensureDemoHealthCase(ctx context.Context, sc *scenario) error {
+// ensureDemoHealthCase opens the demo member's episode of care, which her visit, her report and
+// her claims hang off, so the case screens of the back office and the provider portal are about
+// something.
+func (s *seeder) ensureDemoHealthCase(ctx context.Context, sc *scenario, opened time.Time) error {
 	rc := rcOrganization(sc.tenant, sc.billing, sc.hospitalOrg,
 		healthapp.PermissionCaseRead, healthapp.PermissionCaseManage,
 		healthapp.PermissionClinicalRead)
-	page, err := s.biz.health.ListCases(ctx, rc, healthapp.ListFilter{Limit: 50},
+	person := sc.person
+	page, err := s.biz.health.ListCases(ctx, rc, healthapp.ListFilter{PersonID: &person, Limit: 50},
 		healthapp.AccessRequest{FinancialOnly: true})
 	if err != nil {
 		return fmt.Errorf("list health cases: %w", err)
 	}
-	if len(page.Items) > 0 {
-		sc.healthCase = page.Items[0].Case.ID
-		return nil
+	for _, item := range page.Items {
+		if item.Case.CaseType == "OUTPATIENT" {
+			sc.healthCase = item.Case.ID
+			return nil
+		}
 	}
 	provider := sc.hospitalOrg
-	opened := s.clock.at.AddDate(0, 0, -40)
 	view, err := s.biz.health.CreateCase(ctx, rc, healthapp.NewCaseInput{
 		PersonID: sc.person, EnrollmentID: sc.enrollment, CaseType: "OUTPATIENT",
 		ProviderOrganizationID: &provider, OpenedAt: &opened,
@@ -189,47 +232,81 @@ func (s *seeder) ensureDemoHealthCase(ctx context.Context, sc *scenario) error {
 	return nil
 }
 
+// claimSpec is one claim of the demo world: whose, which service and how much of it, on which
+// days, under which authorization and leaning on which report.
+type claimSpec struct {
+	who      string // a key of scenario.patients
+	service  string
+	quantity string
+	// from and to are the service days; zero means the next day nextServiceDay hands out.
+	from, to time.Time
+	// authorization is the hold the claim draws on; zero means one taken for exactly this
+	// claim, the morning of its service day.
+	authorization uuid.UUID
+	report        *uuid.UUID
+}
+
 // ensureApprovedClaim raises one claim through the real pipeline and returns it once the pipeline
 // has decided it.
 //
-// Nothing here approves anything: the claim is priced against the published tariff, no rule
-// objects, no approval policy asks for a person, and it comes out of `Submit` APPROVED. A claim
-// this seed could not get approved that way would be a claim the demo world should not contain.
-func (s *seeder) ensureApprovedClaim(ctx context.Context, sc *scenario,
-	serviceCode, quantity, purpose string,
+// Nothing here approves anything: the claim is priced against the published tariff, draws on its
+// authorization, no rule objects, no approval policy asks for a person, and it comes out of
+// `Submit` APPROVED. A claim this seed could not get approved that way would be a claim the demo
+// world should not contain.
+//
+// authKey names the authorization a claim without one of its own takes; empty means one keyed by
+// its person, service and service day.
+func (s *seeder) ensureApprovedClaim(ctx context.Context, sc *scenario, spec claimSpec,
+	purpose, authKey string,
 ) (uuid.UUID, error) {
+	who, ok := sc.patients[spec.who]
+	if !ok {
+		return uuid.Nil, fmt.Errorf("seed: no demo patient %q", spec.who)
+	}
 	rc := rcOrganization(sc.tenant, sc.billing, sc.hospitalOrg,
 		claimapp.PermissionRead, claimapp.PermissionCreate, claimapp.PermissionSubmit)
-	serviceDay := s.nextServiceDay()
-	unit := map[string]string{
-		serviceGPVisit: "COUNT", servicePhysio: "SESSION", serviceMRI: "COUNT",
-	}[serviceCode]
-	amount := map[string]string{
-		serviceGPVisit: priceGPVisit, servicePhysio: pricePhysioUnit, serviceMRI: priceMRI,
-	}[serviceCode]
+	from, to := spec.from, spec.to
+	if from.IsZero() {
+		from = s.nextServiceDay()
+		to = from
+	}
+	authorization := spec.authorization
+	if authorization == uuid.Nil {
+		if authKey == "" {
+			authKey = spec.who + "-" + spec.service + "-" + from.Format(time.DateOnly)
+		}
+		var err error
+		if authorization, err = s.ensureClaimAuthorization(ctx, sc, who, spec.service,
+			spec.quantity, from, authKey); err != nil {
+			return uuid.Nil, err
+		}
+	}
 	description := "Demo veri: " + purpose
+	amount := serviceTotal(spec.service, spec.quantity)
 
 	draft, err := s.biz.claims.CreateClaim(ctx, rc, claimapp.NewClaimInput{
-		PersonID: sc.person, ProgramID: sc.program, EnrollmentID: sc.enrollment,
-		ProviderOrganizationID: sc.hospitalOrg, CaseID: caseOrNil(sc.healthCase),
-		ServiceDateFrom: serviceDay, ServiceDateTo: serviceDay, Channel: "PROVIDER_PORTAL",
+		PersonID: who.person, ProgramID: sc.program, EnrollmentID: who.enrollment,
+		ProviderOrganizationID: sc.hospitalOrg, CaseID: caseOrNil(who.healthCase),
+		AuthorizationID: &authorization,
+		ServiceDateFrom: from, ServiceDateTo: to, Channel: "PROVIDER_PORTAL",
 		Lines: []claimapp.NewLineInput{{
-			LineNo: 1, ServiceDefinitionID: sc.services[serviceCode], UnitType: unit,
-			Quantity: quantity, LineAmount: amount, Description: &description,
+			LineNo: 1, ServiceDefinitionID: sc.services[spec.service],
+			UnitType: serviceUnit(spec.service), Quantity: spec.quantity, LineAmount: amount,
+			MedicalReportID: spec.report, Description: &description,
 		}},
 	}, claimapp.AccessRequest{FinancialOnly: true})
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("raise a %s claim: %w", serviceCode, err)
+		return uuid.Nil, fmt.Errorf("raise a %s claim: %w", spec.service, err)
 	}
 	submitted, err := s.biz.claims.Submit(ctx, rc, draft.Claim.ID, draft.Claim.RowVersion,
 		claimapp.AccessRequest{FinancialOnly: true})
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("submit a %s claim: %w", serviceCode, err)
+		return uuid.Nil, fmt.Errorf("submit a %s claim: %w", spec.service, err)
 	}
 	if submitted.Claim.Status != "APPROVED" {
 		return uuid.Nil, fmt.Errorf(
 			"a %s claim came out of the pipeline %s (%s); the demo world would contain a claim "+
-				"nobody can bill", serviceCode, submitted.Claim.Status,
+				"nobody can bill", spec.service, submitted.Claim.Status,
 			claimExceptions(submitted))
 	}
 	return submitted.Claim.ID, nil
@@ -310,8 +387,8 @@ func (s *seeder) findInvoice(ctx context.Context, sc *scenario, number string,
 //
 // `allocated` may be less than `payable`, which is the whole point of the first invoice: the
 // difference the provider's screen shows and the submit refuses on.
-func (s *seeder) ensureInvoice(ctx context.Context, sc *scenario, number, payable, allocated,
-	serviceCode, quantity string,
+func (s *seeder) ensureInvoice(ctx context.Context, sc *scenario, number, payable, allocated string,
+	claim claimSpec,
 ) (billingapp.InvoiceView, error) {
 	rc := rcDocumentOrganization(sc.tenant, sc.billing, sc.hospitalOrg,
 		billingapp.PermissionRead, billingapp.PermissionManage, documentapp.PermissionLink)
@@ -324,7 +401,7 @@ func (s *seeder) ensureInvoice(ctx context.Context, sc *scenario, number, payabl
 		if err != nil {
 			return billingapp.InvoiceView{}, err
 		}
-		return s.finishInvoiceAllocation(ctx, sc, rc, view, number, allocated, serviceCode, quantity)
+		return s.finishInvoiceAllocation(ctx, sc, rc, view, number, allocated, claim)
 	}
 
 	documentID, err := s.storeDemoDocument(ctx, sc.tenant, sc.hospitalOrg,
@@ -343,12 +420,16 @@ func (s *seeder) ensureInvoice(ctx context.Context, sc *scenario, number, payabl
 	if err != nil {
 		return billingapp.InvoiceView{}, fmt.Errorf("raise invoice %s: %w", number, err)
 	}
-	return s.finishInvoiceAllocation(ctx, sc, rc, view, number, allocated, serviceCode, quantity)
+	return s.finishInvoiceAllocation(ctx, sc, rc, view, number, allocated, claim)
 }
 
 func (s *seeder) finishInvoiceAllocation(ctx context.Context, sc *scenario, rc identity.RequestContext,
-	view billingapp.InvoiceView, number, allocated, serviceCode, quantity string,
+	view billingapp.InvoiceView, number, allocated string, claim claimSpec,
 ) (billingapp.InvoiceView, error) {
+	who, ok := sc.patients[claim.who]
+	if !ok {
+		return billingapp.InvoiceView{}, fmt.Errorf("seed: no demo patient %q", claim.who)
+	}
 	if len(view.Allocations) == 1 {
 		allocation := view.Allocations[0]
 		if !allocation.Active || !demoDecimalEqual(allocation.AllocatedAmount, allocated) || allocation.CurrencyCode != "TRY" {
@@ -359,7 +440,7 @@ func (s *seeder) finishInvoiceAllocation(ctx context.Context, sc *scenario, rc i
 		if readErr != nil {
 			return billingapp.InvoiceView{}, fmt.Errorf("read allocated claim for invoice %s: %w", number, readErr)
 		}
-		if linked.Claim.PersonID != sc.person || linked.Claim.ProgramID != sc.program || linked.Claim.EnrollmentID != sc.enrollment || linked.Claim.ProviderOrganizationID != sc.hospitalOrg || len(linked.Lines) != 1 || linked.Lines[0].Line.ServiceDefinitionID != sc.services[serviceCode] || !demoDecimalEqual(linked.Lines[0].Line.Quantity, quantity) {
+		if linked.Claim.PersonID != who.person || linked.Claim.ProgramID != sc.program || linked.Claim.EnrollmentID != who.enrollment || linked.Claim.ProviderOrganizationID != sc.hospitalOrg || len(linked.Lines) != 1 || linked.Lines[0].Line.ServiceDefinitionID != sc.services[claim.service] || !demoDecimalEqual(linked.Lines[0].Line.Quantity, claim.quantity) {
 			return billingapp.InvoiceView{}, fmt.Errorf("invoice %s has unexpected fixture claim", number)
 		}
 		return view, nil
@@ -367,7 +448,7 @@ func (s *seeder) finishInvoiceAllocation(ctx context.Context, sc *scenario, rc i
 	if len(view.Allocations) != 0 || view.Invoice.Status != billingdomain.StatusDraft {
 		return billingapp.InvoiceView{}, fmt.Errorf("invoice %s has unexpected allocation state", number)
 	}
-	claimID, err := s.ensureApprovedClaim(ctx, sc, serviceCode, quantity, number)
+	claimID, err := s.ensureApprovedClaim(ctx, sc, claim, number, number)
 	if err != nil {
 		return billingapp.InvoiceView{}, err
 	}
@@ -391,7 +472,7 @@ func demoDecimalEqual(a, b string) bool {
 // a reason rather than accepted quietly.
 func (s *seeder) ensureDraftInvoiceWithGap(ctx context.Context, sc *scenario) error {
 	view, err := s.ensureInvoice(ctx, sc, invoiceMismatched, amountMismatched, "2200",
-		serviceMRI, "1")
+		claimSpec{who: "elif", service: serviceMRI, quantity: "1"})
 	if err != nil {
 		return err
 	}
@@ -406,11 +487,11 @@ func (s *seeder) ensureDraftInvoiceWithGap(ctx context.Context, sc *scenario) er
 // ensureSubmittedInvoice raises an invoice whose allocation matches its header and submits it,
 // which is the state an icmal may carry one in.
 func (s *seeder) ensureSubmittedInvoice(ctx context.Context, sc *scenario,
-	number, amount, serviceCode, quantity string,
+	number, amount string, claim claimSpec,
 ) (billingapp.InvoiceRecord, error) {
 	rc := rcOrganization(sc.tenant, sc.billing, sc.hospitalOrg,
 		billingapp.PermissionRead, billingapp.PermissionManage)
-	view, err := s.ensureInvoice(ctx, sc, number, amount, amount, serviceCode, quantity)
+	view, err := s.ensureInvoice(ctx, sc, number, amount, amount, claim)
 	if err != nil {
 		return billingapp.InvoiceRecord{}, err
 	}
@@ -540,7 +621,7 @@ func (s *seeder) batchHolding(ctx context.Context, sc *scenario, invoiceIDs []uu
 // submitted invoice, so "İcmali gönder" has something to send.
 func (s *seeder) ensureDraftBatch(ctx context.Context, sc *scenario, periodFrom time.Time) error {
 	invoice, err := s.ensureSubmittedInvoice(ctx, sc, invoiceForDraft, amountDraft,
-		serviceGPVisit, "1")
+		claimSpec{who: "onur", service: serviceGPVisit, quantity: "1"})
 	if err != nil {
 		return err
 	}
@@ -559,17 +640,17 @@ func (s *seeder) ensureBatchUnderReview(ctx context.Context, sc *scenario,
 	periodFrom time.Time,
 ) error {
 	undecided, err := s.ensureSubmittedInvoice(ctx, sc, invoiceUndecided, amountUndecided,
-		servicePhysio, "10")
+		claimSpec{who: "sevgi", service: servicePhysio, quantity: "10"})
 	if err != nil {
 		return err
 	}
 	decidedA, err := s.ensureSubmittedInvoice(ctx, sc, invoiceDecidedA, amountDecidedA,
-		serviceGPVisit, "1")
+		claimSpec{who: "elif", service: serviceGPVisit, quantity: "1"})
 	if err != nil {
 		return err
 	}
 	decidedB, err := s.ensureSubmittedInvoice(ctx, sc, invoiceDecidedB, amountDecidedB,
-		serviceMRI, "1")
+		claimSpec{who: "onur", service: serviceMRI, quantity: "1"})
 	if err != nil {
 		return err
 	}
@@ -603,16 +684,33 @@ func (s *seeder) ensureBatchUnderReview(ctx context.Context, sc *scenario,
 	return nil
 }
 
-// settledBatchSpec is one whole icmal driven to a settlement: which month it covers, which
-// invoice it carries, and whether the money was actually paid.
+// settledBatchSpec is one whole icmal driven to a settlement: the invoices it carries, the cut
+// the reviewer takes off one of them, and whether the money was released and paid. The icmal
+// covers the month the seed's clock stands in, which is the month its invoices were raised in.
 type settledBatchSpec struct {
-	Period  time.Time
-	Invoice string
-	Amount  string
+	Invoices []settledInvoice
+	Cut      *batchCut
 	// Approve releases the money: the settlement leaves PENDING_APPROVAL for APPROVED.
 	Approve bool
-	// Pay enters the bank's reference against it, which is what marks it PAID.
-	Pay bool
+	// Pay enters the bank's reference against it, which is what marks it PAID. PayAmount is
+	// what the bank paid when it is not the whole payable figure.
+	Pay       bool
+	PayAmount string
+}
+
+// settledInvoice is one invoice of a settled icmal and the claim it bills.
+type settledInvoice struct {
+	Number string
+	Amount string
+	Claim  claimSpec
+}
+
+// batchCut is the reviewer's cut on one invoice of an icmal, with the reason it was taken.
+type batchCut struct {
+	Invoice        string
+	ApprovedAmount string
+	ReasonCode     string
+	ReasonText     string
 }
 
 // ensureSettledBatch drives an icmal all the way to a settlement and, when the spec asks for it,
@@ -622,12 +720,21 @@ type settledBatchSpec struct {
 // handed to the handler kapsora-worker subscribes with, so the settlement in a demo database was
 // opened by the code that opens real ones — with the contract's payment term, the netted
 // recoveries and the due date that follows from the day the icmal was decided.
+//
+//nolint:funlen,gocognit // one icmal from invoice to payment reads better whole
 func (s *seeder) ensureSettledBatch(ctx context.Context, sc *scenario, spec settledBatchSpec) error {
-	invoice, err := s.ensureSubmittedInvoice(ctx, sc, spec.Invoice, spec.Amount, serviceMRI, "1")
-	if err != nil {
-		return err
+	first := spec.Invoices[0].Number
+	ids := make([]uuid.UUID, 0, len(spec.Invoices))
+	numbers := make(map[uuid.UUID]string, len(spec.Invoices))
+	for _, item := range spec.Invoices {
+		invoice, err := s.ensureSubmittedInvoice(ctx, sc, item.Number, item.Amount, item.Claim)
+		if err != nil {
+			return err
+		}
+		ids = append(ids, invoice.ID)
+		numbers[invoice.ID] = item.Number
 	}
-	batch, err := s.ensureBatch(ctx, sc, spec.Period, []uuid.UUID{invoice.ID})
+	batch, err := s.ensureBatch(ctx, sc, monthStart(s.clock.at), ids)
 	if err != nil {
 		return err
 	}
@@ -645,16 +752,22 @@ func (s *seeder) ensureSettledBatch(ctx context.Context, sc *scenario, spec sett
 			if member.Decision != "" {
 				continue
 			}
+			decision := billingapp.ReviewBatchInvoiceInput{Decision: billingdomain.DecisionApprove}
+			if spec.Cut != nil && numbers[member.InvoiceID] == spec.Cut.Invoice {
+				text := spec.Cut.ReasonText
+				decision = billingapp.ReviewBatchInvoiceInput{
+					Decision: billingdomain.DecisionCut, ApprovedAmount: spec.Cut.ApprovedAmount,
+					ReasonCode: spec.Cut.ReasonCode, ReasonText: &text,
+				}
+			}
 			if batch, err = s.biz.billing.ReviewBatchInvoice(ctx, reviewer, batch.Batch.ID,
-				member.InvoiceID, billingapp.ReviewBatchInvoiceInput{
-					Decision: billingdomain.DecisionApprove,
-				}, batch.Batch.RowVersion); err != nil {
-				return fmt.Errorf("approve %s: %w", spec.Invoice, err)
+				member.InvoiceID, decision, batch.Batch.RowVersion); err != nil {
+				return fmt.Errorf("decide %s: %w", numbers[member.InvoiceID], err)
 			}
 		}
 		if batch, err = s.biz.billing.DecideBatch(ctx, reviewer, batch.Batch.ID,
 			batch.Batch.RowVersion); err != nil {
-			return fmt.Errorf("decide the icmal of %s: %w", spec.Invoice, err)
+			return fmt.Errorf("decide the icmal of %s: %w", first, err)
 		}
 	}
 
@@ -664,14 +777,14 @@ func (s *seeder) ensureSettledBatch(ctx context.Context, sc *scenario, spec sett
 		return err
 	}
 	if err := s.biz.billing.HandleBatchDecided(ctx, delivery); err != nil {
-		return fmt.Errorf("open the settlement of %s: %w", spec.Invoice, err)
+		return fmt.Errorf("open the settlement of %s: %w", first, err)
 	}
 	settlement, err := s.settlementOfBatch(ctx, sc, batch.Batch.ID)
 	if err != nil {
 		return err
 	}
 	if !spec.Approve {
-		step("settle", spec.Invoice, settlement.Settlement.Status+", due "+
+		step("settle", first, settlement.Settlement.Status+", due "+
 			settlement.Settlement.DueDate.Format(time.DateOnly))
 		return nil
 	}
@@ -684,25 +797,30 @@ func (s *seeder) ensureSettledBatch(ctx context.Context, sc *scenario, spec sett
 	if settlement.Settlement.Status == billingdomain.SettlementPendingApproval {
 		if settlement, err = s.biz.billing.ApproveSettlement(ctx, approver,
 			settlement.Settlement.ID, settlement.Settlement.RowVersion); err != nil {
-			return fmt.Errorf("approve the settlement of %s: %w", spec.Invoice, err)
+			return fmt.Errorf("approve the settlement of %s: %w", first, err)
 		}
 	}
-	// A payment is only entered against a settlement that is waiting for one, and only when
-	// this spec asks for one. On a second seed run a paid settlement is PAID — or RECONCILED,
-	// because the reconciliation of the same run marked it — and both are states a second
-	// payment would rightly be refused against.
-	if spec.Pay && billingdomain.CanRecordPayment(settlement.Settlement.Status) {
+	// A payment is only entered against a settlement nothing has been paid on yet, and only
+	// when this spec asks for one. On a second seed run a paid settlement is PAID, RECONCILED
+	// or — the short one — PARTIALLY_PAID, and a second payment against any of them would be
+	// money the bank never sent.
+	if spec.Pay && billingdomain.CanRecordPayment(settlement.Settlement.Status) &&
+		demoDecimalEqual(settlement.Settlement.PaidAmount, "0") {
+		amount := settlement.Settlement.PayableAmount
+		if spec.PayAmount != "" {
+			amount = spec.PayAmount
+		}
 		paidAt := day(settlement.Settlement.DueDate)
 		if settlement, err = s.biz.billing.CreatePaymentRecord(ctx, approver,
 			settlement.Settlement.ID, billingapp.CreatePaymentRecordInput{
-				ExternalReference: "EFT-DEMO-" + spec.Invoice,
-				Amount:            settlement.Settlement.PayableAmount,
+				ExternalReference: "EFT-" + first,
+				Amount:            amount,
 				CurrencyCode:      "TRY", PaidAt: paidAt, Source: "MANUAL",
 			}); err != nil {
-			return fmt.Errorf("pay the settlement of %s: %w", spec.Invoice, err)
+			return fmt.Errorf("pay the settlement of %s: %w", first, err)
 		}
 	}
-	step("settle", spec.Invoice, settlement.Settlement.Status+", due "+
+	step("settle", first, settlement.Settlement.Status+", due "+
 		settlement.Settlement.DueDate.Format(time.DateOnly))
 	return nil
 }
@@ -875,8 +993,12 @@ func (s *seeder) storeDemoDocument(ctx context.Context, tenantID, ownerID uuid.U
 // carries the moment it was produced so that two demo documents are never the same bytes — the
 // document store deduplicates on the digest, and two receipts that were one file would be a
 // reimbursement pointing at somebody else's paper.
+//
+// The page has no embedded font, so the line is written in the letters every PDF reader's
+// built-in one has: the Turkish letters of the title are folded to their base letters there and
+// only there. The title the document is stored and listed under keeps them.
 func demoPDF(title string, at time.Time) []byte {
-	text := fmt.Sprintf("%s - %s", title, at.Format(time.RFC3339Nano))
+	text := fmt.Sprintf("%s - %s", pdfFold.Replace(title), at.Format(time.RFC3339Nano))
 	body := "%PDF-1.4\n" +
 		"1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n" +
 		"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n" +
@@ -886,3 +1008,8 @@ func demoPDF(title string, at time.Time) []byte {
 		"trailer<</Root 1 0 R>>\n%%EOF\n"
 	return []byte(body)
 }
+
+var pdfFold = strings.NewReplacer(
+	"ç", "c", "Ç", "C", "ğ", "g", "Ğ", "G", "ı", "i", "İ", "I",
+	"ö", "o", "Ö", "O", "ş", "s", "Ş", "S", "ü", "u", "Ü", "U",
+)

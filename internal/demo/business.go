@@ -115,6 +115,7 @@ type scenario struct {
 	reservation uuid.UUID // reservation.a: keeps the hotel's allotment
 	member      uuid.UUID // member.a: asks for the reimbursement
 	provider    uuid.UUID // provider.a: the clinic desk that raises requests and reports
+	doctor      uuid.UUID // doctor.a: approves the requests and reports the claims lean on
 
 	sponsorOrg  uuid.UUID
 	payerOrg    uuid.UUID
@@ -137,11 +138,16 @@ type scenario struct {
 	enrollment  uuid.UUID
 
 	healthCase uuid.UUID
+
+	// patients are the people the claims are for, by key: Melis and the three of demoPeople.
+	patients map[string]*demoPatient
+	// melis is the dated path of the demo member's own care, which the paid icmal bills.
+	melis melisStory
 }
 
 // seedClock is the seed's own clock. Every service that stamps a date is given it, so the demo
 // world can be dated the way a few weeks of business would be rather than all at one instant:
-// an icmal decided a month ago has a settlement that fell due today, and a settlement paid a
+// an icmal decided 26 days ago has a settlement that falls due in four, and a settlement paid a
 // week ago has a reconciliation run that balanced.
 //
 // It is a field rather than a parameter because the services are built once and the steps move
@@ -298,6 +304,7 @@ func (s *seeder) ensureBusinessScenario(ctx context.Context, tenantID uuid.UUID,
 		reservation: actors["reservation.a"],
 		member:      actors["member.a"],
 		provider:    actors["provider.a"],
+		doctor:      actors["doctor.a"],
 		services:    map[string]uuid.UUID{},
 	}
 	steps := []struct {
@@ -311,6 +318,8 @@ func (s *seeder) ensureBusinessScenario(ctx context.Context, tenantID uuid.UUID,
 		{"contracts", s.ensureDemoContracts},
 		{"program and plan", s.ensureDemoProgram},
 		{"enrollment", s.ensureDemoEnrollment},
+		{"people", s.ensureDemoPatients},
+		{"member visit", s.ensureMelisVisit},
 		{"claims and billing", s.ensureBillingStory},
 		{"reimbursement", s.ensureDemoReimbursement},
 		{"accommodation", s.ensureDemoAccommodation},
@@ -336,12 +345,21 @@ func (s *seeder) ensureWorkQueues(ctx context.Context, sc *scenario) error {
 		workflowapp.PermissionRead)
 	// Each queue names the permission its work takes, so the worklist shows it to the people
 	// who can do that work and to nobody else (migration 000048).
-	queues := []struct{ code, name, domain, permission string }{
-		{"MEDICAL_REVIEW", "Tıbbi değerlendirme", "HEALTH", "health.medical_report.review"},
-		{"FINANCIAL_REVIEW", "Mali değerlendirme", "HEALTH", "claim.financial.review"},
-		{"BATCH_REVIEW", "İcmal incelemesi", "GENERIC", "batch.review"},
-		{"RECONCILIATION_DIFFERENCE", "Mutabakat farkı", "GENERIC", "settlement.read"},
-		{"RESERVATION_REVIEW", "Rezervasyon incelemesi", "ACCOMMODATION", "accommodation.booking.manage"},
+	//
+	// The clocks are days rather than the one day they used to be. A work item's due time is
+	// the database's now plus the queue's clock, so with one day every item the seed raised
+	// was overdue by the second morning of a demo week; four and five days keep the waiting
+	// work on time for the days the world is shown, and the one deliberate overdue item is the
+	// short-paid settlement, which is dated by the payment term and not by a queue.
+	queues := []struct {
+		code, name, domain, permission string
+		sla                            int
+	}{
+		{"MEDICAL_REVIEW", "Tıbbi değerlendirme", "HEALTH", "health.medical_report.review", 4 * 1440},
+		{"FINANCIAL_REVIEW", "Mali değerlendirme", "HEALTH", "claim.financial.review", 5 * 1440},
+		{"BATCH_REVIEW", "İcmal incelemesi", "GENERIC", "batch.review", 4 * 1440},
+		{"RECONCILIATION_DIFFERENCE", "Mutabakat farkı", "GENERIC", "settlement.read", 5 * 1440},
+		{"RESERVATION_REVIEW", "Rezervasyon incelemesi", "ACCOMMODATION", "accommodation.booking.manage", 4 * 1440},
 	}
 	page, err := s.biz.workflows.ListQueues(ctx, rc, workflowapp.QueueFilter{Limit: 200})
 	if err != nil {
@@ -352,18 +370,22 @@ func (s *seeder) ensureWorkQueues(ctx context.Context, sc *scenario) error {
 		if existing, ok := queueByCode(page.Items, q.code); ok {
 			// A queue opened before migration 000048 carries the default permission, which
 			// shows its work to every worklist reader. Give it the one its work takes.
-			if existing.RequiredPermission == q.permission {
+			// The same for a queue opened with the old one-day clock.
+			slaRight := existing.SLAMinutes != nil && *existing.SLAMinutes == q.sla
+			if existing.RequiredPermission == q.permission && slaRight {
 				continue
 			}
-			permission := q.permission
+			permission, sla := q.permission, q.sla
+			slaPtr := &sla
 			if _, err := s.biz.workflows.PatchQueue(ctx, rc, existing.ID,
-				workflowdomain.QueuePatch{RequiredPermission: &permission}, existing.RowVersion); err != nil {
-				return fmt.Errorf("set the permission of queue %s: %w", q.code, err)
+				workflowdomain.QueuePatch{RequiredPermission: &permission, SLAMinutes: &slaPtr},
+				existing.RowVersion); err != nil {
+				return fmt.Errorf("set the permission and clock of queue %s: %w", q.code, err)
 			}
 			repermissioned++
 			continue
 		}
-		sla := 1440
+		sla := q.sla
 		if _, err := s.biz.workflows.CreateQueue(ctx, rc, workflowapp.NewQueueInput{
 			Code: q.code, Name: q.name, DomainCode: q.domain,
 			AssignmentPolicy: "MANUAL", SLAMinutes: &sla,

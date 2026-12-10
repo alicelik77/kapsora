@@ -153,7 +153,7 @@ func TestPanelDemoResumesOwnedPartialInstallation(t *testing.T) {
 	}
 	var startedAt time.Time
 	if err := h.App.QueryRow(ctx, `INSERT INTO platform.panel_demo_installation(singleton, fixture_version, status, started_at)
-		VALUES(true, 1, 'INITIALIZING', clock_timestamp() - interval '2 days') RETURNING started_at`).Scan(&startedAt); err != nil {
+		VALUES(true, $1, 'INITIALIZING', clock_timestamp() - interval '2 days') RETURNING started_at`, panelFixtureVersion).Scan(&startedAt); err != nil {
 		t.Fatal(err)
 	}
 	s := newDemoSeeder(t, h.App)
@@ -189,7 +189,9 @@ func TestPanelDemoResumesOwnedPartialInstallation(t *testing.T) {
 		t.Fatalf("resumed installation status = %s", status)
 	}
 	var oldDayRun bool
-	if err := h.Admin.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM billing.reconciliation_run WHERE period_from = $1::date)`, day(startedAt)).Scan(&oldDayRun); err != nil {
+	// The reconciliation days are counted back from the installation day (a week before it is
+	// the day the demo member's icmal fell due), so a run on that day proves which day was used.
+	if err := h.Admin.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM billing.reconciliation_run WHERE period_from = $1::date)`, day(startedAt).AddDate(0, 0, -7)).Scan(&oldDayRun); err != nil {
 		t.Fatal(err)
 	}
 	if !oldDayRun {

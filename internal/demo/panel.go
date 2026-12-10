@@ -26,7 +26,7 @@ import (
 	"github.com/celikbros/kapsora/internal/platform/objectstore"
 )
 
-const panelFixtureVersion = 1
+const panelFixtureVersion = 2
 
 // PanelOptions controls how the first installation creates demo credentials.
 // DirectLogin creates unrevealed random passwords; the explicit demo login endpoint

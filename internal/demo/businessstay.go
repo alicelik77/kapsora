@@ -133,10 +133,11 @@ func (s *seeder) ensureDemoReconciliation(ctx context.Context, sc *scenario) err
 		return fmt.Errorf("list reconciliation runs: %w", err)
 	}
 	today := day(s.baseNow())
-	// The days the two settlements fall due on. They are worked out the way the settlements
-	// were dated — the contract's thirty days applied to the day each icmal was decided — so a
-	// change to either figure moves both together.
-	days := []time.Time{today.AddDate(0, 0, -7), today}
+	// The days the two paid settlements fell due on: the demo member's icmal, paid in full, and
+	// the one the bank paid short. They are worked out the way the settlements were dated — the
+	// contract's thirty days applied to the day each icmal was decided (37 and 40 days ago) — so
+	// a change to either figure moves both together.
+	days := []time.Time{today.AddDate(0, 0, -7), today.AddDate(0, 0, -10)}
 	s.clock.at = s.baseNow().UTC()
 	for _, when := range days {
 		found := false

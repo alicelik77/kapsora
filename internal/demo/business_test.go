@@ -411,6 +411,148 @@ func assertDemoScenarioStates(t *testing.T, h *dbtest.Harness, s *seeder) { //no
 		t.Errorf("scenario 6: no reconciliation run found a difference")
 	}
 	assertOperatorScreensAreNotEmpty(t, h, s, tenantA)
+	assertCareIsPaidFor(t, h, tenantA)
+}
+
+// assertCareIsPaidFor checks the path every claim of the demo world takes, and the one member's
+// story the guide follows end to end: the desk checked her, the clinic recorded the visit with a
+// diagnosis, the doctor's report was approved, every claim drew on an authorization, so her
+// balances moved, and nothing is billed at a figure the claim was not approved for. Then it looks
+// three days ahead, the length of a demo week's showing, and finds exactly one thing late: the
+// settlement the bank paid short, which is the one deliberate difference.
+//
+//nolint:funlen // one member's story, read in order
+func assertCareIsPaidFor(t *testing.T, h *dbtest.Harness, tenantA uuid.UUID) {
+	t.Helper()
+	ctx, cancel := h.Ctx()
+	defer cancel()
+	count := func(what, sql string, args ...any) int {
+		t.Helper()
+		var out int
+		if err := h.Admin.QueryRow(ctx, sql, args...).Scan(&out); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		return out
+	}
+
+	// Melis is the person the paid icmal's visit was given to.
+	var melis, enrollment uuid.UUID
+	if err := h.Admin.QueryRow(ctx, `
+		SELECT c.person_id, c.enrollment_id
+		  FROM billing.invoice i
+		  JOIN billing.invoice_claim ic ON ic.tenant_id = i.tenant_id AND ic.invoice_id = i.id AND ic.active
+		  JOIN claim.claim c ON c.tenant_id = ic.tenant_id AND c.id = ic.claim_id
+		 WHERE i.tenant_id = $1 AND i.invoice_number = $2`, tenantA, invoicePaid).
+		Scan(&melis, &enrollment); err != nil {
+		t.Fatalf("find the demo member through %s: %v", invoicePaid, err)
+	}
+	// The desk's own question, told apart from the checks a request's gate stores by its key.
+	if n := count("her eligibility check", `
+		SELECT count(*) FROM benefit.eligibility_evaluation
+		 WHERE tenant_id = $1 AND person_id = $2 AND outcome = 'ELIGIBLE'
+		   AND idempotency_key LIKE 'demo-seed:eligibility:%'`, tenantA, melis); n != 1 {
+		t.Errorf("the demo member has %d stored desk eligibility checks, want one", n)
+	}
+	if n := count("her diagnosed visit", `
+		SELECT count(*) FROM health.diagnosis d
+		  JOIN health.encounter e ON e.tenant_id = d.tenant_id AND e.id = d.encounter_id
+		  JOIN health.health_case hc ON hc.tenant_id = e.tenant_id AND hc.id = e.case_id
+		 WHERE d.tenant_id = $1 AND hc.person_id = $2 AND d.diagnosis_type = 'PRIMARY'`,
+		tenantA, melis); n != 1 {
+		t.Errorf("the demo member's case has %d visits with a primary diagnosis, want one", n)
+	}
+	if n := count("her approved report", `
+		SELECT count(*) FROM health.medical_report
+		 WHERE tenant_id = $1 AND person_id = $2 AND status = 'APPROVED'`, tenantA, melis); n != 1 {
+		t.Errorf("the demo member has %d approved physiotherapy reports, want one", n)
+	}
+
+	// Her balances: the visit and six sessions spent, four approved sessions still held.
+	balances := map[string][2]string{}
+	rows, err := h.Admin.Query(ctx, `
+		SELECT d.code, trim_scale(a.reserved_quantity)::text, trim_scale(a.consumed_quantity)::text
+		  FROM benefit.entitlement_account a
+		  JOIN benefit.entitlement_definition d
+		    ON d.tenant_id = a.tenant_id AND d.id = a.entitlement_definition_id
+		 WHERE a.tenant_id = $1 AND a.enrollment_id = $2
+		   AND a.benefit_period @> current_date`, tenantA, enrollment)
+	if err != nil {
+		t.Fatalf("read her balances: %v", err)
+	}
+	for rows.Next() {
+		var code, reserved, consumed string
+		if err := rows.Scan(&code, &reserved, &consumed); err != nil {
+			t.Fatalf("read her balances: %v", err)
+		}
+		balances[code] = [2]string{reserved, consumed}
+	}
+	rows.Close()
+	if got := balances[entitlementPhysio]; got != [2]string{"4", "6"} {
+		t.Errorf("her physiotherapy balance holds %s and has spent %s, want 4 and 6", got[0], got[1])
+	}
+	if got := balances[entitlementMoney]; got[1] != priceGPVisit {
+		t.Errorf("her health budget has spent %s, want the visit's %s", got[1], priceGPVisit)
+	}
+
+	// Every claim drew on an authorization, so every claim moved somebody's balance.
+	if n := count("claims without an authorization", `
+		SELECT count(*) FROM claim.claim WHERE tenant_id = $1 AND authorization_id IS NULL`,
+		tenantA); n != 0 {
+		t.Errorf("%d claims name no authorization; their care cost the member nothing", n)
+	}
+	// And no invoice bills a claim at a figure other than the one its lines were approved for,
+	// except the draft the first scenario exists to refuse. Cuts taken in an icmal review come
+	// later and are the payer's, so they are not part of the comparison.
+	if n := count("invoices that disagree with their claims", `
+		SELECT count(*)
+		  FROM billing.invoice_claim ic
+		  JOIN billing.invoice i ON i.tenant_id = ic.tenant_id AND i.id = ic.invoice_id
+		 WHERE ic.tenant_id = $1 AND ic.active AND i.invoice_number <> $2
+		   AND ic.allocated_amount <> (
+		       SELECT COALESCE(sum(d.approved_amount), 0)
+		         FROM claim.claim c
+		         JOIN claim.claim_version v
+		           ON v.tenant_id = c.tenant_id AND v.claim_id = c.id AND v.version_no = c.current_version_no
+		         JOIN claim.claim_line l ON l.tenant_id = v.tenant_id AND l.version_id = v.id
+		         JOIN LATERAL (
+		             SELECT ld.approved_amount FROM claim.line_decision ld
+		              WHERE ld.tenant_id = l.tenant_id AND ld.line_id = l.id
+		              ORDER BY ld.decided_at DESC, ld.id DESC LIMIT 1) d ON true
+		        WHERE c.tenant_id = ic.tenant_id AND c.id = ic.claim_id)`,
+		tenantA, invoiceMismatched); n != 0 {
+		t.Errorf("%d invoices bill a claim at a figure it was not approved for", n)
+	}
+
+	// Three days on, nothing waiting is late but the one settlement the bank paid short.
+	if n := count("work that will be late", `
+		SELECT count(*) FROM workflow.work_item
+		 WHERE tenant_id = $1 AND status IN ('OPEN','CLAIMED','ESCALATED')
+		   AND due_at < now() + interval '3 days'`, tenantA); n != 0 {
+		t.Errorf("%d work items fall due within three days of the seed; the demo week would open on late work", n)
+	}
+	var late []string
+	lateRows, err := h.Admin.Query(ctx, `
+		SELECT i.invoice_number
+		  FROM billing.settlement s
+		  JOIN billing.batch_invoice bi ON bi.tenant_id = s.tenant_id AND bi.batch_id = s.batch_id AND bi.active
+		  JOIN billing.invoice i ON i.tenant_id = bi.tenant_id AND i.id = bi.invoice_id
+		 WHERE s.tenant_id = $1 AND s.status NOT IN ('PAID','RECONCILED','CANCELLED')
+		   AND s.due_date < current_date + 3
+		 ORDER BY 1`, tenantA)
+	if err != nil {
+		t.Fatalf("read the late settlements: %v", err)
+	}
+	for lateRows.Next() {
+		var number string
+		if err := lateRows.Scan(&number); err != nil {
+			t.Fatalf("read the late settlements: %v", err)
+		}
+		late = append(late, number)
+	}
+	lateRows.Close()
+	if len(late) != 1 || late[0] != invoiceShortPaid {
+		t.Errorf("settlements late three days on: %v, want only the short-paid %s", late, invoiceShortPaid)
+	}
 }
 
 // assertOperatorScreensAreNotEmpty walks the two reads the guide opens its first and its last
@@ -498,6 +640,9 @@ func demoRowCounts(t *testing.T, h *dbtest.Harness) map[string]int {
 		"health.health_case", "service.service_request",
 		"health.medical_report", "health.medical_report_service", "document.link",
 		"workflow.work_item",
+		"service.authorization", "service.authorization_item",
+		"benefit.entitlement_reservation",
+		"health.encounter", "health.diagnosis",
 	}
 	out := make(map[string]int, len(tables))
 	for _, table := range tables {
