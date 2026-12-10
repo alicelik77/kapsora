@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"path/filepath"
@@ -21,7 +22,7 @@ func TestClamdUnixStreamAndLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	commands := make(chan string, 4)
 	go func() {
 		for {
@@ -30,7 +31,10 @@ func TestClamdUnixStreamAndLimit(t *testing.T) {
 				return
 			}
 			go func() {
-				defer conn.Close()
+				defer func() { _ = conn.Close() }()
+				// A failed reply write is observed by the client under test as a
+				// scan or ping error, so the fake server itself only stops.
+				reply := func(s string) { _, _ = io.WriteString(conn, s) }
 				r := bufio.NewReader(conn)
 				command, err := r.ReadString(0)
 				if err != nil {
@@ -39,9 +43,9 @@ func TestClamdUnixStreamAndLimit(t *testing.T) {
 				commands <- command
 				switch command {
 				case "zVERSION\x00":
-					io.WriteString(conn, "ClamAV 1/123/date\x00")
+					reply("ClamAV 1/123/date\x00")
 				case "zPING\x00":
-					io.WriteString(conn, "PONG\x00")
+					reply("PONG\x00")
 				case "zINSTREAM\x00":
 					var body bytes.Buffer
 					for {
@@ -53,12 +57,14 @@ func TestClamdUnixStreamAndLimit(t *testing.T) {
 						if n == 0 {
 							break
 						}
-						io.CopyN(&body, r, int64(n))
+						if _, err := io.CopyN(&body, r, int64(n)); err != nil {
+							return
+						}
 					}
 					if body.String() == "EICAR" {
-						io.WriteString(conn, "stream: Eicar-Test-Signature FOUND\x00")
+						reply("stream: Eicar-Test-Signature FOUND\x00")
 					} else {
-						io.WriteString(conn, "stream: OK\x00")
+						reply("stream: OK\x00")
 					}
 				}
 			}()
@@ -76,7 +82,7 @@ func TestClamdUnixStreamAndLimit(t *testing.T) {
 		t.Fatalf("%+v %v", result, err)
 	}
 	result, err = c.Scan(context.Background(), strings.NewReader("sixsix"))
-	if err != ErrTooLarge || result.Outcome != OutcomeError {
+	if !errors.Is(err, ErrTooLarge) || result.Outcome != OutcomeError {
 		t.Fatalf("%+v %v", result, err)
 	}
 }

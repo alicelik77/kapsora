@@ -289,7 +289,7 @@ func (l *Local) put(ctx context.Context, bucket, key string, body io.Reader, siz
 	}
 	committed = true
 	l.state.used += written
-	return syncDirectory(filepath.Join(l.root.Name(), bucket))
+	return syncDirectory(l.root, bucket)
 }
 
 func (l *Local) existsLocked(name string) (bool, error) {
@@ -378,10 +378,10 @@ func (l *Local) move(ctx context.Context, srcBucket, srcKey, dstBucket, dstKey s
 	if err := l.root.Rename(src, dst); err != nil {
 		return err
 	}
-	if err := syncDirectory(filepath.Join(l.root.Name(), srcBucket)); err != nil {
+	if err := syncDirectory(l.root, srcBucket); err != nil {
 		return err
 	}
-	return syncDirectory(filepath.Join(l.root.Name(), dstBucket))
+	return syncDirectory(l.root, dstBucket)
 }
 
 func (l *Local) Delete(ctx context.Context, bucket, key string) error {
@@ -414,7 +414,7 @@ func (l *Local) Remove(ctx context.Context, bucket, key string) error {
 		return err
 	}
 	l.state.used -= info.Size()
-	return syncDirectory(filepath.Join(l.root.Name(), bucket))
+	return syncDirectory(l.root, bucket)
 }
 func (l *Local) Exists(ctx context.Context, bucket, key string) (bool, error) {
 	name, err := localName(bucket, key)

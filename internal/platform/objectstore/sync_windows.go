@@ -1,4 +1,6 @@
 package objectstore
 
+import "os"
+
 // Windows does not support syncing directory handles through os.File.Sync.
-func syncDirectory(string) error { return nil }
+func syncDirectory(*os.Root, string) error { return nil }

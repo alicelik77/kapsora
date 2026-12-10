@@ -1,12 +1,19 @@
 package objectstore
 
-import "os"
+import (
+	"errors"
+	"os"
+)
 
-func syncDirectory(path string) error {
-	d, err := os.Open(path)
+// syncDirectory makes a completed rename or removal in one bucket durable. The
+// bucket directory is opened through the store's os.Root, so the name cannot
+// resolve outside the storage root. A failed Close after a successful fsync is
+// still an error: the durability of the directory entry is then unknown.
+func syncDirectory(root *os.Root, bucket string) error {
+	d, err := root.Open(bucket)
 	if err != nil {
 		return err
 	}
-	defer d.Close()
-	return d.Sync()
+	syncErr := d.Sync()
+	return errors.Join(syncErr, d.Close())
 }

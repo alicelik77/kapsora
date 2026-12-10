@@ -9,8 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/celikbros/kapsora/internal/platform/dbtest"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/celikbros/kapsora/internal/platform/dbtest"
 )
 
 // TestLocalObservationFixture is an opt-in, private dbtest lock rehearsal for
@@ -71,7 +72,7 @@ func TestLocalObservationFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer noinheritConn.Close(context.Background())
+	defer func() { _ = noinheritConn.Close(context.Background()) }()
 	var member, usage bool
 	if err := noinheritConn.QueryRow(ctx, `SELECT pg_has_role(current_user,'pg_read_all_stats','MEMBER'), pg_has_role(current_user,'pg_read_all_stats','USAGE')`).Scan(&member, &usage); err != nil {
 		t.Fatal(err)
@@ -83,7 +84,7 @@ func TestLocalObservationFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer bypassConn.Close(context.Background())
+	defer func() { _ = bypassConn.Close(context.Background()) }()
 	var bypass, statsUsage bool
 	if err := bypassConn.QueryRow(ctx, `SELECT rolbypassrls, pg_has_role(current_user,'pg_read_all_stats','USAGE') FROM pg_roles WHERE rolname=current_user`).Scan(&bypass, &statsUsage); err != nil {
 		t.Fatal(err)
@@ -95,22 +96,22 @@ func TestLocalObservationFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer currentHolder.Close(context.Background())
+	defer func() { _ = currentHolder.Close(context.Background()) }()
 	currentWaiter, err := pgx.Connect(ctx, current.AdminURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer currentWaiter.Close(context.Background())
+	defer func() { _ = currentWaiter.Close(context.Background()) }()
 	otherHolder, err := pgx.Connect(ctx, other.AdminURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer otherHolder.Close(context.Background())
+	defer func() { _ = otherHolder.Close(context.Background()) }()
 	otherWaiter, err := pgx.Connect(ctx, other.AdminURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer otherWaiter.Close(context.Background())
+	defer func() { _ = otherWaiter.Close(context.Background()) }()
 	const lockKey int64 = 427050305
 	if _, err := currentHolder.Exec(ctx, `SELECT pg_advisory_lock($1)`, lockKey); err != nil {
 		t.Fatal(err)
@@ -168,9 +169,14 @@ func TestLocalObservationFixture(t *testing.T) {
 	if err := os.WriteFile(manifest, bytes, 0600); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Remove(manifest)
-	defer os.Remove(release)
-	defer os.Remove(stop)
+	// The manifest holds private connection URLs: a failed removal must be visible.
+	defer func() {
+		for _, path := range []string{stop, release, manifest} {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				t.Errorf("could not remove private observation marker: %v", err)
+			}
+		}
+	}()
 	t.Log("private observation fixture ready; temporary manifest in test-results/load")
 	timer := time.NewTimer(75 * time.Second)
 	defer timer.Stop()
