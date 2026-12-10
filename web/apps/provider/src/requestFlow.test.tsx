@@ -26,6 +26,8 @@ async function mount(path = '/') {
   await user.type(await screen.findByLabelText(/Kullanıcı adı/), 'provider.a');
   await user.type(screen.getByLabelText(/^Parola/), 'demo parola 2026 kapsora');
   await user.click(screen.getByRole('button', { name: 'Giriş yap' }));
+  const skipTour = screen.queryByRole('button', { name: 'Turu atla' });
+  if (skipTour) await user.click(skipTour);
   return { user, services, history };
 }
 

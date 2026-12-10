@@ -17,6 +17,7 @@ import {
   useMinWidth,
 } from '@kapsora/ui';
 import { useState } from 'react';
+import { directoryContextKey } from '../api';
 import { useAccessLog } from '../claims/queries';
 import { problemOf } from '../problems';
 import { useActorLabel } from '../worklist/queries';
@@ -26,10 +27,8 @@ const PAGE_SIZE = 50;
 /** Tenant-wide health data access events for staff with audit.read. */
 export function SecurityPage() {
   const { t } = useTranslation();
-  const tenantId = useSession((s) => s.activeTenant?.tenant.id ?? null);
-  const actorId = useSession((s) => s.session?.actorId ?? null);
   const canAudit = useSession((s) => s.activeTenant?.permissions.includes('audit.read') ?? false);
-  const contextKey = `${tenantId ?? ''}:${actorId ?? ''}:${canAudit}`;
+  const contextKey = useSession(directoryContextKey);
 
   return (
     <section data-testid="health-access-log-page">

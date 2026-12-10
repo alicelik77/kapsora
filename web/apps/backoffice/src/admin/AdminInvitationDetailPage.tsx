@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import { directoryContextKey, useOps } from '../api';
 import { problemOf } from '../problems';
 import { useTenantInvitation } from './queries';
+import { memberInvitationCopy } from './memberInvitationCopy';
 
 interface CancelCommand {
   context: string;
@@ -29,8 +30,14 @@ interface CancelCommand {
 }
 
 export function AdminInvitationDetailPage() {
-  const { t } = useTranslation();
   const { invitationId } = useParams({ from: '/app/admin/invitations/$invitationId' });
+  const context = useSession(directoryContextKey);
+  return <AdminInvitationDetail key={`${context}:${invitationId}`} invitationId={invitationId} />;
+}
+
+function AdminInvitationDetail({ invitationId }: { invitationId: string }) {
+  const { t } = useTranslation();
+  const copy = memberInvitationCopy(useTranslation().i18n.language);
   const query = useTenantInvitation(invitationId);
   const ops = useOps();
   const store = useSessionStore();
@@ -45,6 +52,7 @@ export function AdminInvitationDetailPage() {
   const [uncertain, setUncertain] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [problem, setProblem] = useState<ReturnType<typeof problemOf> | null>(null);
+  const [proof, setProof] = useState<{ code: string; expiresAt: string } | null>(null);
   const mounted = useRef(true);
   const inFlight = useRef(false);
   const revision = useRef(0);
@@ -57,6 +65,7 @@ export function AdminInvitationDetailPage() {
       if (next !== previous) {
         revision.current += 1;
         previous = next;
+        setProof(null);
       }
     });
     return () => {
@@ -64,6 +73,51 @@ export function AdminInvitationDetailPage() {
       unsubscribe();
     };
   }, [store]);
+
+  async function handoff() {
+    const state = store.getState();
+    const context = directoryContextKey(state);
+    if (!query.data?.etag || !state.activeTenant) return;
+    const tenantId = state.activeTenant.tenant.id;
+    const etag = query.data.etag;
+    const key = randomId();
+    setProof(null);
+    setProblem(null);
+    setBusy(true);
+    try {
+      const result = await stepUp.run(() => {
+        if (!mounted.current || directoryContextKey(store.getState()) !== context)
+          throw new Error('Context changed');
+        return ops.admin.handoffInvitation(tenantId, invitationId, etag, key);
+      });
+      if (!result || !mounted.current || directoryContextKey(store.getState()) !== context) return;
+      setProof({ code: result.data.code, expiresAt: result.data.expiresAt });
+      void queryClient.invalidateQueries({
+        queryKey: ['admin-invitations', context, 'detail', invitationId],
+      });
+    } catch (error) {
+      if (mounted.current && directoryContextKey(store.getState()) === context)
+        setProblem(problemOf(error));
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  async function copyProof() {
+    if (!proof) return;
+    try {
+      await navigator.clipboard.writeText(proof.code);
+    } catch {
+      if (!mounted.current) return;
+      setProblem({
+        type: 'about:blank',
+        code: 'CLIPBOARD_UNAVAILABLE',
+        title: copy.copyFailed,
+        status: 0,
+        traceId: '',
+      });
+    }
+  }
 
   const current = (snapshot: CancelCommand) => {
     const state = store.getState();
@@ -214,6 +268,31 @@ export function AdminInvitationDetailPage() {
           </dl>
           {canManage && invitation.status === 'PENDING' && (
             <div className="mt-6">
+              {(invitation.deliveryStatus === 'READY_FOR_HANDOFF' ||
+                invitation.deliveryStatus === 'MANUAL_HANDOFF') && (
+                <div className="mb-4 grid gap-2 rounded-lg border p-4 text-sm">
+                  <p>{copy.handoffNotice}</p>
+                  <Button variant="secondary" onClick={() => void handoff()} loading={busy}>
+                    {copy.reveal}
+                  </Button>
+                  {proof && (
+                    <div role="status" className="grid gap-2">
+                      <code className="break-all" data-testid="invitation-manual-proof">
+                        {proof.code}
+                      </code>
+                      <p>
+                        {copy.expires} {formatDateTime(proof.expiresAt)}. {copy.proofNotice}
+                      </p>
+                      <Button variant="secondary" onClick={() => void copyProof()}>
+                        {copy.copy}
+                      </Button>
+                      <Button variant="secondary" onClick={() => setProof(null)}>
+                        {copy.clear}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
               <Button variant="danger" onClick={() => setOpen(true)}>
                 {t('adminInvitations.cancel')}
               </Button>
@@ -272,7 +351,7 @@ export function AdminInvitationDetailPage() {
           </Dialog>
           <StepUpDialog
             open={stepUp.required}
-            action={t('adminInvitations.cancel')}
+            action={open ? t('adminInvitations.cancel') : copy.handoff}
             busy={stepUp.busy}
             problem={stepUp.error}
             onConfirm={(password) => void stepUp.confirm(password)}

@@ -1,5 +1,5 @@
-import type { BatchDecision, BatchInvoice } from '@kapsora/api-client';
-import { usePermission } from '@kapsora/auth';
+import type { BatchDecision, BatchInvoice, ReviewBatchInvoice } from '@kapsora/api-client';
+import { usePermission, useSession } from '@kapsora/auth';
 import { formatDate, formatDateTime, formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
@@ -23,9 +23,10 @@ import {
   useMinWidth,
   useToast,
 } from '@kapsora/ui';
-import { Link, useParams } from '@tanstack/react-router';
-import { useState, type FormEvent } from 'react';
+import { Link, useParams, useRouter, useRouterState } from '@tanstack/react-router';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 
+import { directoryContextKey, useServices } from '../api';
 import { problemOf } from '../problems';
 import { BillingNav } from './BillingNav';
 import {
@@ -36,6 +37,7 @@ import {
   useReviewBatchInvoice,
 } from './queries';
 import { batchTone, decisionTone, invoiceTone } from './status';
+import { billingWorkflowCopy } from './workflowCopy';
 
 const CUT_REASONS = [
   'TARIFF_EXCEEDED',
@@ -52,16 +54,146 @@ const CUT_REASONS = [
  */
 export function BatchReviewPage() {
   const { batchId } = useParams({ from: '/app/billing/batches/$batchId' });
-  const { t } = useTranslation();
+  const context = useSession(directoryContextKey);
+  const href = useRouterState({ select: (s) => s.location.href });
+  return (
+    <BatchReviewContent
+      key={JSON.stringify([context, batchId, href])}
+      batchId={batchId}
+      context={context}
+      href={href}
+    />
+  );
+}
+
+function BatchReviewContent({
+  batchId,
+  context,
+  href,
+}: {
+  batchId: string;
+  context: string;
+  href: string;
+}) {
+  const { t, i18n } = useTranslation();
+  const copy = billingWorkflowCopy(i18n.resolvedLanguage ?? i18n.language);
+  const services = useServices();
+  const router = useRouter();
   const toast = useToast();
   const wide = useMinWidth(768);
   const canReview = usePermission('batch.review');
   const batch = useBatch(batchId);
   const summary = useBatchSummary(batchId);
   const decide = useDecideBatch(batchId);
+  const review = useReviewBatchInvoice(batchId);
   const record = batch.data?.data ?? null;
   const etag = batch.data?.etag ?? '';
   const [open, setOpen] = useState<string | null>(null);
+  const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [pendingOnly, setPendingOnly] = useState(false);
+  const [editorDirty, setEditorDirty] = useState(false);
+  const [savedDecision, setSavedDecision] = useState(false);
+  const nextInvoiceRef = useRef<HTMLButtonElement>(null);
+  const savedDecisionRef = useRef<HTMLParagraphElement>(null);
+  const openRef = useRef<string | null>(null);
+  const locked = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const current = useRef({ canReview, record, etag });
+  useLayoutEffect(() => {
+    current.current = { canReview, record, etag };
+  });
+  const stillHere = () =>
+    alive.current &&
+    directoryContextKey(services.store.getState()) === context &&
+    router.state.location.href === href;
+
+  useEffect(() => {
+    if (savedDecision && !open && !review.isPending) {
+      const target = nextInvoiceRef.current ?? savedDecisionRef.current;
+      target?.focus();
+    }
+  }, [open, review.isPending, savedDecision]);
+
+  function choose(invoiceId: string) {
+    if (locked.current || !current.current.canReview || !stillHere() || editorDirty) return;
+    setSavedDecision(false);
+    openRef.current = openRef.current === invoiceId ? null : invoiceId;
+    setOpen(openRef.current);
+    setEditorDirty(false);
+    review.reset();
+  }
+
+  function close(invoiceId: string) {
+    if (locked.current || openRef.current !== invoiceId || !stillHere()) return;
+    openRef.current = null;
+    setOpen(null);
+    setEditorDirty(false);
+    review.reset();
+  }
+
+  async function save(invoiceId: string, baseEtag: string, body: ReviewBatchInvoice) {
+    const now = current.current;
+    if (
+      locked.current ||
+      !stillHere() ||
+      !now.canReview ||
+      !now.record ||
+      (now.record.status !== 'SUBMITTED' && now.record.status !== 'UNDER_REVIEW') ||
+      !now.record.invoices.some((invoice) => invoice.invoiceId === invoiceId) ||
+      openRef.current !== invoiceId ||
+      !baseEtag ||
+      now.etag !== baseEtag
+    )
+      return;
+    locked.current = true;
+    setSavedDecision(false);
+    try {
+      await review.mutateAsync({ invoiceId, etag: baseEtag, body });
+      if (stillHere() && openRef.current === invoiceId && current.current.canReview) {
+        setSavedDecision(true);
+        openRef.current = null;
+        setOpen(null);
+        setEditorDirty(false);
+        toast.notify({ tone: 'success', title: t('billing.office.decisionSaved') });
+      }
+    } catch {
+      // The mutation error remains in the form for an explicit retry.
+    } finally {
+      locked.current = false;
+    }
+  }
+
+  async function finalize() {
+    const now = current.current;
+    if (
+      locked.current ||
+      !stillHere() ||
+      openRef.current ||
+      !now.canReview ||
+      !now.record ||
+      !now.etag ||
+      (now.record.status !== 'SUBMITTED' && now.record.status !== 'UNDER_REVIEW') ||
+      now.record.invoices.some((invoice) => !invoice.decision)
+    )
+      return;
+    locked.current = true;
+    try {
+      await decide.mutateAsync(now.etag);
+      if (stillHere() && current.current.canReview) {
+        toast.notify({ tone: 'success', title: t('billing.office.batchDecided') });
+      }
+    } catch {
+      // The server's decision problem remains visible below.
+    } finally {
+      locked.current = false;
+    }
+  }
 
   if (batch.isPending) return <Spinner />;
   if (batch.isError) return <ProblemAlert problem={problemOf(batch.error)} />;
@@ -70,6 +202,18 @@ export function BatchReviewPage() {
     canReview && (record.status === 'SUBMITTED' || record.status === 'UNDER_REVIEW');
   const pending = record.invoices.filter((i) => !i.decision).length;
   const opened = open ? record.invoices.find((i) => i.invoiceId === open) : undefined;
+  const lookup = invoiceSearch.trim().toLocaleLowerCase(i18n.language);
+  const visibleInvoices = record.invoices.filter(
+    (invoice) =>
+      (!pendingOnly || !invoice.decision) &&
+      (!lookup || invoice.invoiceNumber.toLocaleLowerCase(i18n.language).includes(lookup)),
+  );
+
+  function openNextInvoice() {
+    if (!reviewable || openRef.current || editorDirty || locked.current || !stillHere()) return;
+    const next = record?.invoices.find((invoice) => !invoice.decision);
+    if (next) choose(next.invoiceId);
+  }
 
   return (
     <div className="grid gap-4">
@@ -91,9 +235,55 @@ export function BatchReviewPage() {
           </Badge>
         }
       />
+      <p className="text-fg-muted break-words text-sm" data-testid="batch-payer">
+        <span className="font-medium">{t('billing.provider.batchPayerLabel')}: </span>
+        {record.payerOrganizationId
+          ? record.payerName?.trim() ||
+            `${t('billing.provider.batchPayerUnknown')} (${record.payerOrganizationId})`
+          : t('billing.provider.batchPayerUnnamed')}
+      </p>
       <BillingNav />
 
+      <Card className="min-w-0" data-testid="batch-workflow-guidance">
+        <h2 className="text-base font-semibold">{copy.nextStep}</h2>
+        <p className="mt-1 text-sm">
+          {reviewable
+            ? pending > 0
+              ? copy.pending(pending, record.invoices.length)
+              : copy.ready
+            : record.status === 'SUBMITTED' || record.status === 'UNDER_REVIEW'
+              ? pending > 0
+                ? copy.readOnlyPending(pending, record.invoices.length)
+                : copy.readOnlyComplete
+              : copy.complete}
+        </p>
+        {reviewable && pending > 0 ? (
+          <Button
+            ref={nextInvoiceRef}
+            size="sm"
+            className="mt-3"
+            onClick={openNextInvoice}
+            disabled={Boolean(open) || review.isPending || decide.isPending}
+            data-testid="next-invoice"
+          >
+            {copy.nextInvoice}
+          </Button>
+        ) : null}
+        {reviewable && open ? <p className="text-fg-muted mt-2 text-xs">{copy.formOpen}</p> : null}
+      </Card>
+
       <Card className="min-w-0">
+        {savedDecision ? (
+          <p
+            ref={savedDecisionRef}
+            role="status"
+            tabIndex={-1}
+            data-tour="decision-saved"
+            className="text-success text-sm"
+          >
+            {t('billing.office.decisionSaved')}
+          </p>
+        ) : null}
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <h2 className="text-base font-semibold">{t('billing.office.invoices')}</h2>
           {reviewable ? (
@@ -105,9 +295,48 @@ export function BatchReviewPage() {
         {canReview ? (
           <p className="text-fg-muted mt-1 text-sm">{t('billing.office.decideHint')}</p>
         ) : null}
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <FormField label={copy.invoiceSearch} className="min-w-56 flex-1 gap-2">
+            <Input
+              value={invoiceSearch}
+              onChange={(event) => setInvoiceSearch(event.target.value)}
+              placeholder={copy.invoiceSearchPlaceholder}
+              data-testid="invoice-search"
+              autoComplete="off"
+            />
+          </FormField>
+          <label className="text-fg-muted flex min-h-10 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={pendingOnly}
+              onChange={(event) => setPendingOnly(event.target.checked)}
+              data-testid="pending-filter"
+            />
+            {copy.pendingOnly}
+          </label>
+        </div>
+        <p className="text-fg-muted mt-2 text-xs" data-testid="invoice-filter-count">
+          {copy.shown(visibleInvoices.length, record.invoices.length)}
+        </p>
+        {visibleInvoices.length === 0 ? (
+          <div className="mt-3 text-sm" data-testid="invoice-no-results">
+            <p className="text-fg-muted">{copy.noMatches}</p>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="mt-2"
+              onClick={() => {
+                setInvoiceSearch('');
+                setPendingOnly(false);
+              }}
+            >
+              {copy.clearFilters}
+            </Button>
+          </div>
+        ) : null}
         {!wide ? (
           <ul className="mt-3 grid gap-2" data-testid="review-table">
-            {record.invoices.map((inv) => (
+            {visibleInvoices.map((inv) => (
               <li
                 key={inv.id}
                 className="bg-surface-raised border-line rounded-lg border p-3"
@@ -146,7 +375,9 @@ export function BatchReviewPage() {
                     <Button
                       size="sm"
                       variant="secondary"
-                      onClick={() => setOpen(open === inv.invoiceId ? null : inv.invoiceId)}
+                      onClick={() => choose(inv.invoiceId)}
+                      data-tour={!inv.decision ? 'invoice-decide' : undefined}
+                      disabled={review.isPending || decide.isPending || editorDirty}
                       aria-expanded={open === inv.invoiceId}
                     >
                       {t('billing.office.decide')}
@@ -172,7 +403,7 @@ export function BatchReviewPage() {
                 </TR>
               </THead>
               <TBody>
-                {record.invoices.map((inv) => (
+                {visibleInvoices.map((inv) => (
                   <TR key={inv.id} data-testid="review-row">
                     <TD className="font-mono text-xs">
                       {inv.invoiceNumber}
@@ -214,7 +445,9 @@ export function BatchReviewPage() {
                         <Button
                           size="sm"
                           variant="secondary"
-                          onClick={() => setOpen(open === inv.invoiceId ? null : inv.invoiceId)}
+                          onClick={() => choose(inv.invoiceId)}
+                          data-tour={!inv.decision ? 'invoice-decide' : undefined}
+                          disabled={review.isPending || decide.isPending || editorDirty}
                           aria-expanded={open === inv.invoiceId}
                         >
                           {t('billing.office.decide')}
@@ -230,19 +463,39 @@ export function BatchReviewPage() {
         {reviewable && opened ? (
           <DecisionForm
             key={opened.invoiceId}
-            batchId={batchId}
             etag={etag}
             invoice={opened}
             canReview={canReview}
-            onDone={() => setOpen(null)}
+            pending={review.isPending}
+            error={review.isError ? review.error : null}
+            onSave={save}
+            onDone={() => close(opened.invoiceId)}
+            onDirtyChange={setEditorDirty}
           />
         ) : null}
       </Card>
 
       <Card>
-        <h2 className="text-base font-semibold">{t('billing.office.totalsLine')}</h2>
+        <h2
+          className="text-base font-semibold"
+          data-tour={summary.data && !summary.isFetching ? 'batch-totals' : undefined}
+        >
+          {t('billing.office.totalsLine')}
+        </h2>
         <p className="text-fg-muted mt-1 text-xs">{t('billing.totals.arithmetic')}</p>
-        {summary.data ? (
+        {summary.isError ? (
+          <div className="mt-3">
+            <ProblemAlert problem={problemOf(summary.error)} />
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => void summary.refetch()}
+            >
+              {t('billing.office.summaryRetry')}
+            </Button>
+          </div>
+        ) : summary.data && !summary.isFetching ? (
           <div className="mt-3 grid gap-4 md:grid-cols-2" data-testid="batch-totals">
             <dl className="max-w-sm grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
               <dt className="text-fg-muted">{t('billing.totals.submitted')}</dt>
@@ -354,7 +607,12 @@ export function BatchReviewPage() {
         <Card>
           {/* The mark sits beside the heading, not inside it: it is not part of the name. */}
           <div className="flex items-baseline gap-1.5">
-            <h2 className="text-base font-semibold">{t('billing.office.decideBatch')}</h2>
+            <h2
+              className="text-base font-semibold"
+              data-tour={pending > 0 || open ? 'batch-finalize' : undefined}
+            >
+              {t('billing.office.decideBatch')}
+            </h2>
             <HelpHint term="dortGoz" />
           </div>
           <p className="text-fg-muted mt-1 text-sm">{t('billing.office.decideBatchHint')}</p>
@@ -362,18 +620,16 @@ export function BatchReviewPage() {
             problem={decide.isError ? problemOf(decide.error) : null}
             className="mt-3"
           />
-          {pending === 0 ? (
+          {pending === 0 && open ? (
+            <p className="text-fg-muted mt-3 text-sm">{t('billing.office.closeDecisionFirst')}</p>
+          ) : null}
+          {pending === 0 && !open ? (
             <div className="mt-3">
               <Button
-                onClick={() => {
-                  if (!canReview || !reviewable || pending !== 0) return;
-                  decide.mutate(etag, {
-                    onSuccess: () =>
-                      toast.notify({ tone: 'success', title: t('billing.office.batchDecided') }),
-                  });
-                }}
-                loading={decide.isPending}
+                onClick={() => void finalize()}
+                loading={decide.isPending || review.isPending}
                 data-testid="decide-batch"
+                data-tour="batch-finalize"
               >
                 {t('billing.office.decideBatch')}
               </Button>
@@ -413,75 +669,116 @@ function DecisionTotal({
 
 /** One decision for one invoice; the server checks the amount and the reason. */
 function DecisionForm({
-  batchId,
   etag,
   invoice,
   canReview,
+  pending,
+  error,
+  onSave,
   onDone,
+  onDirtyChange,
 }: {
-  batchId: string;
   etag: string;
   invoice: BatchInvoice;
   canReview: boolean;
+  pending: boolean;
+  error: unknown;
+  onSave: (invoiceId: string, etag: string, body: ReviewBatchInvoice) => void;
   onDone: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
-  const { t } = useTranslation();
-  const toast = useToast();
-  const review = useReviewBatchInvoice(batchId);
-  const [decision, setDecision] = useState<BatchDecision>(invoice.decision ?? 'APPROVE');
-  const [approvedAmount, setApprovedAmount] = useState(
-    invoice.decision === 'CUT' ? (invoice.approvedAmount ?? '') : '',
-  );
-  const [reasonCode, setReasonCode] = useState(invoice.reasonCode ?? '');
-  const [reasonText, setReasonText] = useState(invoice.reasonText ?? '');
+  const { t, i18n } = useTranslation();
+  const copy = billingWorkflowCopy(i18n.resolvedLanguage ?? i18n.language);
+  const formRef = useRef<HTMLFormElement>(null);
+  const decisionRef = useRef<HTMLSelectElement>(null);
+  const initial = (version: string) => {
+    const values = {
+      decision: (invoice.decision ?? '') as BatchDecision | '',
+      approvedAmount: invoice.decision === 'CUT' ? (invoice.approvedAmount ?? '') : '',
+      reasonCode: invoice.reasonCode ?? '',
+      reasonText: invoice.reasonText ?? '',
+    };
+    return { baseEtag: version, ...values, base: values };
+  };
+  const [storedDraft, setDraft] = useState(() => initial(etag));
+  const [showNote, setShowNote] = useState(Boolean(invoice.reasonText?.trim()));
+  const [noteTouched, setNoteTouched] = useState(false);
+  const dirty =
+    storedDraft.decision !== storedDraft.base.decision ||
+    storedDraft.approvedAmount !== storedDraft.base.approvedAmount ||
+    storedDraft.reasonCode !== storedDraft.base.reasonCode ||
+    storedDraft.reasonText !== storedDraft.base.reasonText;
+  const draft = storedDraft.baseEtag !== etag && !dirty && !pending ? initial(etag) : storedDraft;
+  const outdated = draft.baseEtag !== etag;
+  const noteVisible = noteTouched ? showNote : Boolean(draft.reasonText.trim());
+
+  useEffect(() => {
+    onDirtyChange(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    formRef.current?.scrollIntoView?.({ block: 'start' });
+    decisionRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  function edit(change: Partial<typeof draft>) {
+    setDraft({ ...draft, ...change });
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (!canReview) return;
-    review.mutate(
-      {
-        invoiceId: invoice.invoiceId,
-        etag,
-        body: {
-          decision,
-          ...(decision === 'CUT' ? { approvedAmount: approvedAmount.trim() } : {}),
-          ...(decision !== 'APPROVE' ? { reasonCode: reasonCode.trim() } : {}),
-          ...(reasonText.trim() ? { reasonText: reasonText.trim() } : {}),
-        },
-      },
-      {
-        onSuccess: () => {
-          toast.notify({ tone: 'success', title: t('billing.office.decisionSaved') });
-          onDone();
-        },
-      },
-    );
+    if (!canReview || pending || !draft.decision || outdated) return;
+    onSave(invoice.invoiceId, draft.baseEtag, {
+      decision: draft.decision,
+      ...(draft.decision === 'CUT' ? { approvedAmount: draft.approvedAmount.trim() } : {}),
+      ...(draft.decision !== 'APPROVE' ? { reasonCode: draft.reasonCode.trim() } : {}),
+      ...(draft.reasonText.trim() ? { reasonText: draft.reasonText.trim() } : {}),
+    });
   }
 
   return (
     <form
+      ref={formRef}
       onSubmit={submit}
-      className="border-line mt-3 grid gap-3 border-t pt-3 md:grid-cols-4"
+      className="border-line bg-surface-sunken mt-5 grid scroll-mt-24 gap-4 rounded-xl border p-4 md:grid-cols-4 md:p-5"
       noValidate
       data-testid="decision-form"
       aria-label={`${t('billing.office.decide')} ${invoice.invoiceNumber}`}
     >
-      <p className="text-sm font-medium md:col-span-4" data-testid="deciding-for">
+      <p className="text-base font-semibold md:col-span-4" data-testid="deciding-for">
         {t('billing.office.decidingFor', { number: invoice.invoiceNumber })} ·{' '}
         <span className="font-mono tabular-nums">
           {formatMoney(invoice.submittedAmount, invoice.currencyCode)}
         </span>
       </p>
       <InvoiceClaims invoiceId={invoice.invoiceId} currency={invoice.currencyCode} />
+      {outdated && dirty ? (
+        <div className="md:col-span-4" data-testid="decision-outdated">
+          <p className="text-sm">{t('billing.office.draftOutdated')}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            disabled={pending}
+            onClick={() => setDraft(initial(etag))}
+          >
+            {t('billing.office.discardAndReload')}
+          </Button>
+        </div>
+      ) : null}
       <FormField
         label={t('billing.office.decide')}
+        className="md:col-span-2"
         required
         requiredLabel={t('common.requiredMark')}
       >
         <Select
+          ref={decisionRef}
           name="decision"
-          value={decision}
-          onChange={(e) => setDecision(e.target.value as BatchDecision)}
+          data-tour="invoice-decision"
+          value={draft.decision}
+          onChange={(e) => edit({ decision: e.target.value as BatchDecision })}
+          placeholder={t('billing.office.selectDecision')}
+          disabled={pending || outdated}
           options={[
             { value: 'APPROVE', label: t('billing.office.approve') },
             { value: 'CUT', label: t('billing.office.cut') },
@@ -490,7 +787,7 @@ function DecisionForm({
           ]}
         />
       </FormField>
-      {decision === 'CUT' ? (
+      {draft.decision === 'CUT' ? (
         <FormField
           label={t('billing.office.approvedAmount')}
           required
@@ -500,32 +797,35 @@ function DecisionForm({
           <Input
             name="approvedAmount"
             inputMode="decimal"
-            value={approvedAmount}
-            onChange={(e) => setApprovedAmount(e.target.value)}
+            value={draft.approvedAmount}
+            onChange={(e) => edit({ approvedAmount: e.target.value })}
+            disabled={pending || outdated}
             className="text-right font-mono"
             required
           />
         </FormField>
       ) : null}
-      {decision !== 'APPROVE' ? (
+      {draft.decision && draft.decision !== 'APPROVE' ? (
         <FormField
           label={t('billing.office.reasonCode')}
           required
           requiredLabel={t('common.requiredMark')}
         >
-          {decision === 'CUT' ? (
+          {draft.decision === 'CUT' ? (
             <Select
               name="reasonCode"
-              value={reasonCode}
-              onChange={(e) => setReasonCode(e.target.value)}
+              value={draft.reasonCode}
+              onChange={(e) => edit({ reasonCode: e.target.value })}
+              disabled={pending || outdated}
               options={CUT_REASONS.map((c) => ({ value: c, label: t(`billing.cutReasons.${c}`) }))}
               placeholder="—"
             />
           ) : (
             <Input
               name="reasonCode"
-              value={reasonCode}
-              onChange={(e) => setReasonCode(e.target.value.toUpperCase())}
+              value={draft.reasonCode}
+              onChange={(e) => edit({ reasonCode: e.target.value.toUpperCase() })}
+              disabled={pending || outdated}
               className="font-mono"
               required
             />
@@ -533,22 +833,44 @@ function DecisionForm({
         </FormField>
       ) : null}
       <div className="md:col-span-4">
-        <FormField label={t('billing.office.reasonText')}>
-          <Textarea
-            name="reasonText"
-            rows={2}
-            value={reasonText}
-            onChange={(e) => setReasonText(e.target.value)}
-          />
-        </FormField>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-expanded={noteVisible}
+          data-testid="optional-note-toggle"
+          onClick={() => {
+            setNoteTouched(true);
+            setShowNote(!noteVisible);
+          }}
+        >
+          {noteVisible ? copy.hideNote : copy.optionalNote}
+        </Button>
+        {noteVisible ? (
+          <FormField label={t('billing.office.reasonText')}>
+            <Textarea
+              name="reasonText"
+              rows={2}
+              value={draft.reasonText}
+              onChange={(e) => edit({ reasonText: e.target.value })}
+              disabled={pending || outdated}
+            />
+          </FormField>
+        ) : null}
       </div>
       <div className="md:col-span-4">
-        <ProblemAlert problem={review.isError ? problemOf(review.error) : null} className="mb-3" />
-        <div className="flex gap-2">
-          <Button type="submit" size="sm" loading={review.isPending} data-testid="save-decision">
+        <ProblemAlert problem={error ? problemOf(error) : null} className="mb-3" />
+        <div className="border-line flex flex-wrap gap-2 border-t pt-4">
+          <Button
+            type="submit"
+            loading={pending}
+            disabled={!draft.decision || outdated}
+            data-testid="save-decision"
+            data-tour="invoice-save"
+          >
             {t('billing.office.saveDecision')}
           </Button>
-          <Button type="button" size="sm" variant="secondary" onClick={onDone}>
+          <Button type="button" size="sm" variant="secondary" onClick={onDone} disabled={pending}>
             {t('common.cancel')}
           </Button>
         </div>
@@ -563,6 +885,23 @@ function DecisionForm({
  * never sees a line description.
  */
 function InvoiceClaims({ invoiceId, currency }: { invoiceId: string; currency: string }) {
+  const canReadInvoice = usePermission('invoice.read');
+  const canReadClaim = usePermission('claim.read');
+  if (!canReadInvoice) return null;
+  return (
+    <ReadableInvoiceClaims invoiceId={invoiceId} currency={currency} canReadClaim={canReadClaim} />
+  );
+}
+
+function ReadableInvoiceClaims({
+  invoiceId,
+  currency,
+  canReadClaim,
+}: {
+  invoiceId: string;
+  currency: string;
+  canReadClaim: boolean;
+}) {
   const { t } = useTranslation();
   const invoice = useInvoice(invoiceId);
   if (invoice.isPending) {
@@ -590,13 +929,17 @@ function InvoiceClaims({ invoiceId, currency }: { invoiceId: string; currency: s
             className="grid grid-cols-[minmax(0,1fr)_9rem] items-baseline gap-x-3"
             data-testid="invoice-claim"
           >
-            <Link
-              to="/claims/$claimId"
-              params={{ claimId: a.claimId }}
-              className="text-primary font-mono text-xs underline-offset-4 hover:underline"
-            >
-              {a.claimReference}
-            </Link>
+            {canReadClaim ? (
+              <Link
+                to="/claims/$claimId"
+                params={{ claimId: a.claimId }}
+                className="text-primary font-mono text-xs underline-offset-4 hover:underline"
+              >
+                {a.claimReference}
+              </Link>
+            ) : (
+              <span className="font-mono text-xs">{a.claimReference}</span>
+            )}
             <span className="text-right font-mono tabular-nums">
               {formatMoney(a.allocatedAmount, currency)}
             </span>

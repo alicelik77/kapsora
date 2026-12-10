@@ -383,7 +383,12 @@ export function reimbursementHandlers(api: MockApi): HttpHandler[] {
       const receipt = world().documents.find(
         (d) => d.tenantId === g.tenantId && d.id === body.receiptDocumentId,
       );
-      if (!receipt || receipt.scanStatus !== 'CLEAN' || receipt.purgedAt !== null) {
+      if (
+        !receipt ||
+        receipt.ownerPersonId !== serviceRequest.personId ||
+        receipt.scanStatus !== 'CLEAN' ||
+        receipt.purgedAt !== null
+      ) {
         return problem(
           api,
           422,

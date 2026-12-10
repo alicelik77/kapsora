@@ -9,7 +9,7 @@ import { cn } from './cn';
 /** Table primitives; data wiring (TanStack Table) stays in the app. */
 export function Table({ className, ...rest }: TableHTMLAttributes<HTMLTableElement>) {
   return (
-    <div className="border-line relative max-w-full overflow-x-auto rounded-md border">
+    <div className="border-line bg-surface-raised relative max-w-full overflow-x-auto rounded-xl border">
       <table className={cn('k-table', className)} {...rest} />
     </div>
   );
@@ -25,21 +25,40 @@ export function TBody(props: HTMLAttributes<HTMLTableSectionElement>) {
 
 export function TR({
   clickable,
+  className,
   ...rest
 }: HTMLAttributes<HTMLTableRowElement> & { clickable?: boolean }) {
   return (
     <tr
       data-clickable={clickable ? 'true' : undefined}
       tabIndex={clickable ? 0 : undefined}
+      className={cn(
+        'transition-colors hover:bg-primary-soft/45 aria-selected:bg-primary-soft/65 data-[clickable=true]:cursor-pointer [&:last-child>td]:border-b-0',
+        className,
+      )}
       {...rest}
     />
   );
 }
 
-export function TH(props: ThHTMLAttributes<HTMLTableCellElement>) {
-  return <th scope="col" {...props} />;
+export function TH({ className, ...rest }: ThHTMLAttributes<HTMLTableCellElement>) {
+  return (
+    <th
+      scope="col"
+      className={cn(
+        'bg-surface-sunken/65 text-fg-muted border-line border-b px-4 py-3 text-left text-xs leading-4 font-semibold tracking-[0.08em] whitespace-nowrap uppercase',
+        className,
+      )}
+      {...rest}
+    />
+  );
 }
 
-export function TD(props: TdHTMLAttributes<HTMLTableCellElement>) {
-  return <td {...props} />;
+export function TD({ className, ...rest }: TdHTMLAttributes<HTMLTableCellElement>) {
+  return (
+    <td
+      className={cn('border-line border-b px-4 py-3 align-middle leading-5', className)}
+      {...rest}
+    />
+  );
 }

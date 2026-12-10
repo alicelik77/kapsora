@@ -11,6 +11,7 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useOps } from '../api';
 import { problemOf } from '../problems';
+import { APP_URLS } from '../appUrls';
 
 type Mode = 'create' | 'receipt';
 type Command = {
@@ -39,6 +40,7 @@ export function AnonymousInvitationPage() {
   const [mode, setMode] = useState<Mode>('create');
   const [code, setCode] = useState('');
   const [preview, setPreview] = useState<InspectInvitationResponse | null>(null);
+  const memberPurpose = preview && 'purpose' in preview && preview.purpose === 'MEMBER';
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmed, setConfirmed] = useState(false);
@@ -46,6 +48,7 @@ export function AnonymousInvitationPage() {
   const [uncertain, setUncertain] = useState(false);
   const [receiptSuggested, setReceiptSuggested] = useState(false);
   const [accepted, setAccepted] = useState<AcceptNewInvitationResponse | null>(null);
+  const [acceptedMember, setAcceptedMember] = useState(false);
   const [problem, setProblem] = useState<ReturnType<typeof problemOf> | null>(null);
   const [genericError, setGenericError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -68,6 +71,7 @@ export function AnonymousInvitationPage() {
     setUncertain(false);
     setReceiptSuggested(false);
     setAccepted(null);
+    setAcceptedMember(false);
     setProblem(null);
     setGenericError(false);
   }
@@ -160,6 +164,7 @@ export function AnonymousInvitationPage() {
       );
       if (!current(snapshot.revision, snapshot.context)) return;
       setAccepted(result);
+      setAcceptedMember(memberPurpose === true);
       setCode('');
       setPreview(null);
       setCommand(null);
@@ -242,6 +247,7 @@ export function AnonymousInvitationPage() {
       const result = await ops.admin.recoverNewInvitation(proof, chosenPassword);
       if (!current(atRevision, context)) return;
       setAccepted(result);
+      setAcceptedMember(!result.accessPending);
       setCode('');
     } catch {
       if (current(atRevision, context)) setGenericError(true);
@@ -268,7 +274,9 @@ export function AnonymousInvitationPage() {
             <p>
               {accepted.accessPending
                 ? t('invitation.accessPending')
-                : t('invitation.alreadyAccessible', { tenant: accepted.tenantDisplayName })}
+                : acceptedMember
+                  ? t('invitation.memberReady', { tenant: accepted.tenantDisplayName })
+                  : t('invitation.alreadyAccessible', { tenant: accepted.tenantDisplayName })}
             </p>
             <p className="text-fg-muted text-sm">{accepted.tenantDisplayName}</p>
             <label className="grid gap-1 text-sm font-medium">
@@ -286,21 +294,32 @@ export function AnonymousInvitationPage() {
               })}
             </p>
             <p className="text-fg-muted text-sm">{t('invitation.noAutomaticLogin')}</p>
-            <Link className="text-primary text-sm font-medium hover:underline" to="/auth/login">
-              {t('invitation.signIn')}
-            </Link>
+            {!acceptedMember ? (
+              <Link className="text-primary text-sm font-medium hover:underline" to="/auth/login">
+                {t('invitation.signIn')}
+              </Link>
+            ) : (
+              <a
+                className="text-primary text-sm font-medium hover:underline"
+                href={APP_URLS.member}
+              >
+                {t('invitation.signIn')} · {t('member.title', { defaultValue: 'Member portal' })}
+              </a>
+            )}
           </div>
         ) : (
           <>
             <p className="text-fg-muted mt-2 text-sm">{t('invitation.newIntro')}</p>
             <div className="border-line mt-5 flex flex-wrap gap-3 border-y py-3 text-sm">
-              <Link
-                className="text-primary font-medium hover:underline"
-                to="/auth/login"
-                search={{ returnTo: '/invitation' }}
-              >
-                {t('invitation.useExisting')}
-              </Link>
+              {!memberPurpose && (
+                <Link
+                  className="text-primary font-medium hover:underline"
+                  to="/auth/login"
+                  search={{ returnTo: '/invitation' }}
+                >
+                  {t('invitation.useExisting')}
+                </Link>
+              )}
               <button
                 className="text-primary font-medium hover:underline"
                 type="button"
@@ -364,8 +383,19 @@ export function AnonymousInvitationPage() {
                       </p>
                     </div>
                     <p className="text-sm">
-                      {t('invitation.newConsentIntro', { tenant: preview.tenantDisplayName })}
+                      {memberPurpose
+                        ? t('invitation.memberConsentIntro', {
+                            defaultValue:
+                              'This invitation creates a member account for your own person record at {{tenant}}. Confirm the identity shown below before continuing.',
+                            tenant: preview.tenantDisplayName,
+                          })
+                        : t('invitation.newConsentIntro', { tenant: preview.tenantDisplayName })}
                     </p>
+                    {memberPurpose && (
+                      <p className="text-sm font-medium" data-testid="member-confirmation">
+                        {String('personConfirmation' in preview ? preview.personConfirmation : '')}
+                      </p>
+                    )}
                     <label className="grid gap-1 text-sm font-medium">
                       {t('invitation.displayName')}
                       <Input

@@ -1,5 +1,6 @@
 import { createMockServer } from '@kapsora/api-client/mocks/node';
 import { initI18n } from '@kapsora/i18n';
+import { HttpResponse, http } from 'msw';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -16,7 +17,10 @@ beforeAll(() => {
   initI18n('tr');
   server.listen({ onUnhandledRequest: 'error' });
 });
-afterEach(() => api.reset());
+afterEach(() => {
+  server.resetHandlers();
+  api.reset();
+});
 afterAll(() => server.close());
 
 function mount(path: string) {
@@ -86,6 +90,11 @@ describe('programs and plans', () => {
 
     await user.type(screen.getByLabelText(/^Kod/), 'YENI_PRG');
     await user.type(screen.getByLabelText(/^Ad/), 'Yeni Test Programı');
+    const typeSelect = screen.getByLabelText(/Program türü/);
+    await waitFor(() =>
+      expect(within(typeSelect).getAllByRole('option').length).toBeGreaterThan(1),
+    );
+    await user.selectOptions(typeSelect, 'EMPLOYEE_BENEFIT');
     const sponsorSelect = screen.getByLabelText(/Sponsor kurum/);
     await waitFor(() =>
       expect(within(sponsorSelect).getAllByRole('option').length).toBeGreaterThan(1),
@@ -107,6 +116,11 @@ describe('programs and plans', () => {
 
     await user.type(screen.getByLabelText(/^Kod/), taken.code);
     await user.type(screen.getByLabelText(/^Ad/), 'Kopya');
+    const typeSelect = screen.getByLabelText(/Program türü/);
+    await waitFor(() =>
+      expect(within(typeSelect).getAllByRole('option').length).toBeGreaterThan(1),
+    );
+    await user.selectOptions(typeSelect, 'EMPLOYEE_BENEFIT');
     const sponsorSelect = screen.getByLabelText(/Sponsor kurum/);
     await waitFor(() =>
       expect(within(sponsorSelect).getAllByRole('option').length).toBeGreaterThan(1),
@@ -118,6 +132,92 @@ describe('programs and plans', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveAttribute('data-problem-code', 'PROGRAM_CODE_TAKEN');
+  });
+
+  it('offers a newly configured active type by its display name and submits its code', async () => {
+    api.world.programTypes.push({
+      tenantId: tenantId(),
+      code: 'FUTURE_CARE',
+      displayName: 'Gelecek Bakım',
+      status: 'ACTIVE',
+    });
+    api.world.programTypes.push({
+      tenantId: tenantId(),
+      code: 'RETIRED_TYPE',
+      displayName: 'Eski Tür',
+      status: 'INACTIVE',
+    });
+    mount('/programs/new');
+    const user = await login('admin.a');
+    const typeSelect = await screen.findByLabelText(/Program türü/);
+    await waitFor(() =>
+      expect(within(typeSelect).getByRole('option', { name: 'Gelecek Bakım' })).toBeInTheDocument(),
+    );
+    expect(within(typeSelect).queryByRole('option', { name: 'Eski Tür' })).not.toBeInTheDocument();
+    await user.selectOptions(typeSelect, 'FUTURE_CARE');
+    await user.type(screen.getByLabelText(/^Kod/), 'FUTURE26');
+    await user.type(screen.getByLabelText(/^Ad/), 'Gelecek programı');
+    const sponsor = screen.getByLabelText(/Sponsor kurum/);
+    await waitFor(() => expect(within(sponsor).getAllByRole('option').length).toBeGreaterThan(1));
+    await user.selectOptions(sponsor, within(sponsor).getAllByRole('option')[1]!);
+    const payer = screen.getByLabelText(/Ödeyici kurum/);
+    await user.selectOptions(payer, within(payer).getAllByRole('option')[1]!);
+    await user.click(screen.getByRole('button', { name: 'Kaydet' }));
+    await screen.findByRole('heading', { name: 'Program' });
+    expect(api.world.programs.find((p) => p.code === 'FUTURE26')?.programType).toBe('FUTURE_CARE');
+    expect(screen.getByText('Gelecek Bakım')).toBeInTheDocument();
+  });
+
+  it('blocks creation when program types fail to load', async () => {
+    server.use(
+      http.get(`${BASE}/api/v1/programs/types`, () =>
+        HttpResponse.json(
+          { code: 'PERMISSION_DENIED', title: 'Forbidden', status: 403, traceId: 'test' },
+          { status: 403 },
+        ),
+      ),
+    );
+    mount('/programs/new');
+    const user = await login('admin.a');
+    await screen.findByRole('heading', { name: 'Yeni program' });
+    await waitFor(() => expect(screen.getByLabelText(/Program türü/)).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Kaydet' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Kaydet' }));
+    expect(api.world.programs.some((p) => p.code === 'FUTURE26')).toBe(false);
+  });
+
+  it('disables stale choices when a catalog refresh fails', async () => {
+    const { services } = mount('/programs/new');
+    const user = await login('admin.a');
+    const typeSelect = await screen.findByLabelText(/Program türü/);
+    await waitFor(() =>
+      expect(
+        within(typeSelect).getByRole('option', { name: 'Çalışan yan hakkı' }),
+      ).toBeInTheDocument(),
+    );
+    await user.selectOptions(typeSelect, 'EMPLOYEE_BENEFIT');
+    expect(screen.getByRole('button', { name: 'Kaydet' })).toBeEnabled();
+
+    server.use(
+      http.get(`${BASE}/api/v1/programs/types`, () =>
+        HttpResponse.json(
+          { code: 'UNAVAILABLE', title: 'Unavailable', status: 503, traceId: 'test' },
+          { status: 503 },
+        ),
+      ),
+    );
+    await services.queryClient.invalidateQueries({
+      queryKey: ['benefit', tenantId(), 'program-types'],
+    });
+    await waitFor(() => expect(screen.getByLabelText(/Program türü/)).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Kaydet' })).toBeDisabled();
+  });
+
+  it('has readable labels for the configured type codes in Turkish and English', () => {
+    const i18n = initI18n('tr');
+    expect(i18n.t('programs.types.MEMBER_PROGRAM', { lng: 'tr' })).toBe('Üye programı');
+    expect(i18n.t('programs.types.MEMBER_PROGRAM', { lng: 'en' })).toBe('Member program');
+    expect(i18n.t('programs.types.STUDENT_SUPPORT', { lng: 'en' })).toBe('Student support');
   });
 });
 

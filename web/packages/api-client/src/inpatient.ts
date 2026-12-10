@@ -18,6 +18,12 @@ export type ExtendInpatientStay = components['schemas']['ExtendInpatientStay'];
 export type PutStaySegments = components['schemas']['PutStaySegments'];
 export type DischargeInpatientStay = components['schemas']['DischargeInpatientStay'];
 export type CancelInpatientStay = components['schemas']['CancelInpatientStay'];
+export type StayBillableService = components['schemas']['StayBillableService'];
+export type StayBillableServiceInput = components['schemas']['StayBillableServiceInput'];
+export type StayBillableServicePage = components['schemas']['StayBillableServicePage'];
+export type PutStayBillableServices = components['schemas']['PutStayBillableServices'];
+export type StayQuantityProfileChoice = components['schemas']['StayQuantityProfileChoice'];
+export type StayQuantityProfileChoicePage = components['schemas']['StayQuantityProfileChoicePage'];
 
 /** Filters of the inpatient stay list. */
 export interface InpatientStayListQuery {
@@ -73,6 +79,57 @@ export function inpatientOperations(client: KapsoraClient) {
   });
 
   return {
+    async quantityProfileChoices(
+      tenantId: string,
+      stayId: string,
+      serviceDate?: string,
+      access?: AccessContext,
+    ): Promise<StayQuantityProfileChoicePage> {
+      return (
+        await unwrap(
+          client.GET('/api/v1/inpatient-stays/{stayId}/quantity-profile-choices', {
+            params: {
+              header: read(tenantId, access),
+              path: { stayId },
+              query: serviceDate ? { serviceDate } : {},
+            },
+          }),
+        )
+      ).data;
+    },
+    async getBillableServices(
+      tenantId: string,
+      stayId: string,
+      access?: AccessContext,
+    ): Promise<StayBillableServicePage> {
+      return (
+        await unwrap(
+          client.GET('/api/v1/inpatient-stays/{stayId}/billable-services', {
+            params: { header: read(tenantId, access), path: { stayId } },
+          }),
+        )
+      ).data;
+    },
+    async putBillableServices(
+      tenantId: string,
+      stayId: string,
+      rowVersion: number,
+      body: PutStayBillableServices,
+      idempotencyKey: string = randomId(),
+      access?: AccessContext,
+    ): Promise<StayBillableServicePage> {
+      return (
+        await unwrap(
+          client.PUT('/api/v1/inpatient-stays/{stayId}/billable-services', {
+            params: {
+              header: command(tenantId, `"${rowVersion}"`, idempotencyKey, access),
+              path: { stayId },
+            },
+            body,
+          }),
+        )
+      ).data;
+    },
     /**
      * Admissions newest first. The financial projection keeps every date, every figure of
      * the reconciliation and every segment — a claims reviewer who could not see an

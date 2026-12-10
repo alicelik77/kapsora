@@ -92,7 +92,7 @@ export function useServiceName(definitionId: string | null | undefined): string 
  * question: change the service and the right column asks again. The server records every
  * evaluation, which is what makes "what did the system say" answerable afterwards.
  */
-export function useLiveEligibility(body: EligibilityCheckRequest | null) {
+export function useLiveEligibility(body: EligibilityCheckRequest | null, freshOnMount = false) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
@@ -100,17 +100,20 @@ export function useLiveEligibility(body: EligibilityCheckRequest | null) {
     queryFn: () => ops.eligibility.check(tenantId, body!),
     enabled: body !== null,
     retry: false,
-    staleTime: 60_000,
+    staleTime: freshOnMount ? 0 : 60_000,
+    refetchOnMount: freshOnMount ? 'always' : true,
   });
 }
 
 export function useMyRequests(query: ServiceRequestListQuery) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const actorId = useSession((s) => s.session?.actorId ?? '');
+  const providerOrganizationId = useProviderOrganizationId();
   return useQuery({
-    queryKey: ['provider', tenantId, 'requests', query],
+    queryKey: ['provider', tenantId, 'requests', actorId, providerOrganizationId, query],
     queryFn: () => ops.requests.list(tenantId, query),
-    placeholderData: (previous) => previous,
+    retry: false,
   });
 }
 

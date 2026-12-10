@@ -3,7 +3,7 @@ import type {
   ServiceRequestChannel,
   ServiceRequestStatus,
 } from '@kapsora/api-client';
-import { usePermission } from '@kapsora/auth';
+import { usePermission, useSession, useTenantId } from '@kapsora/auth';
 import { formatDate, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
@@ -19,18 +19,29 @@ import {
   THead,
   TR,
   Table,
+  useMinWidth,
 } from '@kapsora/ui';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import { problemOf } from '../problems';
 import { useRequests } from './queries';
+import { useOps, directoryContextKey } from '../api';
+import {
+  RecordSearchFilters,
+  activeRecordFilters,
+  type RecordFilters,
+} from '../RecordSearchFilters';
+import { requestReviewCopy } from './reviewCopy';
 import { requestTone } from './status';
 
 export interface RequestListSearch {
   status?: ServiceRequestStatus;
   channel?: ServiceRequestChannel;
   cursor?: string;
+  createdDateFrom?: string;
+  createdDateTo?: string;
+  creatorId?: string;
 }
 
 const PAGE_SIZE = 50;
@@ -82,16 +93,27 @@ function ProviderCell({
 
 /** Requests, as a list an operator filters down to what needs them today. */
 export function RequestListPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const copy = requestReviewCopy(i18n.resolvedLanguage ?? i18n.language);
+  const wide = useMinWidth(768);
   const navigate = useNavigate();
   const search = useSearch({ from: '/app/requests' });
   const canCreate = usePermission('service_request.create');
   const [trail, setTrail] = useState<string[]>([]);
+  const tenantId = useTenantId();
+  const context = useSession(directoryContextKey);
+  const ops = useOps();
+  const filters: RecordFilters = {
+    createdDateFrom: search.createdDateFrom ?? '',
+    createdDateTo: search.createdDateTo ?? '',
+    creatorId: search.creatorId ?? '',
+  };
 
   const query = useRequests({
     ...(search.status ? { status: search.status } : {}),
     ...(search.channel ? { channel: search.channel } : {}),
     ...(search.cursor ? { cursor: search.cursor } : {}),
+    ...activeRecordFilters(filters),
     limit: PAGE_SIZE,
   });
 
@@ -122,7 +144,7 @@ export function RequestListPage() {
     });
   }
 
-  const rows: ServiceRequest[] = query.data?.items ?? [];
+  const rows: ServiceRequest[] = query.isPlaceholderData ? [] : (query.data?.items ?? []);
 
   return (
     <>
@@ -140,6 +162,33 @@ export function RequestListPage() {
           ) : null
         }
       />
+
+      <fieldset
+        className="mb-4 flex flex-wrap items-center gap-2"
+        data-testid="request-status-presets"
+      >
+        <legend className="mb-2 text-sm font-medium">{copy.presets}</legend>
+        {(
+          [
+            ['', copy.all],
+            ['PENDING_REVIEW', copy.review],
+            ['PENDING_DOCUMENT', copy.documents],
+            ['DRAFT', copy.draft],
+          ] as const
+        ).map(([status, label]) => (
+          <Button
+            key={status}
+            data-status={status || 'all'}
+            type="button"
+            size="sm"
+            variant={(search.status ?? '') === status ? 'primary' : 'secondary'}
+            aria-pressed={(search.status ?? '') === status}
+            onClick={() => setFilter({ status: status || undefined })}
+          >
+            {label}
+          </Button>
+        ))}
+      </fieldset>
 
       <form
         className="mb-4 flex flex-wrap items-end gap-2"
@@ -176,10 +225,32 @@ export function RequestListPage() {
             className="w-52"
           />
         </label>
-        {search.status || search.channel ? (
+        <RecordSearchFilters
+          key={`${tenantId}:${context}`}
+          value={filters}
+          scope={`${tenantId}:${context}`}
+          kind="requests"
+          load={(q, cursor) =>
+            ops.requests.listCreators(tenantId, { q, ...(cursor ? { cursor } : {}), limit: 50 })
+          }
+          onChange={(next) => setFilter(next)}
+        />
+        {search.status ||
+        search.channel ||
+        search.createdDateFrom ||
+        search.createdDateTo ||
+        search.creatorId ? (
           <Button
             variant="ghost"
-            onClick={() => setFilter({ status: undefined, channel: undefined })}
+            onClick={() =>
+              setFilter({
+                status: undefined,
+                channel: undefined,
+                createdDateFrom: undefined,
+                createdDateTo: undefined,
+                creatorId: undefined,
+              })
+            }
           >
             {t('common.clear')}
           </Button>
@@ -197,59 +268,103 @@ export function RequestListPage() {
         }
       />
 
-      {query.isPending ? (
+      {query.isPending || query.isPlaceholderData ? (
         <div className="text-fg-muted flex items-center gap-2 p-6 text-sm" aria-busy="true">
           <Spinner /> {t('common.loading')}
         </div>
-      ) : rows.length === 0 ? (
+      ) : query.isError ? null : rows.length === 0 ? (
         <EmptyState title={t('requests.empty')} />
       ) : (
         <>
-          <Table aria-busy={query.isFetching || undefined} data-testid="request-table">
-            <THead>
-              <TR>
-                <TH>{t('requests.columns.reference')}</TH>
-                <TH>{t('requests.columns.status')}</TH>
-                <TH>{t('requests.columns.person')}</TH>
-                <TH>{t('requests.columns.provider')}</TH>
-                <TH>{t('requests.columns.type')}</TH>
-                <TH>{t('requests.columns.channel')}</TH>
-                <TH>{t('requests.columns.serviceDate')}</TH>
-              </TR>
-            </THead>
-            <TBody>
+          {wide ? (
+            <Table aria-busy={query.isFetching || undefined} data-testid="request-table">
+              <THead>
+                <TR>
+                  <TH>{t('requests.columns.reference')}</TH>
+                  <TH>{t('requests.columns.status')}</TH>
+                  <TH>{t('requests.columns.person')}</TH>
+                  <TH>{t('requests.columns.serviceDate')}</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {rows.map((request) => (
+                  <TR key={request.id}>
+                    <TD>
+                      <Link
+                        to="/requests/$requestId"
+                        params={{ requestId: request.id }}
+                        className="font-mono text-xs font-medium underline-offset-2 hover:underline"
+                      >
+                        {request.reference}
+                      </Link>
+                      <div className="text-fg-muted mt-1 text-xs">
+                        {t(`requests.type.${request.requestType}`)} ·{' '}
+                        {t(`requests.channel.${request.channel}`)}
+                      </div>
+                    </TD>
+                    <TD>
+                      <Badge tone={requestTone(request.status)}>
+                        {t(`requests.status.${request.status}`)}
+                      </Badge>
+                    </TD>
+                    <TD>
+                      <NameCell displayName={request.personDisplayName} />
+                      <div className="text-fg-muted mt-1 text-xs">
+                        <ProviderCell
+                          organizationId={request.providerOrganizationId}
+                          displayName={request.providerDisplayName}
+                        />
+                      </div>
+                    </TD>
+                    <TD>{formatDate(request.serviceDate)}</TD>
+                  </TR>
+                ))}
+              </TBody>
+            </Table>
+          ) : (
+            <ul
+              className="grid gap-3"
+              data-testid="request-cards"
+              aria-busy={query.isFetching || undefined}
+            >
               {rows.map((request) => (
-                <TR key={request.id}>
-                  <TD>
-                    <Link
-                      to="/requests/$requestId"
-                      params={{ requestId: request.id }}
-                      className="font-mono text-xs font-medium underline-offset-2 hover:underline"
-                    >
+                <li
+                  key={request.id}
+                  className="bg-surface-raised border-line min-w-0 rounded-lg border p-4 text-sm"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <span className="min-w-0 break-all font-mono text-xs font-semibold">
                       {request.reference}
-                    </Link>
-                  </TD>
-                  <TD>
+                    </span>
                     <Badge tone={requestTone(request.status)}>
                       {t(`requests.status.${request.status}`)}
                     </Badge>
-                  </TD>
-                  <TD>
+                  </div>
+                  <p className="mt-2 break-words font-medium">
                     <NameCell displayName={request.personDisplayName} />
-                  </TD>
-                  <TD>
+                  </p>
+                  <p className="text-fg-muted mt-1 break-words text-xs">
                     <ProviderCell
                       organizationId={request.providerOrganizationId}
                       displayName={request.providerDisplayName}
                     />
-                  </TD>
-                  <TD>{t(`requests.type.${request.requestType}`)}</TD>
-                  <TD>{t(`requests.channel.${request.channel}`)}</TD>
-                  <TD>{formatDate(request.serviceDate)}</TD>
-                </TR>
+                  </p>
+                  <p className="text-fg-muted mt-2 break-words text-xs">
+                    {t(`requests.type.${request.requestType}`)} ·{' '}
+                    {t(`requests.channel.${request.channel}`)} · {formatDate(request.serviceDate)}
+                  </p>
+                  <Link
+                    to="/requests/$requestId"
+                    params={{ requestId: request.id }}
+                    data-testid="request-open"
+                    className="text-primary mt-3 inline-flex min-h-10 items-center font-medium underline-offset-2 hover:underline"
+                  >
+                    {copy.open}
+                  </Link>
+                </li>
               ))}
-            </TBody>
-          </Table>
+            </ul>
+          )}
           <nav className="mt-3 flex items-center justify-between text-sm" aria-label="Sayfalama">
             <span className="text-fg-muted">
               {t('organizations.page', { n: trail.length + 1 })}

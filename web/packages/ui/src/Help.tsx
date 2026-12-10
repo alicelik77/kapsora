@@ -17,7 +17,9 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { Button } from './Button';
 import { cn } from './cn';
+import type { TourStep } from './OnboardingTour';
 
 /*
  * In-product help, in two shapes.
@@ -99,11 +101,15 @@ export function HelpHint({ term, title, body, className }: HelpHintProps) {
   function enter(e: ReactPointerEvent) {
     if (e.pointerType !== 'mouse' || pinned.current) return;
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setOpen(true), HOVER_DELAY_MS);
+    timer.current = window.setTimeout(() => {
+      closingPinned.current = false;
+      setOpen(true);
+    }, HOVER_DELAY_MS);
   }
   function leave(e: ReactPointerEvent) {
     if (e.pointerType !== 'mouse' || pinned.current) return;
     window.clearTimeout(timer.current);
+    closingPinned.current = false;
     setOpen(false);
   }
   function change(next: boolean) {
@@ -198,47 +204,201 @@ export const HelpButton = forwardRef<HTMLButtonElement, HelpButtonProps>(functio
       aria-haspopup="dialog"
       aria-expanded={expanded}
       className={cn(
-        'text-fg hover:bg-surface-sunken inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-transparent transition-colors',
+        'text-fg hover:bg-surface-sunken inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-transparent px-1.5 transition-colors sm:px-2',
         className,
       )}
       {...rest}
     >
       <QuestionIcon />
+      <span className="hidden text-sm sm:inline">{label}</span>
     </button>
   );
 });
 
-function EntryList({ heading, entries }: { heading: string; entries: HelpEntry[] | undefined }) {
+function EntryList({
+  heading,
+  entries,
+  collapseLongList = false,
+}: {
+  heading: string;
+  entries: HelpEntry[] | undefined;
+  collapseLongList?: boolean;
+}) {
   if (!entries || entries.length === 0) return null;
-  return (
+  const definitions = (
+    <dl className="divide-line border-line mt-2 divide-y border-y">
+      {entries.map((entry) => (
+        <div key={entry.label} className="py-2.5">
+          <dt className="text-fg text-sm font-medium">{entry.label}</dt>
+          <dd className="text-fg-muted mt-0.5 text-sm leading-6">{entry.body}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+  return collapseLongList && entries.length >= 6 ? (
+    <details className="border-line mt-4 rounded-lg border px-3">
+      <summary className="text-fg cursor-pointer rounded-md py-3 text-sm font-semibold">
+        {heading}
+      </summary>
+      {definitions}
+    </details>
+  ) : (
     <section className="mt-6">
       <h3 className="text-fg text-sm font-semibold">{heading}</h3>
-      <dl className="divide-line border-line mt-2 divide-y border-y">
-        {entries.map((entry) => (
-          <div key={entry.label} className="py-2.5">
-            <dt className="text-fg text-sm font-medium">{entry.label}</dt>
-            <dd className="text-fg-muted mt-0.5 text-sm leading-6">{entry.body}</dd>
-          </div>
-        ))}
-      </dl>
+      {definitions}
     </section>
   );
 }
 
 /**
- * A page's help as written: purpose, then sections, actions and statuses in page order.
+ * A page's help as written: purpose, guidance, actions and page reference.
  * The drawer renders the purpose itself, as the dialog's description, and passes `purpose`
  * as false so the sentence is on the page once.
  */
 export function PageHelpContent({ page, purpose = true }: { page: HelpPage; purpose?: boolean }) {
   const { t } = useTranslation();
+  const guideSteps = page.guideSteps;
+  const withoutGuideSteps = (entries: HelpEntry[] | undefined) =>
+    entries?.filter(
+      (entry) =>
+        !guideSteps?.some((step) => step.label === entry.label && step.body === entry.body),
+    );
+  const hasGuidance = !!(
+    guideSteps?.length ||
+    page.cautions?.length ||
+    page.actions?.length ||
+    page.tips?.length
+  );
   return (
     <div>
       {purpose ? <p className="text-fg text-sm leading-6">{page.purpose}</p> : null}
-      <EntryList heading={t('help.sections')} entries={page.sections} />
-      <EntryList heading={t('help.actions')} entries={page.actions} />
-      <EntryList heading={t('help.statuses')} entries={page.statuses} />
+      <EntryList heading={t('help.how')} entries={guideSteps} />
+      <EntryList heading={t('help.cautions')} entries={page.cautions} />
+      <EntryList heading={t('help.actions')} entries={withoutGuideSteps(page.actions)} />
+      <EntryList heading={t('help.tips')} entries={page.tips} />
+      <EntryList
+        heading={t('help.sections')}
+        entries={withoutGuideSteps(page.sections)}
+        collapseLongList={hasGuidance}
+      />
+      <EntryList
+        heading={t('help.statuses')}
+        entries={withoutGuideSteps(page.statuses)}
+        collapseLongList={hasGuidance}
+      />
     </div>
+  );
+}
+
+/** One named, permission-filtered walkthrough. Its identity belongs to the task, not a route. */
+export interface HelpTask {
+  id: string;
+  title: string;
+  description: string;
+  steps: readonly TourStep[];
+  /** Route patterns where the help drawer may offer this task. */
+  routes?: readonly string[];
+}
+
+/** Keep a selected task across navigation, but invalidate it on account or tenant change. */
+export function useHelpTask(scope: string | undefined, tasks: readonly HelpTask[]) {
+  const [selection, setSelection] = useState<{ scope: string; task: HelpTask } | null>(null);
+  if (
+    selection &&
+    (selection.scope !== scope || !tasks.some((task) => task.id === selection.task.id))
+  ) {
+    setSelection(null);
+  }
+  const active =
+    scope && selection?.scope === scope
+      ? tasks.some((task) => task.id === selection.task.id)
+        ? selection.task
+        : undefined
+      : undefined;
+  return {
+    active,
+    start: (id: string) => {
+      const selected = tasks.find((task) => task.id === id);
+      if (scope && selected) setSelection({ scope, task: selected });
+    },
+    stop: () => setSelection(null),
+  };
+}
+
+export function tasksForPath(pathname: string, tasks: readonly HelpTask[]): HelpTask[] {
+  return tasks.filter((task) =>
+    task.routes?.some((route) => matchHelpKey(pathname, { [route]: task.id }) === task.id),
+  );
+}
+
+export function taskForPath(pathname: string, tasks: readonly HelpTask[]): HelpTask | undefined {
+  return tasksForPath(pathname, tasks)[0];
+}
+
+/** Task chooser inside the full help drawer. The shell owns launch and navigation. */
+export function HelpTaskLauncher({
+  tasks,
+  onStart,
+  primaryTaskIds,
+}: {
+  tasks: readonly HelpTask[];
+  onStart: (id: string) => void;
+  primaryTaskIds?: readonly string[];
+}) {
+  const { t } = useTranslation();
+  if (!tasks.length) return null;
+  const primary =
+    primaryTaskIds !== undefined
+      ? tasks.filter((task) => primaryTaskIds.includes(task.id))
+      : [...tasks];
+  const secondary =
+    primaryTaskIds !== undefined ? tasks.filter((task) => !primaryTaskIds.includes(task.id)) : [];
+  return (
+    <section className="mt-4" aria-label={t('help.tasks')}>
+      {primary.length ? <TaskList tasks={primary} onStart={onStart} primary /> : null}
+      {secondary.length ? (
+        <details className="mt-2 text-sm">
+          <summary className="text-fg cursor-pointer rounded-md py-3 font-medium focus-visible:outline-2">
+            {t('help.otherTasks')}
+          </summary>
+          <TaskList tasks={secondary} onStart={onStart} />
+        </details>
+      ) : null}
+    </section>
+  );
+}
+
+function TaskList({
+  tasks,
+  onStart,
+  primary = false,
+}: {
+  tasks: readonly HelpTask[];
+  onStart: (id: string) => void;
+  primary?: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ul className="mt-2 space-y-2">
+      {tasks.map((task) => (
+        <li
+          key={task.id}
+          className={cn('border-line rounded-lg border p-3', primary && 'bg-surface-sunken')}
+        >
+          <h3 className="text-fg text-sm font-semibold">{task.title}</h3>
+          <p className="text-fg-muted mt-1 text-sm leading-5">{task.description}</p>
+          <Button
+            data-testid={`help-task-start-${task.id}`}
+            variant={primary ? 'primary' : 'secondary'}
+            className="mt-3 min-h-11 w-full sm:w-auto"
+            onClick={() => onStart(task.id)}
+            aria-label={`${t('help.startTask')}: ${task.title}`}
+          >
+            {t('help.startTask')}
+          </Button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -248,44 +408,98 @@ export interface HelpDrawerProps {
   /** The current page's help; when nothing is written for it, the app's general help. */
   page: HelpPage;
   children?: ReactNode;
+  /** Offers the app introduction after the page-specific guidance. */
+  onReplayOnboarding?: () => void;
 }
 
 /**
  * The page explained, in a drawer from the right: one scroll, ruled sections, closed by
  * Escape, the backdrop or its own mark. Full width on a phone.
  */
-export function HelpDrawer({ open, onOpenChange, page, children }: HelpDrawerProps) {
+export function HelpDrawer({
+  open,
+  onOpenChange,
+  page,
+  children,
+  onReplayOnboarding,
+}: HelpDrawerProps) {
   const { t } = useTranslation();
+  const opener = useRef<HTMLElement | null>(null);
+  const content = useRef<HTMLDivElement | null>(null);
+  const restoreOnClose = useRef(false);
   return (
-    <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
+    <RadixDialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) restoreOnClose.current = true;
+        onOpenChange(next);
+      }}
+    >
       <RadixDialog.Portal>
         <RadixDialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
         <RadixDialog.Content
+          ref={content}
+          onOpenAutoFocus={() => {
+            restoreOnClose.current = false;
+            const focused = document.activeElement;
+            opener.current =
+              focused instanceof HTMLElement && focused !== document.body ? focused : null;
+          }}
+          onCloseAutoFocus={(event) => {
+            // The button opening page help lives outside Dialog.Root, so Radix has no
+            // Trigger to restore. Do not pull focus back from a newly opened tour or
+            // another destination chosen while dismissing this drawer.
+            event.preventDefault();
+            const target = opener.current;
+            opener.current = null;
+            const shouldRestore = restoreOnClose.current;
+            restoreOnClose.current = false;
+            if (!shouldRestore) return;
+            if (!target?.isConnected) return;
+            const focused = document.activeElement;
+            if (
+              focused instanceof HTMLElement &&
+              focused !== document.body &&
+              focused.isConnected &&
+              !content.current?.contains(focused)
+            )
+              return;
+            target.focus();
+          }}
           className={cn(
             'bg-surface-raised text-fg border-line slide-in-right fixed inset-y-0 right-0 z-50 flex w-[min(100vw,26rem)] flex-col border-l shadow-lg',
             'focus:outline-none',
           )}
         >
-          <div className="border-line flex items-start justify-between gap-3 border-b px-5 py-4">
-            <div className="min-w-0">
-              <p className="text-fg-muted text-xs">{t('help.pageHelp')}</p>
-              <RadixDialog.Title className="text-fg mt-0.5 text-lg font-semibold">
-                {page.title}
-              </RadixDialog.Title>
-            </div>
+          <div className="border-line flex items-start justify-between gap-3 border-b px-4 py-3 sm:px-5">
+            <RadixDialog.Title className="text-fg min-w-0 self-center text-lg font-semibold">
+              {page.title}
+            </RadixDialog.Title>
             <RadixDialog.Close
               aria-label={t('common.close')}
-              className="text-fg-subtle hover:text-fg hover:bg-surface-sunken -mr-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md"
+              className="text-fg-subtle hover:text-fg hover:bg-surface-sunken -mr-1 inline-flex size-11 shrink-0 items-center justify-center rounded-md"
             >
               <CloseIcon />
             </RadixDialog.Close>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-5">
             <RadixDialog.Description className="text-fg text-sm leading-6">
               {page.purpose}
             </RadixDialog.Description>
-            <PageHelpContent page={page} purpose={false} />
             {children}
+            <PageHelpContent page={page} purpose={false} />
+            {onReplayOnboarding ? (
+              <Button
+                variant="secondary"
+                className="mt-6 min-h-11 w-full"
+                onClick={() => {
+                  onOpenChange(false);
+                  onReplayOnboarding();
+                }}
+              >
+                {t('help.onboarding')}
+              </Button>
+            ) : null}
           </div>
         </RadixDialog.Content>
       </RadixDialog.Portal>

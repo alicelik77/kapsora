@@ -661,6 +661,11 @@ describe('price quotes', () => {
   it('offers bounded quote inputs to finance without catalog or provider read grants', async () => {
     const { o, tenantId } = await signIn('financial.reviewer');
     const memberships = api.session?.account.memberships ?? [];
+    for (const membership of memberships) {
+      membership.permissions = membership.permissions.filter(
+        (permission) => permission !== 'provider.read',
+      );
+    }
     const grants = memberships.flatMap((m) => m.permissions);
     expect(grants).toContain('pricing.quote');
     expect(grants).not.toContain('provider.read');

@@ -599,6 +599,7 @@ export interface StoredProvider {
   contractedFrom: string | null;
   contractedTo: string | null;
   notes: string | null;
+  requirePractitionerDiplomaNumber?: boolean;
   rowVersion: number;
 }
 
@@ -649,6 +650,7 @@ export interface StoredPractitioner {
   fullName: string;
   title: string | null;
   branchCode: string | null;
+  diplomaNumber?: string | null;
   registrationAuthority: Schemas['RegistrationAuthority'];
   /**
    * Plain registration number, kept only inside the mock so the blind-index search can be
@@ -866,6 +868,8 @@ export type StoredApprovalPolicy = Schemas['ApprovalPolicy'] & { tenantId: strin
 export type StoredDocument = Omit<Schemas['Document'], 'links' | 'downloadable'> & {
   tenantId: string;
   objectKey: string;
+  /** Immutable logical owner, set by the server for new member reservations only. */
+  ownerPersonId: string | null;
 };
 
 export type StoredDocumentLink = Schemas['DocumentLink'] & { tenantId: string };
@@ -977,6 +981,7 @@ export interface StoredMedicalReport {
   reviewedAt: string | null;
   submittedAt: string | null;
   submittedBy: string | null;
+  createdBy?: string | null;
   createdAt: string;
   rowVersion: number;
 }
@@ -1025,6 +1030,7 @@ export interface StoredInpatientStay {
   authorizationId: string | null;
   /** Clinical: that an admission has a recorded diagnosis at all is a fact about the patient. */
   admissionDiagnosisId: string | null;
+  medicalReportId?: string | null;
   authorizedDays: string | null;
   actualDays: string | null;
   releasedDays: string | null;
@@ -1519,12 +1525,15 @@ const PROVIDER_PERMISSIONS = [
   'member.read',
   'eligibility.check',
   'catalog.read',
+  'provider.read',
   'service_request.read',
   'service_request.create',
   'service_request.submit',
   'service_request.cancel',
   'fulfilment.record',
   'voucher.redeem',
+  'provision.generate',
+  'provision.sign',
   'health.case.read',
   'health.case.manage',
   'health.clinical.read',
@@ -1604,6 +1613,9 @@ const FINANCIAL_REVIEWER_PERMISSIONS = [
   'settlement.record_payment',
   'fiscal.edocument.read',
   'fiscal.edocument.match',
+  'fiscal.edocument.import',
+  'provider.read',
+  'document.upload',
   'accounting.posting.read',
   'document.read',
   'document.link',
@@ -2317,6 +2329,12 @@ export interface MockWorld {
   personRelationships: StoredPersonRelationship[];
   memberships: StoredMembership[];
   programs: StoredProgram[];
+  programTypes: {
+    tenantId: string;
+    code: string;
+    displayName: string;
+    status: 'ACTIVE' | 'INACTIVE';
+  }[];
   plans: StoredPlan[];
   planVersions: StoredPlanVersion[];
   enrollments: StoredEnrollment[];
@@ -2372,6 +2390,7 @@ export interface MockWorld {
    */
   healthAccessEvents: StoredHealthAccessEvent[];
   medicalReports: StoredMedicalReport[];
+  medicalReportRequirements: Schemas['MedicalReportRequirement'][];
   medicalReportServices: StoredMedicalReportService[];
   /**
    * The trace v1.2 10.5 step 6 asks for: which request, authorization or claim leaned on
@@ -2513,7 +2532,13 @@ export function buildWorld(
       username: 'admin.a',
       displayName: 'Ayşe Yönetici',
       email: 'admin.a@example.invalid',
-      memberships: [{ tenantCode: 'DEMO_A', permissions: ADMIN_PERMISSIONS }],
+      memberships: [
+        {
+          tenantCode: 'DEMO_A',
+          permissions: ADMIN_PERMISSIONS,
+          scopes: [{ type: 'TENANT', id: null }],
+        },
+      ],
     },
     {
       actorId: nextId(),
@@ -2527,7 +2552,13 @@ export function buildWorld(
       username: 'admin.b',
       displayName: 'Bora Yönetici',
       email: 'admin.b@example.invalid',
-      memberships: [{ tenantCode: 'DEMO_B', permissions: ADMIN_PERMISSIONS }],
+      memberships: [
+        {
+          tenantCode: 'DEMO_B',
+          permissions: ADMIN_PERMISSIONS,
+          scopes: [{ type: 'TENANT', id: null }],
+        },
+      ],
     },
     {
       actorId: nextId(),
@@ -2543,7 +2574,11 @@ export function buildWorld(
       displayName: 'Belgin Çift',
       email: 'both.ab@example.invalid',
       memberships: [
-        { tenantCode: 'DEMO_A', permissions: ADMIN_PERMISSIONS },
+        {
+          tenantCode: 'DEMO_A',
+          permissions: ADMIN_PERMISSIONS,
+          scopes: [{ type: 'TENANT', id: null }],
+        },
         { tenantCode: 'DEMO_B', permissions: REVIEWER_PERMISSIONS },
       ],
     },
@@ -2850,6 +2885,21 @@ export function buildWorld(
     rowVersion: 1,
   };
   const programs: StoredProgram[] = [programHealth, programPhysio];
+  const programTypes: MockWorld['programTypes'] = tenants
+    .map((tenant) => tenant.id)
+    .flatMap((tenantId) => [
+      { tenantId, code: 'EMPLOYEE_BENEFIT', displayName: 'Çalışan Faydası', status: 'ACTIVE' },
+      { tenantId, code: 'MEMBER_PROGRAM', displayName: 'Üye Programı', status: 'ACTIVE' },
+      { tenantId, code: 'SOCIAL_SUPPORT', displayName: 'Sosyal Destek', status: 'ACTIVE' },
+      { tenantId, code: 'CUSTOMER_PRIVILEGE', displayName: 'Müşteri Ayrıcalığı', status: 'ACTIVE' },
+      {
+        tenantId,
+        code: 'INSURANCE_ASSISTANCE',
+        displayName: 'Sigorta Asistansı',
+        status: 'ACTIVE',
+      },
+      { tenantId, code: 'STUDENT_SUPPORT', displayName: 'Öğrenci Desteği', status: 'ACTIVE' },
+    ]);
 
   const planFamilyHealth: StoredPlan = {
     id: nextId(),
@@ -4501,6 +4551,7 @@ export function buildWorld(
       sha256: scanned ? pseudoHash(`${filename}:${id}`) : null,
       scanStatus,
       ownerOrganizationId: providerRel.id,
+      ownerPersonId: null,
       duplicateOfDocumentId: null,
       uploadedBy: providerActorId,
       uploadedAt: isoDaysAgo(base, 7),
@@ -4861,7 +4912,13 @@ export function buildWorld(
       username: 'financial.reviewer',
       displayName: 'Fuat Mali Değerlendirici',
       email: 'financial.reviewer@example.invalid',
-      memberships: [{ tenantCode: 'DEMO_A', permissions: FINANCIAL_REVIEWER_PERMISSIONS }],
+      memberships: [
+        {
+          tenantCode: 'DEMO_A',
+          permissions: FINANCIAL_REVIEWER_PERMISSIONS,
+          scopes: [{ type: 'TENANT', id: null }],
+        },
+      ],
     },
     {
       actorId: nextId(),
@@ -5101,6 +5158,7 @@ export function buildWorld(
       reviewedAt: decided ? isoDaysAgo(base, daysAgo - 1) : null,
       submittedAt: status === 'DRAFT' ? null : isoDaysAgo(base, daysAgo),
       submittedBy: status === 'DRAFT' ? null : providerActorId,
+      createdBy: providerActorId,
       createdAt: isoDaysAgo(base, daysAgo),
       rowVersion: status === 'DRAFT' ? 1 : 3,
       ...rest,
@@ -7080,7 +7138,12 @@ export function buildWorld(
       status: status === 'DRAFT' ? 'DRAFT' : 'PENDING_REVIEW',
       lines: [line(defGpVisit.id, 'MONEY', 1, Number(requested) * 100)],
     });
-    const receipt = documentOf('fis-' + String(daysAgo) + '.pdf', 'PERSONAL', 'CLEAN');
+    // These are the verified member-upload receipts in this fixture. Other old rows stay
+    // unbound; a current grant or an arbitrary link cannot establish their ownership.
+    const receipt = documentOf('fis-' + String(daysAgo) + '.pdf', 'PERSONAL', 'CLEAN', {
+      ownerOrganizationId: null,
+      ownerPersonId: boundMember.id,
+    });
     const submitted = status !== 'DRAFT' && status !== 'CANCELLED';
     const decided =
       status === 'APPROVED' ||
@@ -7303,6 +7366,53 @@ export function buildWorld(
     ],
   });
 
+  // Synthetic policy-only personas for UI/API mock verification; no live role grants.
+  accounts.push(
+    {
+      actorId: nextId(),
+      username: 'policy.reader',
+      displayName: 'Politika Okuyucu',
+      email: 'policy.reader@example.invalid',
+      memberships: [{ tenantCode: 'DEMO_A', permissions: ['health_finance_policy.read'] }],
+    },
+    {
+      actorId: nextId(),
+      username: 'policy.author',
+      displayName: 'Politika Hazırlayan',
+      email: 'policy.author@example.invalid',
+      memberships: [
+        {
+          tenantCode: 'DEMO_A',
+          permissions: ['health_finance_policy.read', 'health_finance_policy.draft'],
+        },
+      ],
+    },
+    {
+      actorId: nextId(),
+      username: 'policy.publisher',
+      displayName: 'Politika Onaylayan',
+      email: 'policy.publisher@example.invalid',
+      memberships: [
+        {
+          tenantCode: 'DEMO_A',
+          permissions: ['health_finance_policy.read', 'health_finance_policy.publish'],
+        },
+      ],
+    },
+    {
+      actorId: nextId(),
+      username: 'policy.author.b',
+      displayName: 'Diğer Kurum Hazırlayan',
+      email: 'policy.author.b@example.invalid',
+      memberships: [
+        {
+          tenantCode: 'DEMO_B',
+          permissions: ['health_finance_policy.read', 'health_finance_policy.draft'],
+        },
+      ],
+    },
+  );
+
   return {
     tenants,
     accounts,
@@ -7313,6 +7423,7 @@ export function buildWorld(
     personRelationships,
     memberships,
     programs,
+    programTypes,
     plans,
     planVersions,
     enrollments,
@@ -7361,6 +7472,7 @@ export function buildWorld(
     diagnoses,
     healthAccessEvents,
     medicalReports,
+    medicalReportRequirements: [],
     medicalReportServices,
     medicalReportUsages,
     inpatientStays,
@@ -8096,6 +8208,7 @@ export function toProvider(world: MockWorld, p: StoredProvider): Schemas['Provid
     contractedFrom: p.contractedFrom,
     contractedTo: p.contractedTo,
     notes: p.notes,
+    requirePractitionerDiplomaNumber: p.requirePractitionerDiplomaNumber ?? false,
     rowVersion: p.rowVersion,
   };
 }
@@ -8169,6 +8282,7 @@ export function toPractitioner(world: MockWorld, p: StoredPractitioner): Schemas
     fullName: p.fullName,
     title: p.title,
     branchCode: p.branchCode,
+    ...(p.diplomaNumber ? { diplomaNumber: p.diplomaNumber } : {}),
     registrationAuthority: p.registrationAuthority,
     maskedRegistrationNumber: maskIdentifier('OTHER', p.registrationNumber),
     validFrom: p.validFrom,
@@ -8621,13 +8735,50 @@ export function toDocumentLink(link: StoredDocumentLink): Schemas['DocumentLink'
   return rest;
 }
 
-export function toDocument(world: MockWorld, doc: StoredDocument): Schemas['Document'] {
-  const { tenantId: _tenantId, objectKey: _objectKey, ...rest } = doc;
+export function memberDocumentLinkAllowed(
+  world: MockWorld,
+  link: StoredDocumentLink,
+  tenantId: string,
+  personId: string,
+): boolean {
+  if (
+    link.tenantId !== tenantId ||
+    link.aggregateType !== 'SERVICE_REQUEST' ||
+    link.documentTypeCode !== 'RECEIPT' ||
+    link.requiredPermission !== null
+  )
+    return false;
+  return world.serviceRequests.some(
+    (request) =>
+      request.tenantId === tenantId &&
+      request.id === link.aggregateId &&
+      request.personId === personId,
+  );
+}
+
+export function toDocument(
+  world: MockWorld,
+  doc: StoredDocument,
+  memberPersonId: string | null = null,
+): Schemas['Document'] {
+  const {
+    tenantId: _tenantId,
+    objectKey: _objectKey,
+    ownerPersonId: _ownerPersonId,
+    duplicateOfDocumentId,
+    ...rest
+  } = doc;
   return {
     ...rest,
+    ...(memberPersonId === null ? { duplicateOfDocumentId } : {}),
     downloadable: documentDownloadable(doc),
     links: world.documentLinks
-      .filter((l) => l.documentId === doc.id)
+      .filter(
+        (l) =>
+          l.documentId === doc.id &&
+          (memberPersonId === null ||
+            memberDocumentLinkAllowed(world, l, doc.tenantId, memberPersonId)),
+      )
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .map(toDocumentLink),
   };

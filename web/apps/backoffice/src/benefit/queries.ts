@@ -22,6 +22,7 @@ import { useOps } from '../api';
 
 export const benefitKeys = {
   all: (tenantId: string) => ['benefit', tenantId] as const,
+  programTypes: (tenantId: string) => ['benefit', tenantId, 'program-types'] as const,
   programs: (tenantId: string, query: ProgramListQuery) =>
     ['benefit', tenantId, 'programs', query] as const,
   program: (tenantId: string, id: string) => ['benefit', tenantId, 'program', id] as const,
@@ -40,6 +41,17 @@ export const benefitKeys = {
   adjustments: (tenantId: string, status: string) =>
     ['benefit', tenantId, 'adjustments', status] as const,
 };
+
+export function useProgramTypes() {
+  const ops = useOps();
+  const tenantId = useTenantId();
+  return useQuery({
+    queryKey: benefitKeys.programTypes(tenantId),
+    queryFn: () => ops.benefit.listProgramTypes(tenantId),
+    staleTime: 0,
+    refetchOnMount: 'always',
+  });
+}
 
 export function usePrograms(query: ProgramListQuery) {
   const ops = useOps();

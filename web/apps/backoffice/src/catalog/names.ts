@@ -1,4 +1,4 @@
-import { useTenantId } from '@kapsora/auth';
+import { usePermission, useSession, useTenantId } from '@kapsora/auth';
 import { useQuery } from '@tanstack/react-query';
 
 import { useOps } from '../api';
@@ -7,13 +7,16 @@ import { useOps } from '../api';
 export function useServiceName(definitionId: string | null | undefined): string | null | undefined {
   const ops = useOps();
   const tenantId = useTenantId();
+  const actorId = useSession((state) => state.session?.actorId ?? '');
+  const canRead = usePermission('catalog.read');
   const q = useQuery({
-    queryKey: ['service-name', tenantId, definitionId ?? ''],
+    queryKey: ['service-name', tenantId, actorId, definitionId ?? ''],
     queryFn: () => ops.catalog.getDefinition(tenantId, definitionId!),
-    enabled: Boolean(definitionId),
+    enabled: canRead && Boolean(definitionId),
     staleTime: 5 * 60_000,
     retry: false,
   });
+  if (!canRead) return null;
   if (q.isPending && q.fetchStatus !== 'idle') return undefined;
   return q.data?.data.name ?? null;
 }

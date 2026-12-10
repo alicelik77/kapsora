@@ -48,16 +48,18 @@ import {
   encodeCursor,
   etagOf,
   guardTenant,
-  organizationScope,
+  appOfGrant,
   parseIfMatch,
   parseLimit,
   pathParam,
+  personScope,
   problem,
   readJson,
   requireIdempotencyKey,
   validationFailed,
   wait,
   withinScope,
+  withinPeriod,
   type FieldError,
   type Schemas,
 } from './handlers';
@@ -70,9 +72,84 @@ import {
   type AccessRequest,
   type Projection,
 } from './health-handlers';
+import { mockAuthorizations } from './authorization-handlers';
 
 const PERMISSION_CASE_READ = 'health.case.read';
 const PERMISSION_CASE_MANAGE = 'health.case.manage';
+const PERMISSION_CLINICAL_READ = 'health.clinical.read';
+const PERMISSION_SENSITIVE_READ = 'health.sensitive.read';
+type StayPermission =
+  | typeof PERMISSION_CASE_READ
+  | typeof PERMISSION_CASE_MANAGE
+  | typeof PERMISSION_CLINICAL_READ
+  | typeof PERMISSION_SENSITIVE_READ;
+const GRANT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
+/** Only the grant for this operation can authorize its provider. */
+function stayPermissionScope(
+  api: MockApi,
+  session: MockSession,
+  tenantId: string,
+  permission: StayPermission,
+): string[] | null {
+  const tenant = api.world.tenants.find((row) => row.id === tenantId);
+  if (!tenant) return [];
+  const now = new Date().toISOString();
+  const organizations = new Set<string>();
+  for (const grant of session.account.memberships) {
+    if (
+      grant.tenantCode !== tenant.code ||
+      grant.membershipOnly ||
+      grant.validityEmpty ||
+      !withinPeriod(now, grant.validFrom ?? null, grant.validTo ?? null) ||
+      (session.app !== null && appOfGrant(grant.scopes) !== session.app) ||
+      !grant.permissions.includes(permission)
+    )
+      continue;
+    if (!grant.scopes?.length) return null;
+    if (grant.scopes.some((scope) => scope.type === 'TENANT') && grant.scopes.length !== 1)
+      continue;
+    for (const scope of grant.scopes) {
+      if (scope.type === 'TENANT' && scope.id === null) return null;
+      if (
+        scope.type === 'ORGANIZATION' &&
+        scope.id !== null &&
+        GRANT_UUID.test(scope.id) &&
+        scope.id.toLowerCase() !== NIL_UUID
+      )
+        organizations.add(scope.id);
+    }
+  }
+  return [...organizations];
+}
+
+/** Clinical PERSON grants bind to the stay's person, never its provider. */
+function stayClinicalAllowed(
+  api: MockApi,
+  session: MockSession,
+  tenantId: string,
+  permission: typeof PERMISSION_CLINICAL_READ | typeof PERMISSION_SENSITIVE_READ,
+  providerId: string | null,
+  personId: string,
+): boolean {
+  if (withinScope(stayPermissionScope(api, session, tenantId, permission), providerId)) return true;
+  const tenant = api.world.tenants.find((row) => row.id === tenantId);
+  if (!tenant) return false;
+  if (personScope(api, session, tenantId) !== personId) return false;
+  const now = new Date().toISOString();
+  return session.account.memberships.some(
+    (grant) =>
+      grant.tenantCode === tenant.code &&
+      !grant.membershipOnly &&
+      !grant.validityEmpty &&
+      withinPeriod(now, grant.validFrom ?? null, grant.validTo ?? null) &&
+      (session.app === null || appOfGrant(grant.scopes) === session.app) &&
+      grant.permissions.includes(permission) &&
+      !grant.scopes?.some((scope) => scope.type === 'TENANT') &&
+      grant.scopes?.some((scope) => scope.type === 'PERSON' && scope.id === personId),
+  );
+}
 
 /** health.inpatient_stay.status, as migration 000033 writes it. */
 const STAY_STATUSES = new Set<string>([
@@ -132,6 +209,30 @@ function overlaps(
 
 export function inpatientHandlers(api: MockApi): HttpHandler[] {
   const world = (): MockWorld => api.world;
+  let quantityWorld = world();
+  let quantityProfiles: Schemas['StayQuantityProfile'][] = [];
+  let billableRows = new Map<string, Schemas['StayBillableService'][]>();
+  const quantityState = () => {
+    if (quantityWorld !== world()) {
+      quantityWorld = world();
+      quantityProfiles = [];
+      billableRows = new Map();
+    }
+  };
+  const profileInTenant = (row: Schemas['StayQuantityProfile'], tenantId: string) =>
+    world().programs.some(
+      (program) => program.id === row.programId && program.tenantId === tenantId,
+    );
+  const quantityLocalDate = (instant: string, zone: string) => {
+    const parts = new Intl.DateTimeFormat('en', {
+      timeZone: zone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date(instant));
+    const value = (kind: string) => parts.find((part) => part.type === kind)?.value ?? '';
+    return `${value('year')}-${value('month')}-${value('day')}`;
+  };
 
   const caseOf = (row: StoredInpatientStay): StoredHealthCase | undefined =>
     world().healthCases.find((c) => c.id === row.caseId);
@@ -145,7 +246,37 @@ export function inpatientHandlers(api: MockApi): HttpHandler[] {
     tenantId: string,
     row: StoredInpatientStay,
     req: AccessRequest,
-  ) => decideProjection(api, session, tenantId, sensitivityOf(row), req);
+  ) => {
+    const provider = row.providerOrganizationId;
+    const clinical = stayClinicalAllowed(
+      api,
+      session,
+      tenantId,
+      PERMISSION_CLINICAL_READ,
+      provider,
+      row.personId,
+    );
+    const sensitivity = sensitivityOf(row);
+    const sensitive = stayClinicalAllowed(
+      api,
+      session,
+      tenantId,
+      PERMISSION_SENSITIVE_READ,
+      provider,
+      row.personId,
+    );
+    if (sensitivity === 'SENSITIVE' && clinical && !sensitive && !req.financialOnly) {
+      return { projection: 'FINANCIAL' as const, refusedSensitive: true, purposeMissing: false };
+    }
+    const decision = decideProjection(
+      api,
+      session,
+      tenantId,
+      sensitivity,
+      clinical ? req : { ...req, financialOnly: true },
+    );
+    return decision;
+  };
 
   const extensionsOf = (stayId: string): StoredStayExtension[] =>
     world()
@@ -185,6 +316,7 @@ export function inpatientHandlers(api: MockApi): HttpHandler[] {
       // The one field the financial projection drops: that an admission has a recorded
       // diagnosis at all is a fact about the patient.
       ...(clinical ? { admissionDiagnosisId: row.admissionDiagnosisId } : {}),
+      ...(clinical ? { medicalReportId: row.medicalReportId ?? null } : {}),
       authorizedDays: row.authorizedDays,
       actualDays: row.actualDays,
       releasedDays: row.releasedDays,
@@ -247,8 +379,13 @@ export function inpatientHandlers(api: MockApi): HttpHandler[] {
     });
   };
 
-  const visible = (session: MockSession, tenantId: string, row: StoredInpatientStay): boolean => {
-    const scope = organizationScope(api, session, tenantId);
+  const visible = (
+    session: MockSession,
+    tenantId: string,
+    row: StoredInpatientStay,
+    permission: StayPermission,
+  ): boolean => {
+    const scope = stayPermissionScope(api, session, tenantId, permission);
     return scope === null ? true : withinScope(scope, row.providerOrganizationId);
   };
 
@@ -256,10 +393,11 @@ export function inpatientHandlers(api: MockApi): HttpHandler[] {
     session: MockSession,
     tenantId: string,
     id: string,
+    permission: StayPermission,
   ): StoredInpatientStay | undefined => {
     const row = world().inpatientStays.find((r) => r.id === id && r.tenantId === tenantId);
     if (!row) return undefined;
-    return visible(session, tenantId, row) ? row : undefined;
+    return visible(session, tenantId, row, permission) ? row : undefined;
   };
 
   /** The body a command answers with: read back, projected, and recording nothing. */
@@ -293,7 +431,7 @@ export function inpatientHandlers(api: MockApi): HttpHandler[] {
     id: string,
     from: string[],
   ): { row: StoredInpatientStay } | { error: Response } => {
-    const row = findStay(session, tenantId, id);
+    const row = findStay(session, tenantId, id, PERMISSION_CASE_MANAGE);
     if (!row) return { error: stayNotFound(api) };
     const expected = parseIfMatch(request.headers.get('If-Match'));
     if (expected === null || expected < 1) {
@@ -315,6 +453,337 @@ export function inpatientHandlers(api: MockApi): HttpHandler[] {
   };
 
   return [
+    http.get(`${ANY}/api/v1/stay-quantity-profiles`, async ({ request }) => {
+      await wait(api);
+      quantityState();
+      const g = guardTenant(api, request, 'program.manage', false);
+      if ('error' in g) return g.error;
+      const settings = guardTenant(api, request, 'platform.tenant_settings.manage', false);
+      if ('error' in settings) return settings.error;
+      const url = new URL(request.url);
+      return HttpResponse.json(
+        {
+          items: quantityProfiles.filter(
+            (row) =>
+              profileInTenant(row, g.tenantId) &&
+              row.programId === (url.searchParams.get('programId') ?? row.programId) &&
+              row.serviceDefinitionId ===
+                (url.searchParams.get('serviceDefinitionId') ?? row.serviceDefinitionId),
+          ),
+        },
+        { headers: NO_STORE },
+      );
+    }),
+    http.get(`${ANY}/api/v1/stay-quantity-profiles/:id`, async ({ request, params }) => {
+      await wait(api);
+      quantityState();
+      const g = guardTenant(api, request, 'program.manage', false);
+      if ('error' in g) return g.error;
+      const settings = guardTenant(api, request, 'platform.tenant_settings.manage', false);
+      if ('error' in settings) return settings.error;
+      const row = quantityProfiles.find(
+        (item) => item.id === pathParam(params, 'id') && profileInTenant(item, g.tenantId),
+      );
+      return row
+        ? HttpResponse.json(row, { headers: NO_STORE })
+        : problem(api, 404, 'STAY_QUANTITY_PROFILE_NOT_FOUND', 'Profil bulunamadı');
+    }),
+    http.post(`${ANY}/api/v1/stay-quantity-profiles`, async ({ request }) => {
+      await wait(api);
+      quantityState();
+      const g = guardTenant(api, request, 'program.manage', true);
+      if ('error' in g) return g.error;
+      const settings = guardTenant(api, request, 'platform.tenant_settings.manage', true);
+      if ('error' in settings) return settings.error;
+      const missing = requireIdempotencyKey(api, request);
+      if (missing) return missing;
+      const body = await readJson<Schemas['CreateStayQuantityProfile']>(request);
+      if (
+        !body ||
+        !world().serviceDefinitions.some(
+          (item) =>
+            item.tenantId === g.tenantId && item.id === body.serviceDefinitionId && item.active,
+        ) ||
+        !world().programs.some(
+          (item) => item.tenantId === g.tenantId && item.id === body.programId,
+        ) ||
+        !body.effectiveFrom ||
+        !body.sourceReference.trim() ||
+        !['EXPLICIT_QUANTITY', 'INCLUSIVE_CIVIL_DAYS'].includes(body.basis)
+      )
+        return problem(api, 422, 'STAY_QUANTITY_PROFILE_INVALID', 'Profil alanları geçersiz');
+      try {
+        new Intl.DateTimeFormat('en', { timeZone: body.tenantZone });
+      } catch {
+        return problem(api, 422, 'STAY_QUANTITY_ZONE_INVALID', 'Saat dilimi geçersiz');
+      }
+      if (body.effectiveTo && body.effectiveTo < body.effectiveFrom)
+        return problem(api, 422, 'STAY_QUANTITY_DATE_INVALID', 'Geçerlilik aralığı geçersiz');
+      const prior = quantityProfiles.filter(
+        (item) =>
+          item.programId === body.programId &&
+          item.serviceDefinitionId === body.serviceDefinitionId,
+      );
+      const row: Schemas['StayQuantityProfile'] = {
+        ...body,
+        id: world().nextId(),
+        status: 'DRAFT',
+        versionNo: prior.length + 1,
+        rowVersion: 1,
+        createdAt: new Date().toISOString(),
+        createdBy: g.session.account.actorId,
+      };
+      quantityProfiles.push(row);
+      return HttpResponse.json(row, { status: 201, headers: { ...NO_STORE, ETag: etagOf(1) } });
+    }),
+    http.post(`${ANY}/api/v1/stay-quantity-profiles/:id/publish`, async ({ request, params }) => {
+      await wait(api);
+      quantityState();
+      const g = guardTenant(api, request, 'program.manage', true);
+      if ('error' in g) return g.error;
+      const settings = guardTenant(api, request, 'platform.tenant_settings.manage', true);
+      if ('error' in settings) return settings.error;
+      const missing = requireIdempotencyKey(api, request);
+      if (missing) return missing;
+      const row = quantityProfiles.find(
+        (item) => item.id === pathParam(params, 'id') && profileInTenant(item, g.tenantId),
+      );
+      if (!row) return problem(api, 404, 'STAY_QUANTITY_PROFILE_NOT_FOUND', 'Profil bulunamadı');
+      if (parseIfMatch(request.headers.get('If-Match')) !== row.rowVersion)
+        return problem(api, 412, 'ETAG_MISMATCH', 'Profil değişti');
+      if (row.status !== 'DRAFT' || row.createdBy === g.session.account.actorId)
+        return problem(
+          api,
+          409,
+          'STAY_QUANTITY_PUBLISH_DENIED',
+          'Taslağı farklı bir yetkili yayınlamalı',
+        );
+      if (
+        quantityProfiles.some(
+          (item) =>
+            item !== row &&
+            item.status === 'PUBLISHED' &&
+            item.programId === row.programId &&
+            item.serviceDefinitionId === row.serviceDefinitionId &&
+            item.effectiveFrom <= (row.effectiveTo ?? '9999-12-31') &&
+            row.effectiveFrom <= (item.effectiveTo ?? '9999-12-31'),
+        )
+      )
+        return problem(api, 409, 'STAY_QUANTITY_OVERLAP', 'Yayınlanmış dönem çakışıyor');
+      row.status = 'PUBLISHED';
+      row.publishedAt = new Date().toISOString();
+      row.publishedBy = g.session.account.actorId;
+      row.rowVersion += 1;
+      return HttpResponse.json(row, { headers: { ...NO_STORE, ETag: etagOf(row.rowVersion) } });
+    }),
+    http.get(
+      `${ANY}/api/v1/inpatient-stays/:stayId/quantity-profile-choices`,
+      async ({ request, params }) => {
+        await wait(api);
+        quantityState();
+        const g = guardTenant(api, request, PERMISSION_CASE_READ, false);
+        if ('error' in g) return g.error;
+        const stay = findStay(
+          g.session,
+          g.tenantId,
+          pathParam(params, 'stayId'),
+          PERMISSION_CASE_READ,
+        );
+        if (!stay) return stayNotFound(api);
+        const source = world().serviceRequests.find((item) => item.id === stay.serviceRequestId);
+        const requestedDate = new URL(request.url).searchParams.get('serviceDate');
+        const items: Schemas['StayQuantityProfileChoice'][] = quantityProfiles
+          .filter((item) => {
+            const date = requestedDate ?? quantityLocalDate(stay.admissionAt, item.tenantZone);
+            return (
+              item.status === 'PUBLISHED' &&
+              item.programId === source?.programId &&
+              item.effectiveFrom <= date &&
+              (!item.effectiveTo || item.effectiveTo >= date)
+            );
+          })
+          .flatMap((item) => {
+            const service = world().serviceDefinitions.find(
+              (entry) => entry.id === item.serviceDefinitionId && entry.active,
+            );
+            return service
+              ? [
+                  {
+                    profileId: item.id,
+                    profileVersionNo: item.versionNo,
+                    serviceDefinitionId: service.id,
+                    serviceCode: service.code,
+                    serviceName: service.name,
+                    unitType: service.defaultUnitType,
+                    basis: item.basis,
+                    tenantZone: item.tenantZone,
+                    effectiveFrom: item.effectiveFrom,
+                    ...(item.effectiveTo ? { effectiveTo: item.effectiveTo } : {}),
+                  },
+                ]
+              : [];
+          });
+        return HttpResponse.json({ items }, { headers: NO_STORE });
+      },
+    ),
+    http.get(
+      `${ANY}/api/v1/inpatient-stays/:stayId/billable-services`,
+      async ({ request, params }) => {
+        await wait(api);
+        quantityState();
+        const g = guardTenant(api, request, PERMISSION_CASE_READ, false);
+        if ('error' in g) return g.error;
+        const stay = findStay(
+          g.session,
+          g.tenantId,
+          pathParam(params, 'stayId'),
+          PERMISSION_CASE_READ,
+        );
+        if (!stay) return stayNotFound(api);
+        return HttpResponse.json(
+          { items: billableRows.get(stay.id) ?? [], stayRowVersion: stay.rowVersion },
+          { headers: NO_STORE },
+        );
+      },
+    ),
+    http.put(
+      `${ANY}/api/v1/inpatient-stays/:stayId/billable-services`,
+      async ({ request, params }) => {
+        await wait(api);
+        quantityState();
+        const g = guardTenant(api, request, PERMISSION_CASE_MANAGE, true);
+        if ('error' in g) return g.error;
+        const missing = requireIdempotencyKey(api, request);
+        if (missing) return missing;
+        const found = forCommand(request, g.session, g.tenantId, pathParam(params, 'stayId'), [
+          'AUTHORIZED',
+          'ADMITTED',
+        ]);
+        if ('error' in found) return found.error;
+        const body = await readJson<Schemas['PutStayBillableServices']>(request);
+        if (
+          !body ||
+          !Array.isArray(body.items) ||
+          body.items.length > 20 ||
+          new Set(body.items.map((item) => item.serviceDefinitionId)).size !== body.items.length
+        )
+          return problem(api, 422, 'STAY_BILLABLE_SERVICES_INVALID', 'Hizmet satırları geçersiz');
+        const source = world().serviceRequests.find(
+          (item) => item.id === found.row.serviceRequestId,
+        );
+        const admissionVersion = world().serviceRequestVersions.find(
+          (item) =>
+            item.serviceRequestId === found.row.serviceRequestId &&
+            item.versionNo === source?.currentVersionNo,
+        );
+        const primaryServiceId = admissionVersion?.items[0]?.serviceDefinitionId;
+        if (
+          body.items.length > 0 &&
+          (!primaryServiceId ||
+            !body.items.some((item) => item.serviceDefinitionId === primaryServiceId))
+        )
+          return problem(api, 422, 'STAY_PRIMARY_SERVICE_REQUIRED', 'Ana yatış hizmeti gerekli');
+        const result: Schemas['StayBillableService'][] = [];
+        for (const item of body.items) {
+          if (item.serviceDefinitionId !== primaryServiceId) {
+            const authorization = mockAuthorizations(world()).find(
+              (entry) =>
+                entry.id === item.authorizationId &&
+                entry.tenantId === g.tenantId &&
+                (entry.status === 'ACTIVE' || entry.status === 'PARTIALLY_USED') &&
+                entry.items.some((line) => line.serviceDefinitionId === item.serviceDefinitionId),
+            );
+            const approvedRequest = world().serviceRequests.find(
+              (entry) =>
+                entry.id === authorization?.requestId &&
+                entry.personId === found.row.personId &&
+                entry.providerOrganizationId === found.row.providerOrganizationId &&
+                entry.programId === source?.programId &&
+                entry.enrollmentId === source?.enrollmentId &&
+                (entry.status === 'APPROVED' || entry.status === 'PARTIALLY_APPROVED'),
+            );
+            if (!authorization || !approvedRequest)
+              return problem(
+                api,
+                422,
+                'STAY_ANCILLARY_AUTHORIZATION_REQUIRED',
+                'Ek hizmet için uygun onay gerekli',
+              );
+          }
+          const profile = quantityProfiles.find(
+            (entry) =>
+              entry.status === 'PUBLISHED' &&
+              entry.programId === source?.programId &&
+              entry.serviceDefinitionId === item.serviceDefinitionId &&
+              entry.effectiveFrom <=
+                (item.startDate ?? quantityLocalDate(found.row.admissionAt, entry.tenantZone)) &&
+              (!entry.effectiveTo ||
+                entry.effectiveTo >=
+                  (item.startDate ?? quantityLocalDate(found.row.admissionAt, entry.tenantZone))),
+          );
+          const service = world().serviceDefinitions.find(
+            (entry) => entry.id === item.serviceDefinitionId && entry.active,
+          );
+          if (!profile || !service)
+            return problem(
+              api,
+              422,
+              'STAY_BILLABLE_PROFILE_MISSING',
+              'Yayınlanmış hizmet profili gerekli',
+            );
+          if (
+            (profile.basis === 'EXPLICIT_QUANTITY' &&
+              (item.startDate || item.endDate || !item.explicitQuantity)) ||
+            (profile.basis === 'INCLUSIVE_CIVIL_DAYS' &&
+              (!item.startDate ||
+                !item.endDate ||
+                item.explicitQuantity ||
+                item.endDate < item.startDate))
+          )
+            return problem(
+              api,
+              422,
+              'STAY_BILLABLE_BASIS_MISMATCH',
+              'Hizmet miktarı alanları profil ile uyuşmuyor',
+            );
+          const days =
+            item.startDate && item.endDate
+              ? Math.round(
+                  (Date.parse(`${item.endDate}T00:00:00Z`) -
+                    Date.parse(`${item.startDate}T00:00:00Z`)) /
+                    86400000,
+                ) + 1
+              : 0;
+          const quantity =
+            profile.basis === 'INCLUSIVE_CIVIL_DAYS' ? String(days) : (item.explicitQuantity ?? '');
+          if (!/^[0-9]+(?:\.[0-9]{1,6})?$/.test(quantity) || Number(quantity) <= 0)
+            return problem(api, 422, 'STAY_BILLABLE_QUANTITY_INVALID', 'Miktar geçersiz');
+          result.push({
+            id: world().nextId(),
+            serviceDefinitionId: item.serviceDefinitionId,
+            unitType: service.defaultUnitType,
+            basis: profile.basis,
+            profileId: profile.id,
+            profileVersionNo: profile.versionNo,
+            ...(item.startDate ? { startDate: item.startDate } : {}),
+            ...(item.endDate ? { endDate: item.endDate } : {}),
+            tenantZone: profile.tenantZone,
+            billingQuantity: quantity,
+            entitlementQuantity: item.authorizationId ? quantity : null,
+            ...(item.authorizationId ? { authorizationId: item.authorizationId } : {}),
+            state: 'PROVISIONAL',
+            sourceRevision: found.row.rowVersion + 1,
+            sourceHash: `mock-${found.row.id}-${found.row.rowVersion + 1}`,
+          });
+        }
+        found.row.rowVersion += 1;
+        billableRows.set(found.row.id, result);
+        return HttpResponse.json(
+          { items: result, stayRowVersion: found.row.rowVersion },
+          { headers: { ...NO_STORE, ETag: etagOf(found.row.rowVersion) } },
+        );
+      },
+    ),
     http.get(`${ANY}/api/v1/inpatient-stays`, async ({ request }) => {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_CASE_READ, false);
@@ -348,7 +817,7 @@ export function inpatientHandlers(api: MockApi): HttpHandler[] {
         .inpatientStays.filter(
           (r) =>
             r.tenantId === g.tenantId &&
-            visible(g.session, g.tenantId, r) &&
+            visible(g.session, g.tenantId, r, PERMISSION_CASE_READ) &&
             (caseId === null || r.caseId === caseId) &&
             (personId === null || r.personId === personId) &&
             (providerOrganizationId === null ||
@@ -384,7 +853,12 @@ export function inpatientHandlers(api: MockApi): HttpHandler[] {
       const badAccess = accessHeaderProblem(api, req);
       if (badAccess) return badAccess;
 
-      const row = findStay(g.session, g.tenantId, pathParam(params, 'stayId'));
+      const row = findStay(
+        g.session,
+        g.tenantId,
+        pathParam(params, 'stayId'),
+        PERMISSION_CASE_READ,
+      );
       if (!row) return stayNotFound(api);
       const d = decide(g.session, g.tenantId, row, req);
       if (d.purposeMissing) {
@@ -408,7 +882,12 @@ export function inpatientHandlers(api: MockApi): HttpHandler[] {
         await wait(api);
         const g = guardTenant(api, request, PERMISSION_CASE_READ, false);
         if ('error' in g) return g.error;
-        const row = findStay(g.session, g.tenantId, pathParam(params, 'stayId'));
+        const row = findStay(
+          g.session,
+          g.tenantId,
+          pathParam(params, 'stayId'),
+          PERMISSION_CASE_READ,
+        );
         if (!row) return stayNotFound(api);
         if (row.status !== 'DISCHARGED' || row.dischargeAt === null) {
           return problem(
@@ -471,7 +950,21 @@ export function inpatientHandlers(api: MockApi): HttpHandler[] {
       }
       if (errors.length > 0) return validationFailed(api, errors);
 
-      const episode = world().healthCases.find((c) => c.id === caseId && c.tenantId === g.tenantId);
+      const scope = stayPermissionScope(api, g.session, g.tenantId, PERMISSION_CASE_MANAGE);
+      if (!withinScope(scope, providerOrganizationId)) {
+        return problem(
+          api,
+          403,
+          'HEALTH_CASE_PROVIDER_SCOPE',
+          'Bu sağlayıcı adına işlem yapamazsınız',
+        );
+      }
+      const episode = world().healthCases.find(
+        (c) =>
+          c.id === caseId &&
+          c.tenantId === g.tenantId &&
+          withinScope(scope, c.providerOrganizationId),
+      );
       if (!episode) return problem(api, 404, 'HEALTH_CASE_NOT_FOUND', 'Sağlık vakası bulunamadı');
       if (episode.status === 'CLOSED') {
         return problem(api, 409, 'HEALTH_CASE_CLOSED', 'Sağlık vakası kapalı', {
@@ -518,6 +1011,21 @@ export function inpatientHandlers(api: MockApi): HttpHandler[] {
         );
       }
 
+      if (body.medicalReportId) {
+        const report = world().medicalReports.find(
+          (item) => item.tenantId === g.tenantId && item.id === body.medicalReportId,
+        );
+        if (
+          !report ||
+          report.status !== 'APPROVED' ||
+          report.caseId !== caseId ||
+          report.personId !== episode.personId ||
+          report.issuingProviderOrganizationId !== providerOrganizationId
+        ) {
+          return problem(api, 422, 'ADMISSION_REPORT_REQUIRED', 'Onaylı yatış raporu gerekli');
+        }
+      }
+
       const nowIso = new Date().toISOString();
       const row: StoredInpatientStay = {
         id: world().nextId(),
@@ -537,6 +1045,7 @@ export function inpatientHandlers(api: MockApi): HttpHandler[] {
         serviceRequestId: world().nextId(),
         authorizationId: null,
         admissionDiagnosisId: body.admissionDiagnosisId ?? null,
+        medicalReportId: body.medicalReportId ?? null,
         authorizedDays: null,
         actualDays: null,
         releasedDays: null,
@@ -560,6 +1069,14 @@ export function inpatientHandlers(api: MockApi): HttpHandler[] {
         'ADMITTED',
       ]);
       if ('error' in found) return found.error;
+      const scope = stayPermissionScope(api, g.session, g.tenantId, PERMISSION_CASE_MANAGE);
+      const parent = world().healthCases.find(
+        (caseRow) =>
+          caseRow.id === found.row.caseId &&
+          caseRow.tenantId === g.tenantId &&
+          withinScope(scope, caseRow.providerOrganizationId),
+      );
+      if (!parent) return problem(api, 404, 'HEALTH_CASE_NOT_FOUND', 'Sağlık vakası bulunamadı');
       const body = await readJson<Schemas['ExtendInpatientStay']>(request);
       if (body === null) {
         return problem(api, 400, 'INVALID_REQUEST_BODY', 'İstek gövdesi geçersiz');

@@ -152,4 +152,23 @@ describe('standalone health access log', () => {
     await waitFor(() => expect(screen.queryAllByTestId('health-access-log-row')).toHaveLength(0));
     expect(read).toHaveBeenCalledTimes(before);
   });
+
+  it('resets tenant history to page one when scopes change with the same actor', async () => {
+    seedNextPage();
+    const { services, read } = mount();
+    const user = await login('admin.a');
+    await waitFor(() => expect(screen.getAllByTestId('health-access-log-row')).toHaveLength(50));
+    await user.click(screen.getByTestId('health-access-log-next'));
+    await waitFor(() => expect(screen.getAllByTestId('health-access-log-row')).toHaveLength(3));
+    const before = read.mock.calls.length;
+    services.store.setState((state) => ({
+      activeTenant: {
+        ...state.activeTenant!,
+        scopes: [{ type: 'ORGANIZATION', id: '00000000-0000-4000-8000-999999999999' }],
+      },
+    }));
+    await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(before));
+    expect(read.mock.calls.at(-1)?.[1]).toEqual({ limit: 50 });
+    await waitFor(() => expect(screen.getAllByTestId('health-access-log-row')).toHaveLength(50));
+  });
 });

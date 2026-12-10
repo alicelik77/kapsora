@@ -1,15 +1,16 @@
 import type {
-  ClaimStatus,
+  ClaimListQuery,
   CreateClaim,
   PatchClaimDraft,
   PutClaimLines,
   components,
 } from '@kapsora/api-client';
 import { etagOf } from '@kapsora/api-client';
-import { useTenantId } from '@kapsora/auth';
+import { useSession, useTenantId } from '@kapsora/auth';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useOps } from '../services';
+import { useProviderOrganizationId } from '../queries';
 
 /**
  * The provider's claims. Money on every record is the server's decimal string and is
@@ -18,31 +19,39 @@ import { useOps } from '../services';
  * not before.
  */
 
-export function useClaims(status: string) {
+export function useClaims(query: Pick<ClaimListQuery, 'status' | 'cursor' | 'limit'>) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const actorId = useSession((s) => s.session?.actorId ?? '');
+  const providerId = useProviderOrganizationId();
   return useQuery({
-    queryKey: ['provider', tenantId, 'claims', status],
-    queryFn: () => ops.claims.list(tenantId, status ? { status: status as ClaimStatus } : {}),
+    queryKey: ['provider', tenantId, 'claims', 'list', actorId, providerId, query],
+    queryFn: () => ops.claims.list(tenantId, query),
+    retry: false,
   });
 }
 
 export function useClaimsOfCase(caseId: string, canRead: boolean) {
   const ops = useOps();
   const tenantId = useTenantId();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ['provider', tenantId, 'claims', 'case', caseId],
-    queryFn: () => ops.claims.list(tenantId, { caseId, limit: 50 }),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) =>
+      ops.claims.list(tenantId, { caseId, limit: 50, ...(pageParam ? { cursor: pageParam } : {}) }),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
     enabled: caseId !== '' && canRead,
+    retry: false,
   });
 }
 
-export function useClaim(claimId: string) {
+export function useClaim(claimId: string, enabled = true) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
     queryKey: ['provider', tenantId, 'claim', claimId],
     queryFn: () => ops.claims.get(tenantId, claimId),
+    enabled: enabled && claimId !== '',
   });
 }
 

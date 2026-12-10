@@ -10,10 +10,32 @@ import { adminHandlers, hasTenantUserPermission } from './admin-handlers';
 import { roleAssignmentHandlers } from './role-assignment-handlers';
 import { roleChangeHandlers } from './role-change-handlers';
 import { tenantSettingsHandlers } from './tenant-settings-handlers';
+import {
+  healthFinancePolicyHandlers,
+  resetHealthFinancePolicyMock,
+} from './health-finance-policy-handlers';
+import {
+  invoiceActivationHandlers,
+  resetInvoiceActivationMock,
+} from './invoice-activation-handlers';
+import {
+  admissionActivationHandlers,
+  resetAdmissionActivationMock,
+} from './admission-activation-handlers';
+import {
+  admissionPayerActivationHandlers,
+  resetAdmissionPayerActivationMock,
+} from './admission-payer-activation-handlers';
+import {
+  financeActivationHandlers,
+  resetFinanceActivationMock,
+} from './finance-activation-handlers';
 import { invitationHandlers } from './invitation-handlers';
+import { memberInvitationHandlers, resetMemberInvitationMock } from './member-invitation-handlers';
 import { MockInvitationState } from './invitation-state';
 import { lodgingTermsHandlers } from './lodging-terms-handlers';
 import { batchHandlers } from './batch-handlers';
+import { batchEligibilityHandlers, resetBatchEligibilityMock } from './batch-eligibility-handlers';
 import { benefitHandlers } from './benefit-handlers';
 import { catalogHandlers } from './catalog-handlers';
 import { claimHandlers } from './claim-handlers';
@@ -24,7 +46,12 @@ import { entitlementHandlers } from './entitlement-handlers';
 import { healthHandlers } from './health-handlers';
 import { importHandlers } from './import-handlers';
 import { invoiceHandlers } from './invoice-handlers';
+import {
+  electronicInvoiceHandlers,
+  resetElectronicInvoiceMock,
+} from './electronic-invoice-handlers';
 import { inpatientHandlers } from './inpatient-handlers';
+import { programClinicalConfigHandlers } from './program-clinical-config-handlers';
 import { medicalReportHandlers } from './medical-report-handlers';
 import { notificationHandlers } from './notification-handlers';
 import { pricingHandlers } from './pricing-handlers';
@@ -225,7 +252,15 @@ export class MockApi {
   }
 
   reset(): void {
+    resetHealthFinancePolicyMock(this);
+    resetElectronicInvoiceMock(this);
+    resetBatchEligibilityMock(this);
+    resetInvoiceActivationMock(this);
+    resetAdmissionActivationMock(this);
+    resetAdmissionPayerActivationMock(this);
+    resetFinanceActivationMock(this);
     this.invitations.reset();
+    resetMemberInvitationMock(this);
     this.accommodationSettings.clear();
     this.tenantSettingsReceipts.clear();
     this.tenantSettingsEvents.length = 0;
@@ -350,6 +385,17 @@ export class MockApi {
             (app === null || app === 'backoffice') &&
             hasTenantUserPermission(account, code, 'platform.tenant_settings.read') &&
             hasTenantUserPermission(account, code, 'platform.tenant_settings.manage'),
+          canReadHealthFinancePolicy:
+            (app === null || app === 'backoffice') &&
+            hasTenantUserPermission(account, code, 'health_finance_policy.read'),
+          canDraftHealthFinancePolicy:
+            (app === null || app === 'backoffice') &&
+            hasTenantUserPermission(account, code, 'health_finance_policy.read') &&
+            hasTenantUserPermission(account, code, 'health_finance_policy.draft'),
+          canPublishHealthFinancePolicy:
+            (app === null || app === 'backoffice') &&
+            hasTenantUserPermission(account, code, 'health_finance_policy.read') &&
+            hasTenantUserPermission(account, code, 'health_finance_policy.publish'),
           // The access grants that narrow the permissions above. A provider-side role is an
           // ORGANIZATION grant, and it is what every provider boundary in the API is read
           // from — there is no second, client-side rule that could disagree with it.
@@ -523,6 +569,83 @@ export async function readJson<T>(request: Request): Promise<T | null> {
     return (await request.json()) as T;
   } catch {
     return null;
+  }
+}
+
+/** Login has a stricter wire contract than the other mock JSON endpoints. */
+async function readLoginBody(
+  request: Request,
+): Promise<
+  | { kind: 'ok'; username: string; password: string }
+  | { kind: 'media' }
+  | { kind: 'body' }
+  | { kind: 'origin' }
+> {
+  const type = request.headers.get('Content-Type');
+  // Headers folds repeated field lines into a comma-separated value.
+  if (!type || !/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?\s*$/i.test(type)) {
+    return { kind: 'media' };
+  }
+
+  const origin = request.headers.get('Origin');
+  const fetchSite = request.headers.get('Sec-Fetch-Site');
+  if (origin !== null) {
+    // Validate the authority before URL parsing: WHATWG URL silently fixes an empty
+    // port, Unicode hostname, or IPv4 shorthand that the Go login guard refuses.
+    const authority = /^(https?):\/\/(\[[^\]]+\]|[a-zA-Z0-9.-]+)(?::([0-9]+))?$/i.exec(origin);
+    if (!authority) return { kind: 'origin' };
+    const rawHost = authority[2]!;
+    if (authority[3] && (Number(authority[3]) < 1 || Number(authority[3]) > 65535)) {
+      return { kind: 'origin' };
+    }
+    if (!rawHost.startsWith('[')) {
+      const labels = rawHost.toLowerCase().replace(/\.$/, '').split('.');
+      if (
+        rawHost.length > 253 ||
+        labels.some(
+          (label) =>
+            label.length === 0 || label.length > 63 || label.startsWith('-') || label.endsWith('-'),
+        )
+      ) {
+        return { kind: 'origin' };
+      }
+    }
+    try {
+      const parsed = new URL(origin);
+      if (!rawHost.startsWith('[') && parsed.hostname !== rawHost.toLowerCase()) {
+        return { kind: 'origin' };
+      }
+      if (parsed.origin !== new URL(request.url).origin) return { kind: 'origin' };
+    } catch {
+      return { kind: 'origin' };
+    }
+    if (fetchSite !== null && fetchSite !== 'same-origin') return { kind: 'origin' };
+  } else if (fetchSite !== null && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    return { kind: 'origin' };
+  }
+
+  let raw: string;
+  try {
+    raw = await request.text();
+  } catch {
+    return { kind: 'body' };
+  }
+  if (new TextEncoder().encode(raw).length > 4096) return { kind: 'body' };
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (value === null || typeof value !== 'object' || Array.isArray(value))
+      return { kind: 'body' };
+    const fields = Object.keys(value);
+    if (fields.length !== 2 || !fields.includes('username') || !fields.includes('password')) {
+      return { kind: 'body' };
+    }
+    const login = value as { username: unknown; password: unknown };
+    if (typeof login.username !== 'string' || typeof login.password !== 'string') {
+      return { kind: 'body' };
+    }
+    return { kind: 'ok', username: login.username, password: login.password };
+  } catch {
+    return { kind: 'body' };
   }
 }
 
@@ -1139,8 +1262,14 @@ export function createHandlers(api: MockApi): HttpHandler[] {
 
     http.post(`${ANY}/api/v1/session/login`, async ({ request }) => {
       await wait(api);
-      const body = await readJson<{ username?: string; password?: string }>(request);
-      if (!body || typeof body.username !== 'string' || typeof body.password !== 'string') {
+      const body = await readLoginBody(request);
+      if (body.kind === 'media') {
+        return problem(api, 415, 'UNSUPPORTED_MEDIA_TYPE', 'Content-Type application/json olmalı');
+      }
+      if (body.kind === 'origin') {
+        return problem(api, 403, 'LOGIN_ORIGIN_REJECTED', 'Giriş kaynağı reddedildi');
+      }
+      if (body.kind === 'body') {
         return problem(api, 400, 'INVALID_REQUEST_BODY', 'İstek gövdesi geçersiz');
       }
       // Demo accounts accept the shared demo password convention. Invitation-created
@@ -1775,7 +1904,14 @@ export function createHandlers(api: MockApi): HttpHandler[] {
     ...roleAssignmentHandlers(api),
     ...roleChangeHandlers(api),
     ...tenantSettingsHandlers(api),
+    ...healthFinancePolicyHandlers(api),
+    ...batchEligibilityHandlers(api),
+    ...invoiceActivationHandlers(api),
+    ...admissionActivationHandlers(api),
+    ...admissionPayerActivationHandlers(api),
+    ...financeActivationHandlers(api),
     ...invitationHandlers(api),
+    ...memberInvitationHandlers(api),
     ...organizationHandlers,
     ...peopleHandlers,
     ...eligibilityHandlers(api),
@@ -1801,12 +1937,14 @@ export function createHandlers(api: MockApi): HttpHandler[] {
     // built against both.
     ...medicalReportHandlers(api),
     ...inpatientHandlers(api),
+    ...programClinicalConfigHandlers(api),
     ...claimHandlers(api),
     // M6: the properties, their room types, the allotment and the availability search.
     ...accommodationHandlers(api),
     ...lodgingTermsHandlers(api),
     // M7: the invoice a provider raised elsewhere, and the claims it collects.
     ...invoiceHandlers(api),
+    ...electronicInvoiceHandlers(api),
     ...batchHandlers(api),
     ...settlementHandlers(api),
     ...reimbursementHandlers(api),

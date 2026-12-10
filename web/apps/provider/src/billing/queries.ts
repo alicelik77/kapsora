@@ -10,7 +10,7 @@ import type {
   PutInvoiceAllocations,
 } from '@kapsora/api-client';
 import { useTenantId } from '@kapsora/auth';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useOps } from '../services';
 
@@ -20,13 +20,19 @@ import { useOps } from '../services';
  * figure is the server's string and nothing here adds two of them.
  */
 
-export function useEarnings(providerId: string | null, query: EarningsQuery) {
+export function useEarnings(
+  providerId: string | null,
+  query: EarningsQuery,
+  enabled = true,
+  context = '',
+) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
-    queryKey: ['provider', tenantId, 'billing', 'earnings', providerId, query],
+    queryKey: ['provider', tenantId, 'billing', 'earnings', providerId, query, context],
     queryFn: () => ops.billing.earnings(tenantId, providerId!, query),
-    enabled: providerId !== null,
+    enabled: enabled && providerId !== null,
+    ...(context ? { staleTime: 0 } : {}),
   });
 }
 
@@ -36,6 +42,61 @@ export function useInvoices(query: InvoiceListQuery) {
   return useQuery({
     queryKey: ['provider', tenantId, 'billing', 'invoices', query],
     queryFn: () => ops.billing.listInvoices(tenantId, { limit: 100, ...query }),
+  });
+}
+
+/** Complete provider-context invoice payer references, separate from directory reads. */
+export function useInvoicePayerOptions(
+  providerId: string | null,
+  enabled: boolean,
+  context: string,
+) {
+  const ops = useOps();
+  const tenantId = useTenantId();
+  return useQuery({
+    queryKey: ['provider', tenantId, 'billing', 'invoice-payer-options', providerId, context],
+    enabled: enabled && providerId !== null,
+    retry: false,
+    staleTime: 0,
+    queryFn: async () => {
+      const choices = new Map<string, { id: string; displayName: string }>();
+      const seenCursors = new Set<string>();
+      let cursor: string | undefined;
+      do {
+        const page = await ops.billing.listInvoicePayerOptions(tenantId, providerId!, {
+          limit: 100,
+          ...(cursor ? { cursor } : {}),
+        });
+        for (const item of page.items) choices.set(item.id, item);
+        cursor = page.nextCursor ?? undefined;
+        if (cursor && seenCursors.has(cursor))
+          throw new Error('Repeated invoice payer option cursor');
+        if (cursor) seenCursors.add(cursor);
+      } while (cursor);
+      return [...choices.values()];
+    },
+  });
+}
+
+/** Cursor pages for the draft batch picker; the page size is only a transport bound. */
+export function useBatchInvoiceCandidates(
+  batchId: string,
+  providerId: string | null,
+  enabled: boolean,
+) {
+  const ops = useOps();
+  const tenantId = useTenantId();
+  return useInfiniteQuery({
+    queryKey: ['provider', tenantId, 'billing', 'batch-invoice-candidates', providerId, batchId],
+    initialPageParam: '' as string,
+    retry: false,
+    enabled: enabled && providerId !== null,
+    queryFn: ({ pageParam }) =>
+      ops.billing.listBatchInvoiceCandidates(tenantId, batchId, {
+        pageSize: 100,
+        ...(pageParam ? { cursor: pageParam } : {}),
+      }),
+    getNextPageParam: (last) => last.nextCursor || undefined,
   });
 }
 
@@ -123,6 +184,34 @@ export function useBatches(query: BatchListQuery) {
   return useQuery({
     queryKey: ['provider', tenantId, 'billing', 'batches', query],
     queryFn: () => ops.billing.listBatches(tenantId, { limit: 100, ...query }),
+  });
+}
+
+/** A complete advisory set; each server page is bounded and duplicate matches collapse by id. */
+export function useBatchPayerOptions(providerId: string | null, enabled: boolean, context: string) {
+  const ops = useOps();
+  const tenantId = useTenantId();
+  return useQuery({
+    queryKey: ['provider', tenantId, 'billing', 'batch-payer-options', providerId, context],
+    enabled: enabled && providerId !== null,
+    retry: false,
+    staleTime: 0,
+    queryFn: async () => {
+      const choices = new Map<string, { id: string; displayName: string }>();
+      const seenCursors = new Set<string>();
+      let cursor: string | undefined;
+      do {
+        const page = await ops.billing.listBatchPayerOptions(tenantId, providerId!, {
+          limit: 100,
+          ...(cursor ? { cursor } : {}),
+        });
+        for (const item of page.items) choices.set(item.id, item);
+        cursor = page.nextCursor ?? undefined;
+        if (cursor && seenCursors.has(cursor)) throw new Error('Repeated payer option cursor');
+        if (cursor) seenCursors.add(cursor);
+      } while (cursor);
+      return [...choices.values()];
+    },
   });
 }
 

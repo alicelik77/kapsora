@@ -2,20 +2,29 @@ import { tenantColor, useAccountWatch, useSession, useSessionStore } from '@kaps
 import { useTranslation } from '@kapsora/i18n';
 import {
   AppShell,
+  AppIcon,
   Badge,
   Button,
   DropdownMenu,
+  GuidedTour,
   HelpButton,
   HelpDrawer,
+  HelpTaskLauncher,
   cn,
   pageHelpFor,
+  tasksForPath,
+  useHelpTask,
   useToast,
+  useOnboardingTour,
 } from '@kapsora/ui';
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useState } from 'react';
-import { HELP_ROUTES } from '../help';
-import { visibleNavEntries } from '../nav';
+import { helpRoutesForLocation } from '../help';
+import { backofficeHelpTasks } from '../help-tasks';
+import { groupedNavEntries, visibleNavEntries } from '../nav';
+import { presentationCopy } from '../presentationCopy';
 import { currentTheme, toggleTheme } from '../theme';
+import { backofficeTourSteps } from '../tour';
 
 /** Header + sidebar shell for every signed-in screen. */
 /** Drawn icons for the theme toggle: one stroke weight, no glyph standing in for them. */
@@ -46,7 +55,8 @@ function MoonIcon() {
 }
 
 export function AppLayout() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const copy = presentationCopy(i18n.language);
   const navigate = useNavigate();
   const store = useSessionStore();
   // The session is shared by every tab and app: when this tab comes back to the front, make
@@ -62,11 +72,13 @@ export function AppLayout() {
     }
   });
   const me = useSession((s) => s.me);
+  const session = useSession((s) => s.session);
   const active = useSession((s) => s.activeTenant);
   const [theme, setTheme] = useState(() => currentTheme());
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const search = useRouterState({ select: (s) => s.location.search });
   const [helpOpen, setHelpOpen] = useState(false);
-  const help = pageHelpFor('backoffice', pathname, HELP_ROUTES, {
+  const help = pageHelpFor('backoffice', pathname, helpRoutesForLocation(pathname, search), {
     title: t('help.open'),
     purpose: t('help.none'),
   });
@@ -78,12 +90,47 @@ export function AppLayout() {
     active?.canReadTenantUsers === true,
     active?.canManageTenantRoles === true,
     active?.canReadTenantSettings === true,
+    active?.canReadHealthFinancePolicy === true,
   );
+  const tourScope =
+    session && active && !session.mustChangePassword
+      ? { userId: session.actorId, tenantId: active.tenant.id, app: 'backoffice', version: '2' }
+      : undefined;
+  const tourSteps = backofficeTourSteps(entries, active?.permissions ?? []);
+  const tasks = backofficeHelpTasks(
+    active?.permissions ?? [],
+    active?.canManageTenantUsers === true,
+    pathname,
+  );
+  const taskScope = tourScope
+    ? `${tourScope.userId}:${tourScope.tenantId}:${active?.canManageTenantUsers === true}:${(active?.permissions ?? []).slice().sort().join(',')}`
+    : undefined;
+  const task = useHelpTask(taskScope, tasks);
+  const tour = useOnboardingTour({
+    scope: tourScope,
+    enabled: Boolean(tourScope),
+    canAutoStart: pathname === '/' && !helpOpen && !task.active,
+  });
+  const tourKey = tourScope
+    ? `${tourScope.userId}:${tourScope.tenantId}:${tourScope.app}:${tourScope.version}`
+    : 'pending';
   const currentEntry = entries
     .filter((entry) =>
       entry.path === '/' ? pathname === '/' : pathname.startsWith(entry.match ?? entry.path),
     )
     .sort((a, b) => (b.match ?? b.path).length - (a.match ?? a.path).length)[0]?.key;
+  const contextualTasks = tasksForPath(pathname, tasks);
+  const orderedTasks = [
+    ...contextualTasks,
+    ...tasks.filter(
+      (candidate) => !contextualTasks.some((contextual) => contextual.id === candidate.id),
+    ),
+  ];
+  function startTask(id: string) {
+    tour.skip();
+    setHelpOpen(false);
+    task.start(id);
+  }
 
   async function logout() {
     try {
@@ -94,7 +141,7 @@ export function AppLayout() {
   }
 
   const header = (
-    <div className="flex h-14 items-center gap-2 px-3 sm:gap-4 sm:px-4 md:px-6">
+    <div className="flex h-16 items-center gap-2 px-3 sm:gap-4 sm:px-4 md:px-6">
       <Link
         to="/"
         activeOptions={{ exact: true }}
@@ -136,8 +183,30 @@ export function AppLayout() {
             {theme === 'dark' ? <MoonIcon /> : <SunIcon />}
           </Button>
         </div>
-        <HelpButton label={t('help.open')} expanded={helpOpen} onClick={() => setHelpOpen(true)} />
-        <HelpDrawer open={helpOpen} onOpenChange={setHelpOpen} page={help} />
+        <HelpButton
+          label={t('help.open')}
+          expanded={helpOpen}
+          onClick={() => {
+            if (tour.open) tour.skip();
+            task.stop();
+            setHelpOpen(true);
+          }}
+        />
+        <HelpDrawer
+          open={helpOpen}
+          onOpenChange={setHelpOpen}
+          page={help}
+          onReplayOnboarding={() => {
+            task.stop();
+            tour.start();
+          }}
+        >
+          <HelpTaskLauncher
+            tasks={orderedTasks}
+            primaryTaskIds={contextualTasks.map((entry) => entry.id)}
+            onStart={startTask}
+          />
+        </HelpDrawer>
         <DropdownMenu
           trigger={
             <Button variant="secondary" size="sm" aria-label={t('header.userMenu')}>
@@ -170,31 +239,56 @@ export function AppLayout() {
   );
 
   const nav = (
-    <nav aria-label={t('nav.mainMenu')} className="p-3">
-      <ul className="grid gap-0.5">
-        {entries.map((entry) => {
-          const current = entry.key === currentEntry;
-          return (
-            <li key={entry.key}>
-              <Link
-                to={entry.path}
-                activeOptions={{ exact: true }}
-                aria-current={current ? 'page' : undefined}
-                className={cn(
-                  'block rounded-md px-3 py-2 text-sm',
-                  current
-                    ? 'bg-primary-soft text-primary-strong font-medium'
-                    : 'text-fg hover:bg-surface-raised',
-                  !entry.implemented && 'text-fg-muted',
-                )}
-              >
-                {t(entry.labelKey)}
-                {!entry.implemented ? <span className="ml-1 text-xs opacity-70">·</span> : null}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
+    <nav aria-label={t('nav.mainMenu')} className="bg-nav text-nav-fg min-h-full px-3 py-5">
+      <div className="px-3 pb-4 text-xs font-semibold tracking-[0.14em] text-nav-muted uppercase">
+        {copy.workspace}
+      </div>
+      <Link
+        to="/"
+        activeOptions={{ exact: true }}
+        aria-current={currentEntry === 'home' ? 'page' : undefined}
+        className={cn(
+          'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
+          currentEntry === 'home'
+            ? 'bg-nav-active text-nav-fg'
+            : 'text-nav-muted hover:bg-nav-active hover:text-nav-fg',
+        )}
+      >
+        <AppIcon name="home" className="size-[18px] shrink-0" />
+        {t('nav.home')}
+      </Link>
+      {groupedNavEntries(entries).map((group) => (
+        <div key={group.key} className="mt-5">
+          <h2 className="px-3 pb-1.5 text-xs font-semibold tracking-[0.12em] text-nav-muted uppercase">
+            {copy.sections[group.key]}
+          </h2>
+          <ul className="grid gap-0.5">
+            {group.entries.map((entry) => {
+              const current = entry.key === currentEntry;
+              return (
+                <li key={entry.key}>
+                  <Link
+                    to={entry.path}
+                    activeOptions={{ exact: true }}
+                    aria-current={current ? 'page' : undefined}
+                    className={cn(
+                      'flex min-h-9 items-center gap-3 rounded-lg px-3 py-2 text-[13px] transition-colors',
+                      current
+                        ? 'bg-nav-active font-semibold text-nav-fg'
+                        : 'text-nav-muted hover:bg-nav-active hover:text-nav-fg',
+                    )}
+                  >
+                    <AppIcon name={entry.key} className="size-[17px] shrink-0" />
+                    <span className="min-w-0 leading-5">
+                      {entry.key === 'claims' ? copy.claimsLabel : t(entry.labelKey)}
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
     </nav>
   );
 
@@ -209,6 +303,26 @@ export function AppLayout() {
       {/* Signing out clears the tenant a frame before the route changes. Every screen in
           here is tenant-scoped and would throw on that frame, so hold the outlet back. */}
       {active ? <Outlet /> : null}
+      <GuidedTour
+        key={tourKey}
+        open={tour.open}
+        steps={tourSteps}
+        onSkip={tour.skip}
+        onFinish={tour.finish}
+        onNavigate={(path) => {
+          void navigate({ href: path });
+        }}
+      />
+      <GuidedTour
+        key={`${taskScope ?? 'pending'}:${task.active?.id ?? 'none'}`}
+        open={Boolean(task.active)}
+        steps={task.active?.steps ?? []}
+        onSkip={task.stop}
+        onFinish={task.stop}
+        onNavigate={(path) => {
+          void navigate({ href: path });
+        }}
+      />
     </AppShell>
   );
 }

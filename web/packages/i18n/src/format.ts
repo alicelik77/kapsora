@@ -59,6 +59,78 @@ export function formatDateTime(
   }).format(d);
 }
 
+// API money is numeric(20,6): at most 14 integer digits and 6 fractional digits.
+// Accept a small superset of decimal text for older callers, but never allocate based
+// on an unbounded exponent or convert a decimal string through binary floating point.
+const DECIMAL_TEXT = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d{1,3}))?$/;
+const MAX_MONEY_TEXT = 128;
+const MAX_EXPONENT = 30;
+const MAX_INTEGER_DIGITS = 30;
+const localeDigits = new Map<string, string[]>();
+
+function digitsFor(locale: string): string[] {
+  const cached = localeDigits.get(locale);
+  if (cached) return cached;
+  const formatter = new Intl.NumberFormat(locale, { useGrouping: false, maximumFractionDigits: 0 });
+  const digits = Array.from({ length: 10 }, (_, digit) =>
+    formatter
+      .formatToParts(BigInt(digit))
+      .filter((part) => part.type === 'integer')
+      .map((part) => part.value)
+      .join(''),
+  );
+  localeDigits.set(locale, digits);
+  return digits;
+}
+
+function exactMoneyParts(
+  text: string,
+): { integer: bigint; fraction: string; negative: boolean } | null {
+  const trimmed = text.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_MONEY_TEXT) return null;
+  const match = DECIMAL_TEXT.exec(trimmed);
+  if (!match) return null;
+  const exponent = match[5] ? parseInt(match[5], 10) : 0;
+  if (Math.abs(exponent) > MAX_EXPONENT) return null;
+  const whole = match[2] ?? '0';
+  const fraction = match[3] ?? match[4] ?? '';
+  const digits = whole + fraction;
+  const point = whole.length + exponent;
+  const integerText = point <= 0 ? '0' : digits.slice(0, point).padEnd(point, '0');
+  const significant = integerText.replace(/^0+(?=\d)/, '');
+  if (significant.length > MAX_INTEGER_DIGITS) return null;
+  const fractionalText = point < 0 ? '0'.repeat(-point) + digits : digits.slice(point);
+  const firstTwo = fractionalText.slice(0, 2).padEnd(2, '0');
+  const third = fractionalText[2] ?? '0';
+  const cents = BigInt(significant) * 100n + BigInt(firstTwo) + (third >= '5' ? 1n : 0n);
+  return {
+    integer: cents / 100n,
+    fraction: String(cents % 100n).padStart(2, '0'),
+    negative: match[1] === '-',
+  };
+}
+
+function formatExactMoney(text: string, locale: string): string | null {
+  const amount = exactMoneyParts(text);
+  if (!amount) return null;
+  const formatter = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  // A numeric -0 is only a locale template for the sign/literals. No decimal
+  // magnitude from the API string enters Number or another floating point value.
+  const signed = amount.negative ? (amount.integer === 0n ? -0 : -amount.integer) : amount.integer;
+  const digits = digitsFor(locale);
+  return formatter
+    .formatToParts(signed)
+    .map((part) =>
+      part.type === 'fraction'
+        ? [...amount.fraction].map((digit) => digits[digit.charCodeAt(0) - 48]).join('')
+        : part.value,
+    )
+    .join('');
+}
+
 /** Money with the ISO code after the amount, e.g. "1.250,00 TRY", in every locale. */
 export function formatMoney(
   amount: number | string | null | undefined,
@@ -66,13 +138,16 @@ export function formatMoney(
   ctx: FormatContext = {},
 ): string {
   if (amount === null || amount === undefined || amount === '') return '';
-  const n = typeof amount === 'string' ? Number(amount) : amount;
-  if (!Number.isFinite(n)) return '';
   const code = currencyCode.toUpperCase();
+  if (typeof amount === 'string') {
+    const exact = formatExactMoney(amount, ctx.locale ?? DEFAULT_LOCALE);
+    return exact === null ? '' : `${exact} ${code}`;
+  }
+  if (!Number.isFinite(amount)) return '';
   const number = new Intl.NumberFormat(ctx.locale ?? DEFAULT_LOCALE, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(n);
+  }).format(amount);
   return `${number} ${code}`;
 }
 

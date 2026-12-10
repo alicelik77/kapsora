@@ -117,7 +117,11 @@ export function ReimbursementPage() {
       <PageHeader
         title={record.reference}
         actions={
-          <Badge tone={reimbursementTone(record.status)} data-testid="reimbursement-status">
+          <Badge
+            tone={reimbursementTone(record.status)}
+            data-testid="reimbursement-status"
+            data-tour="reimbursement-result-status"
+          >
             {t(`billing.reimbursementStatus.${record.status}`)}
           </Badge>
         }
@@ -136,6 +140,7 @@ export function ReimbursementPage() {
 
       <Card>
         <dl
+          data-tour="reimbursement-review-facts"
           className="max-w-lg grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm"
           data-testid="reimbursement-facts"
         >
@@ -261,6 +266,7 @@ export function ReimbursementPage() {
               requiredLabel={t('common.requiredMark')}
             >
               <Select
+                data-tour="reimbursement-decision-choice"
                 name="choice"
                 value={choice}
                 onChange={(e) => setChoice(e.target.value as Choice)}
@@ -318,7 +324,12 @@ export function ReimbursementPage() {
                 problem={decide.isError ? problemOf(decide.error) : null}
                 className="mb-3"
               />
-              <Button type="submit" loading={decide.isPending} data-testid="decide-reimbursement">
+              <Button
+                type="submit"
+                loading={decide.isPending}
+                data-testid="decide-reimbursement"
+                data-tour="reimbursement-decide"
+              >
                 {t('billing.office.decideReimbursement')}
               </Button>
             </div>
@@ -343,6 +354,7 @@ export function ReimbursementPage() {
               requiredLabel={t('common.requiredMark')}
             >
               <Input
+                data-tour="reimbursement-payment-reference"
                 name="paymentReference"
                 value={paymentReference}
                 onChange={(e) => setPaymentReference(e.target.value)}
@@ -355,6 +367,7 @@ export function ReimbursementPage() {
               loading={pay.isPending}
               disabled={paymentReference.trim() === ''}
               data-testid="pay-reimbursement"
+              data-tour="reimbursement-pay"
             >
               {t('billing.office.recordReimbursementPayment')}
             </Button>

@@ -128,6 +128,13 @@ export const NAV_ENTRIES: NavEntry[] = [
     match: '/billing',
   },
   {
+    key: 'fiscalInbox',
+    path: '/fiscal/inbox',
+    labelKey: 'nav.fiscalInbox',
+    implemented: true,
+    permission: 'fiscal.edocument.read',
+  },
+  {
     key: 'worklist',
     path: '/worklist',
     labelKey: 'nav.worklist',
@@ -157,6 +164,12 @@ export const NAV_ENTRIES: NavEntry[] = [
     implemented: true,
   },
   {
+    key: 'healthFinancePolicy',
+    path: '/admin/health-finance-policy',
+    labelKey: 'nav.healthFinancePolicy',
+    implemented: true,
+  },
+  {
     key: 'roleChanges',
     path: '/admin/role-change-requests',
     labelKey: 'nav.roleChanges',
@@ -170,6 +183,44 @@ export const NAV_ENTRIES: NavEntry[] = [
     permission: 'audit.read',
   },
 ];
+
+/** A task-first order for the sidebar and the home directory. Empty groups are omitted. */
+export const NAV_GROUPS = [
+  {
+    key: 'work',
+    entries: ['worklist', 'requests', 'health', 'claims', 'medicalReports', 'lodging'],
+  },
+  { key: 'members', entries: ['people', 'wallets', 'adjustments', 'programs', 'imports'] },
+  {
+    key: 'finance',
+    entries: ['billing', 'fiscalInbox', 'pricing', 'contracts', 'providers', 'organizations'],
+  },
+  {
+    key: 'manage',
+    entries: [
+      'catalog',
+      'codeSystems',
+      'rules',
+      'reports',
+      'notifications',
+      'admin',
+      'tenantSettings',
+      'healthFinancePolicy',
+      'roleChanges',
+      'security',
+    ],
+  },
+] as const;
+
+export function groupedNavEntries(entries: readonly NavEntry[]) {
+  return NAV_GROUPS.map((group) => ({
+    key: group.key,
+    entries: group.entries.flatMap((key) => {
+      const entry = entries.find((item) => item.key === key && item.implemented);
+      return entry ? [entry] : [];
+    }),
+  })).filter((group) => group.entries.length > 0);
+}
 
 /** Destinations on the health landing, based on grants in the active tenant. */
 export function healthAccess(permissions: readonly string[]) {
@@ -203,14 +254,21 @@ export function visibleNavEntries(
   canReadTenantUsers = false,
   canManageTenantRoles = false,
   canReadTenantSettings = false,
+  canReadHealthFinancePolicy = false,
 ): NavEntry[] {
   return NAV_ENTRIES.flatMap((entry) => {
     if (entry.key === 'health')
       return Object.values(healthAccess(permissions)).some(Boolean) ? [entry] : [];
     if (entry.key === 'wallets') return canDiscoverWallets(permissions) ? [entry] : [];
     if (entry.key === 'admin')
-      return canReadTenantUsers || canManageTenantRoles || canReadTenantSettings ? [entry] : [];
+      return canReadTenantUsers ||
+        canManageTenantRoles ||
+        canReadTenantSettings ||
+        canReadHealthFinancePolicy
+        ? [entry]
+        : [];
     if (entry.key === 'tenantSettings') return canReadTenantSettings ? [entry] : [];
+    if (entry.key === 'healthFinancePolicy') return canReadHealthFinancePolicy ? [entry] : [];
     if (entry.key === 'roleChanges') return canManageTenantRoles ? [entry] : [];
     if (entry.key === 'billing') {
       const path = billingLanding(permissions);

@@ -1,0 +1,41 @@
+export function requestReviewCopy(language: string) {
+  return language.startsWith('en')
+    ? {
+        presets: 'Quick status filters',
+        all: 'All',
+        review: 'Awaiting review',
+        documents: 'Awaiting documents',
+        draft: 'Drafts',
+        open: 'View request',
+        nextStep: 'Next step',
+        editDraft: 'Check the requested items and documents before submitting.',
+        reviewPending: 'Review the items, system results, and documents before making a decision.',
+        documentPending: 'Check the required documents and the request details.',
+        outcome: 'Review the recorded outcome and supporting details.',
+        items: 'Requested items',
+        system: 'System results',
+        documentsSection: 'Documents',
+        decision: 'Decision',
+        outcomeSection: 'Outcome',
+        history: 'Version history',
+      }
+    : {
+        presets: 'Hızlı durum filtreleri',
+        all: 'Tümü',
+        review: 'İnceleme bekleyen',
+        documents: 'Belge bekleyen',
+        draft: 'Taslak',
+        open: 'Talebi görüntüle',
+        nextStep: 'Sonraki adım',
+        editDraft: 'Göndermeden önce talep kalemlerini ve belgeleri kontrol edin.',
+        reviewPending: 'Karar vermeden önce kalemleri, sistem sonuçlarını ve belgeleri inceleyin.',
+        documentPending: 'Gerekli belgeleri ve talep ayrıntılarını kontrol edin.',
+        outcome: 'Kaydedilen sonucu ve ilgili ayrıntıları inceleyin.',
+        items: 'Talep kalemleri',
+        system: 'Sistem sonuçları',
+        documentsSection: 'Belgeler',
+        decision: 'Karar',
+        outcomeSection: 'Sonuç',
+        history: 'Sürüm geçmişi',
+      };
+}

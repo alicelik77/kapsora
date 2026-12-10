@@ -138,8 +138,16 @@ describe('the waiting list', () => {
 });
 
 describe('lodging terms on a contract version', () => {
+  function useAccommodationContract(versionId: string) {
+    const version = api.world.contractVersions.find((v) => v.id === versionId);
+    const contract = api.world.contracts.find((c) => c.id === version?.contractId);
+    if (!contract) throw new Error('fixture: lodging terms version has no parent contract');
+    contract.domainCode = 'ACCOMMODATION';
+  }
+
   it('are read on a published version and written on a draft', async () => {
     const withTerms = api.world.lodgingTerms[0]!;
+    useAccommodationContract(withTerms.contractVersionId);
     mount(`/contract-versions/${withTerms.contractVersionId}`);
     await login();
     const card = await screen.findByTestId('lodging-terms');
@@ -152,6 +160,7 @@ describe('lodging terms on a contract version', () => {
       (v) =>
         v.status === 'DRAFT' && !api.world.lodgingTerms.some((x) => x.contractVersionId === v.id),
     )!;
+    useAccommodationContract(draft.id);
     mount(`/contract-versions/${draft.id}`);
     const user = await login();
     const form = await screen.findByTestId('lodging-terms-form');

@@ -102,6 +102,21 @@ it('reviews the tenant while anonymous, creates one account, and shows a selecta
   );
 });
 
+it('keeps member invitations on the new-account path', async () => {
+  const { tenant, code } = await fixture();
+  const { services } = mount();
+  vi.spyOn(services.ops.admin, 'inspectNewInvitation').mockResolvedValueOnce({
+    tenantDisplayName: tenant.displayName,
+    invitationStatus: 'PENDING',
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    purpose: 'MEMBER',
+    personConfirmation: 'A*** B***',
+  });
+  const { consent } = await preview(code);
+  expect(consent).toHaveTextContent('A*** B***');
+  expect(screen.queryByRole('link', { name: /Hesabım var/ })).not.toBeInTheDocument();
+});
+
 it('re-enters the password and retries the same command after a lost acceptance response', async () => {
   const { code } = await fixture();
   const { services } = mount();

@@ -297,17 +297,23 @@ describe('worklist', () => {
     await login('admin.a');
     await history.push('/worklist?view=overdue');
     const table = await screen.findByTestId('worklist-table');
-    const lateRows = within(table)
-      .getAllByRole('row')
-      .filter((r) => r.getAttribute('data-late') === 'true');
+    const lateRows = await waitFor(() => {
+      const rows = within(table)
+        .getAllByRole('row')
+        .filter((r) => r.getAttribute('data-late') === 'true');
+      expect(rows.length).toBeGreaterThan(0);
+      return rows;
+    });
     expect(lateRows.length).toBeGreaterThan(0);
     for (const r of lateRows) expect(r).toHaveTextContent('Gecikti');
 
     await history.push('/worklist?view=mine');
     const mine = await screen.findByTestId('worklist-table');
-    for (const r of within(mine).getAllByRole('row').slice(1)) {
-      expect(r).toHaveTextContent('siz');
-    }
+    await waitFor(() => {
+      const rows = within(mine).getAllByRole('row').slice(1);
+      expect(rows.length).toBeGreaterThan(0);
+      for (const r of rows) expect(r).toHaveTextContent('siz');
+    });
   });
 });
 

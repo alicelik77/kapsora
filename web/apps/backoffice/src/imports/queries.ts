@@ -98,9 +98,10 @@ export function useReviewImportRow(importId: string) {
   return useMutation({
     mutationFn: (input: { rowId: string; etag: string; body: ReviewRowInput }) =>
       ops.imports.reviewRow(tenantId, importId, input.rowId, input.etag, input.body),
-    onSuccess: () => {
+    onSuccess: async () => {
       // A decision moves the row and the batch counters, so both are stale.
-      void qc.invalidateQueries({ queryKey: importKeys.all(tenantId) });
+      // Keep the decision pending until the aggregate ETag is current again.
+      await qc.invalidateQueries({ queryKey: importKeys.all(tenantId) });
     },
   });
 }

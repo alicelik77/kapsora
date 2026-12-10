@@ -59,7 +59,20 @@ export function quantity(value: string | number | null | undefined, digits = 0):
   if (value === null || value === undefined || value === '') return '';
   const n = typeof value === 'string' ? Number(value) : value;
   if (!Number.isFinite(n)) return String(value);
-  return formatNumber(n, {}, Number.isInteger(n) ? 0 : digits);
+  const fractionalDigits = (String(value).split('.')[1] ?? '').replace(/0+$/, '').length;
+  return formatNumber(n, {}, Number.isInteger(n) ? 0 : Math.max(digits, fractionalDigits));
+}
+
+/** Format a ledger decimal without converting it to a JavaScript number. */
+export function exactQuantity(value: string, locale: string, minimumFractionDigits = 0): string {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value);
+  if (!match) return value;
+  const parts = new Intl.NumberFormat(locale).formatToParts(1000.1);
+  const group = parts.find((part) => part.type === 'group')?.value ?? ',';
+  const decimal = parts.find((part) => part.type === 'decimal')?.value ?? '.';
+  const integer = match[2]!.replace(/\B(?=(\d{3})+(?!\d))/g, group);
+  const fraction = (match[3] ?? '').replace(/0+$/, '').padEnd(minimumFractionDigits, '0');
+  return `${match[1]}${integer}${fraction ? decimal + fraction : ''}`;
 }
 
 /** The unit of an entitlement as the word that follows its figure. */
@@ -69,6 +82,12 @@ export function unitWord(t: TFunction, unitType: string): string {
       return t('lodging.unit.NIGHT');
     case 'SESSION':
       return t('lodging.unit.SESSION');
+    case 'COUNT':
+      return t('lodging.unit.COUNT');
+    case 'KILOMETER':
+      return t('lodging.unit.KILOMETER');
+    case 'POINT':
+      return t('lodging.unit.POINT');
     case 'HOUR':
       return t('lodging.unit.HOUR');
     case 'MONEY':

@@ -1,5 +1,5 @@
-import type { Export, ExportKind } from '@kapsora/api-client';
-import { usePermission, useSession } from '@kapsora/auth';
+import { ApiError, type Export, type ExportKind } from '@kapsora/api-client';
+import { usePermission, useSession, useSessionStore, useTenantId } from '@kapsora/auth';
 import { formatDate, formatDateTime, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
@@ -24,6 +24,7 @@ import {
 } from '@kapsora/ui';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 
+import { directoryContextKey } from '../api';
 import { useProviderOrganizations } from '../lodging/queries';
 import { problemOf } from '../problems';
 import { BillingNav } from './BillingNav';
@@ -70,15 +71,14 @@ function today(): string {
  */
 export function ExportsPage() {
   const { t } = useTranslation();
+  const tenantId = useTenantId();
   const toast = useToast();
   const wide = useMinWidth(768);
   const canExport = usePermission('report.export');
   const canExportSensitive = usePermission('report.export.sensitive');
   const canReadOrganizations = usePermission('organization.read');
-  const contextKey = useSession(
-    (s) =>
-      `${s.activeTenant?.tenant.id ?? ''}:${s.session?.actorId ?? ''}:${s.activeTenant?.permissions.join('|') ?? ''}`,
-  );
+  const sessionStore = useSessionStore();
+  const contextKey = useSession(directoryContextKey);
   const previousContext = useRef(contextKey);
   const [mine, setMine] = useState(true);
   const exports = useExports({ mine });
@@ -93,13 +93,6 @@ export function ExportsPage() {
   const [periodFrom, setFrom] = useState(monthStart);
   const [periodTo, setTo] = useState(today);
   const [providerMissing, setProviderMissing] = useState(false);
-  useEffect(() => {
-    if (previousContext.current !== contextKey) {
-      previousContext.current = contextKey;
-      setProviderId('');
-      setProviderMissing(false);
-    }
-  }, [contextKey]);
   const rows = exports.data?.items ?? [];
   const hasPeriod = PERIOD_KINDS.includes(kind);
   // The download dialog lives here, not in a row: below 768 the table becomes a list and the
@@ -111,45 +104,156 @@ export function ExportsPage() {
   const [purposeMissing, setPurposeMissing] = useState(false);
   const [reason, setReason] = useState('');
   const [watermarks, setWatermarks] = useState<Record<string, string>>({});
+  const [activeDownload, setActiveDownload] = useState<string | null>(null);
+  const [downloadFailure, setDownloadFailure] = useState<{
+    exportId: string;
+    purpose: ExportPurpose;
+    reason: string;
+    error: unknown;
+  } | null>(null);
+  const activeRequest = useRef<AbortController | null>(null);
 
-  function ask(exportId: string) {
-    setPurpose('');
-    setReason('');
+  useEffect(() => {
+    if (previousContext.current !== contextKey) {
+      previousContext.current = contextKey;
+      activeRequest.current?.abort();
+      activeRequest.current = null;
+      setActiveDownload(null);
+      setDownloadFailure(null);
+      setDownloadFor(null);
+      setPurpose('');
+      setReason('');
+      setPurposeMissing(false);
+      setWatermarks({});
+      setProviderId('');
+      setProviderMissing(false);
+    }
+    return () => {
+      activeRequest.current?.abort();
+      activeRequest.current = null;
+    };
+  }, [contextKey]);
+
+  function ask(exportId: string, retry = false) {
+    setPurpose(retry && downloadFailure?.exportId === exportId ? downloadFailure.purpose : '');
+    setReason(retry && downloadFailure?.exportId === exportId ? downloadFailure.reason : '');
     setPurposeMissing(false);
+    setDownloadFailure(null);
     setDownloadFor(exportId);
   }
 
-  function confirmDownload() {
+  async function confirmDownload() {
+    if (activeRequest.current) return;
+    if (!canExport || directoryContextKey(sessionStore.getState()) !== contextKey) return;
     if (downloadFor === null) return;
     if (purpose === '') {
       setPurposeMissing(true);
       return;
     }
     const exportId = downloadFor;
+    const selectedPurpose = purpose;
+    const selectedReason = reason.trim();
+    const startedContext = contextKey;
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    const stillCurrent = () =>
+      !controller.signal.aborted &&
+      activeRequest.current === controller &&
+      directoryContextKey(sessionStore.getState()) === startedContext;
+    const localByteError = (status = 0) =>
+      new ApiError({
+        type: 'about:blank',
+        title: t(
+          status === 401 || status === 403
+            ? 'billing.report.downloadDenied'
+            : 'billing.report.downloadFailed',
+        ),
+        status,
+        code: 'EXPORT_BYTES_UNAVAILABLE',
+        traceId: '',
+      });
     setDownloadFor(null);
-    download.mutate(
-      { exportId, purposeCode: purpose, ...(reason.trim() ? { reasonText: reason.trim() } : {}) },
-      {
-        onSuccess: (link) => {
-          setWatermarks((w) => ({ ...w, [exportId]: link.watermark }));
-          window.open(link.url, '_blank', 'noopener');
-          toast.notify({ tone: 'info', title: t('billing.report.opened') });
-        },
-      },
-    );
+    setDownloadFailure(null);
+    setActiveDownload(exportId);
+    let localBytes = false;
+    try {
+      const link = await download.mutateAsync({
+        exportId,
+        purposeCode: selectedPurpose,
+        ...(selectedReason ? { reasonText: selectedReason } : {}),
+      });
+      if (!stillCurrent()) return;
+      if (link.url.startsWith('/api/v1/documents/')) {
+        localBytes = true;
+        let response: Response;
+        try {
+          response = await fetch(link.url, {
+            credentials: 'same-origin',
+            signal: controller.signal,
+            headers: {
+              'X-Tenant-ID': tenantId,
+              'X-Kapsora-App': 'backoffice',
+              'X-Access-Purpose': selectedPurpose,
+              ...(selectedReason ? { 'X-Access-Reason': encodeURIComponent(selectedReason) } : {}),
+            },
+          });
+        } catch {
+          if (!stillCurrent()) return;
+          throw localByteError();
+        }
+        if (!stillCurrent()) return;
+        if (!response.ok) throw localByteError(response.status);
+        const blob = await response.blob();
+        if (!stillCurrent()) return;
+        const objectUrl = URL.createObjectURL(blob);
+        if (!stillCurrent()) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        const anchor = globalThis.document.createElement('a');
+        anchor.href = objectUrl;
+        anchor.download = 'export';
+        try {
+          anchor.click();
+        } catch (error) {
+          URL.revokeObjectURL(objectUrl);
+          throw error;
+        }
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      } else {
+        window.open(link.url, '_blank', 'noopener');
+      }
+      if (!stillCurrent()) return;
+      setWatermarks((w) => ({ ...w, [exportId]: link.watermark }));
+      toast.notify({
+        tone: 'info',
+        title: t(localBytes ? 'billing.report.downloadStarted' : 'billing.report.opened'),
+      });
+    } catch (error) {
+      if (stillCurrent())
+        setDownloadFailure({
+          exportId,
+          purpose: selectedPurpose,
+          reason: selectedReason,
+          error: error instanceof ApiError ? error : localByteError(),
+        });
+    } finally {
+      if (stillCurrent()) {
+        activeRequest.current = null;
+        setActiveDownload(null);
+      }
+    }
   }
 
   function downloadCell(exportId: string) {
     return (
       <DownloadButton
         onAsk={() => ask(exportId)}
-        busy={download.isPending && download.variables?.exportId === exportId}
+        onRetry={() => ask(exportId, true)}
+        retryLabel={t('billing.report.retryDownload')}
+        busy={activeDownload === exportId}
         watermark={watermarks[exportId] ?? null}
-        problem={
-          download.isError && download.variables?.exportId === exportId
-            ? problemOf(download.error)
-            : null
-        }
+        problem={downloadFailure?.exportId === exportId ? problemOf(downloadFailure.error) : null}
       />
     );
   }
@@ -430,11 +534,15 @@ export function ExportsPage() {
 /** One download control in a row: the button that opens the page's dialog, and the watermark after. */
 function DownloadButton({
   onAsk,
+  onRetry,
+  retryLabel,
   busy,
   watermark,
   problem,
 }: {
   onAsk: () => void;
+  onRetry: () => void;
+  retryLabel: string;
   busy: boolean;
   watermark: string | null;
   problem: ReturnType<typeof problemOf> | null;
@@ -456,7 +564,14 @@ function DownloadButton({
           {t('billing.report.watermark')}: {watermark}
         </span>
       ) : null}
-      <ProblemAlert problem={problem} />
+      <ProblemAlert
+        problem={problem}
+        actions={
+          <Button size="sm" variant="secondary" onClick={onRetry} data-testid="download-retry">
+            {retryLabel}
+          </Button>
+        }
+      />
     </div>
   );
 }

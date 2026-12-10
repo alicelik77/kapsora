@@ -55,8 +55,165 @@ export type TenantSettingInteger = components['schemas']['TenantSettingInteger']
 export type SetAccommodationTenantSettingsRequest =
   components['schemas']['SetAccommodationTenantSettingsRequest'];
 
+export type MemberInvitationOptions = components['schemas']['MemberInvitationOptions'];
+export type MemberInvitationPage = components['schemas']['MemberInvitationPage'];
+export type MemberInvitation = components['schemas']['MemberInvitation'];
+export type CreateMemberInvitationRequest = components['schemas']['CreateMemberInvitationRequest'];
+export type ApproveMemberInvitationRequest =
+  components['schemas']['ApproveMemberInvitationRequest'];
+export type InvitationHandoff = components['schemas']['InvitationHandoff'];
+export type MemberInvitationQuery = {
+  cursor?: string;
+  limit?: number;
+  status?: MemberInvitation['status'];
+};
+
+export type ProgramAdmissionService = components['schemas']['ProgramAdmissionService'];
+export type SetProgramAdmissionServiceRequest =
+  components['schemas']['SetProgramAdmissionServiceRequest'];
+
 export function adminOperations(client: KapsoraClient) {
   return {
+    async getProgramAdmissionService(
+      tenantId: string,
+      programId: string,
+    ): Promise<Versioned<ProgramAdmissionService>> {
+      const result = await unwrap(
+        client.GET('/api/v1/admin/programs/{programId}/admission-service', {
+          params: { header: { 'X-Tenant-ID': tenantId }, path: { programId } },
+        }),
+      );
+      return versioned(result.data, result.response);
+    },
+    async setProgramAdmissionService(
+      tenantId: string,
+      programId: string,
+      body: SetProgramAdmissionServiceRequest,
+      etag: string,
+      key: string,
+    ): Promise<Versioned<ProgramAdmissionService>> {
+      const result = await unwrap(
+        client.PUT('/api/v1/admin/programs/{programId}/admission-service', {
+          params: {
+            header: { 'X-Tenant-ID': tenantId, 'If-Match': etag, 'Idempotency-Key': key },
+            path: { programId },
+          },
+          body,
+        }),
+      );
+      return versioned(result.data, result.response);
+    },
+    async memberInvitationOptions(tenantId: string, q = ''): Promise<MemberInvitationOptions> {
+      return (
+        await unwrap(
+          client.GET('/api/v1/admin/member-invitation-options', {
+            params: { header: { 'X-Tenant-ID': tenantId }, query: { q } },
+          }),
+        )
+      ).data;
+    },
+    async listMemberInvitations(
+      tenantId: string,
+      query: MemberInvitationQuery = {},
+    ): Promise<MemberInvitationPage> {
+      return (
+        await unwrap(
+          client.GET('/api/v1/admin/member-invitations', {
+            params: { header: { 'X-Tenant-ID': tenantId }, query },
+          }),
+        )
+      ).data;
+    },
+    async createMemberInvitation(
+      tenantId: string,
+      body: CreateMemberInvitationRequest,
+      key: string,
+    ): Promise<Versioned<MemberInvitation>> {
+      const result = await unwrap(
+        client.POST('/api/v1/admin/member-invitations', {
+          params: { header: { 'X-Tenant-ID': tenantId, 'Idempotency-Key': key } },
+          body,
+        }),
+      );
+      return versioned(result.data, result.response);
+    },
+    async getMemberInvitation(
+      tenantId: string,
+      invitationId: string,
+    ): Promise<Versioned<MemberInvitation>> {
+      const result = await unwrap(
+        client.GET('/api/v1/admin/member-invitations/{invitationId}', {
+          params: { header: { 'X-Tenant-ID': tenantId }, path: { invitationId } },
+        }),
+      );
+      return versioned(result.data, result.response);
+    },
+    async approveMemberInvitation(
+      tenantId: string,
+      invitationId: string,
+      body: ApproveMemberInvitationRequest,
+      etag: string,
+      key: string,
+    ): Promise<Versioned<MemberInvitation>> {
+      const result = await unwrap(
+        client.POST('/api/v1/admin/member-invitations/{invitationId}/approve', {
+          params: {
+            header: { 'X-Tenant-ID': tenantId, 'If-Match': etag, 'Idempotency-Key': key },
+            path: { invitationId },
+          },
+          body,
+        }),
+      );
+      return versioned(result.data, result.response);
+    },
+    async handoffMemberInvitation(
+      tenantId: string,
+      invitationId: string,
+      etag: string,
+      key: string,
+    ): Promise<Versioned<InvitationHandoff>> {
+      const result = await unwrap(
+        client.POST('/api/v1/admin/member-invitations/{invitationId}/handoff', {
+          params: {
+            header: { 'X-Tenant-ID': tenantId, 'If-Match': etag, 'Idempotency-Key': key },
+            path: { invitationId },
+          },
+        }),
+      );
+      return versioned(result.data, result.response);
+    },
+    async cancelMemberInvitation(
+      tenantId: string,
+      invitationId: string,
+      etag: string,
+      key: string,
+    ): Promise<Versioned<MemberInvitation>> {
+      const result = await unwrap(
+        client.POST('/api/v1/admin/member-invitations/{invitationId}/cancel', {
+          params: {
+            header: { 'X-Tenant-ID': tenantId, 'If-Match': etag, 'Idempotency-Key': key },
+            path: { invitationId },
+          },
+        }),
+      );
+      return versioned(result.data, result.response);
+    },
+    async handoffInvitation(
+      tenantId: string,
+      invitationId: string,
+      etag: string,
+      key: string,
+    ): Promise<Versioned<InvitationHandoff>> {
+      const result = await unwrap(
+        client.POST('/api/v1/admin/invitations/{invitationId}/handoff', {
+          params: {
+            header: { 'X-Tenant-ID': tenantId, 'If-Match': etag, 'Idempotency-Key': key },
+            path: { invitationId },
+          },
+        }),
+      );
+      return versioned(result.data, result.response);
+    },
     async getAccommodationTenantSettings(
       tenantId: string,
     ): Promise<Versioned<AccommodationTenantSettings>> {

@@ -62,13 +62,18 @@ function ownBooking(status: string) {
 }
 
 describe('home', () => {
-  it('leads with the remaining nights and the next stay, with the amount the member pays', async () => {
+  it('leads with every returned benefit account and the next stay, with the amount the member pays', async () => {
     mount('/');
     await login();
     const list = await screen.findByTestId('remaining-list');
     const rows = within(list).getAllByTestId('remaining-row');
-    // Nights first, and the figure is the server's with its unit word.
-    expect(rows[0]).toHaveTextContent(/gece/);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.some((row) => row.textContent?.includes('gece'))).toBe(true);
+    for (const row of rows) {
+      expect(within(row).getByTestId('balance-available')).toBeInTheDocument();
+      expect(within(row).getByTestId('balance-reserved')).toBeInTheDocument();
+      expect(within(row).getByTestId('balance-consumed')).toBeInTheDocument();
+    }
     const next = ownBooking('CONFIRMED');
     const card = await screen.findByTestId('next-booking');
     expect(card).toHaveTextContent('Onaylandı');

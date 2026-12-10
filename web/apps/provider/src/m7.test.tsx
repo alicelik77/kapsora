@@ -1,7 +1,8 @@
+import { ApiError } from '@kapsora/api-client';
 import { createMockServer } from '@kapsora/api-client/mocks/node';
 import { formatMoney, initI18n } from '@kapsora/i18n';
 import { createMemoryHistory } from '@tanstack/react-router';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -66,6 +67,125 @@ describe('earnings', () => {
     );
     expect(within(card).getByRole('button', { name: 'Yeni fatura' })).toBeInTheDocument();
   });
+
+  it('carries one selected claim through billing using unfiltered invoiceable membership', async () => {
+    const { services, history } = mount('/billing');
+    const user = await login();
+    const tenantId = services.store.getState().activeTenant!.tenant.id;
+    const unfiltered = await services.ops.billing.earnings(tenantId, providerId(), {});
+    const [claimId, nextClaimId] = unfiltered.currencies.flatMap((row) => row.invoiceableClaimIds);
+    expect(claimId).toBeDefined();
+    expect(nextClaimId).toBeDefined();
+    const before = api.world.invoices.length;
+
+    await act(async () => history.push(`/claims/${claimId}`));
+    await user.click(await screen.findByRole('link', { name: 'Hakediş ve faturalama' }));
+    expect(await screen.findByTestId('selected-claim-context')).toBeInTheDocument();
+    fireEvent.change(document.querySelector('[name="from"]')!, {
+      target: { value: '2100-01-01' },
+    });
+    fireEvent.change(document.querySelector('[name="to"]')!, {
+      target: { value: '2100-12-31' },
+    });
+    expect(
+      await screen.findByRole('button', { name: 'Bu claim için fatura hazırla' }),
+    ).toBeInTheDocument();
+    await act(async () => history.push(`/billing?claimId=${nextClaimId}`));
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('selected-claim-context')).getByText(
+          api.world.claims.find((row) => row.id === nextClaimId)!.reference,
+        ),
+      ).toBeInTheDocument(),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Bu claim için fatura hazırla' }));
+    expect(await screen.findByTestId('invoice-header')).toBeInTheDocument();
+    expect(history.location.search).toContain(`claims=${nextClaimId}`);
+    expect(history.location.search).not.toContain(claimId!);
+    expect(history.location.search).not.toContain(',');
+    expect(api.world.invoices).toHaveLength(before);
+  });
+
+  it('hides a cached ready verdict when refresh fails and recovers on retry', async () => {
+    const claim = api.world.claims.find((row) => row.status === 'APPROVED')!;
+    const { services } = mount(`/claims/${claim.id}`);
+    const read = services.ops.claims.readiness.bind(services.ops.claims);
+    const readiness = vi.spyOn(services.ops.claims, 'readiness').mockImplementation(read);
+    const user = await login();
+    expect(await screen.findByTestId('readiness-verdict')).toBeInTheDocument();
+
+    readiness.mockRejectedValueOnce(new Error('Readiness unavailable'));
+    await user.click(screen.getByRole('button', { name: 'Hazırlığı yenile' }));
+    await waitFor(() => expect(screen.queryByTestId('readiness-verdict')).toBeNull());
+    await user.click(await screen.findByRole('button', { name: 'Yeniden dene' }));
+    expect(await screen.findByTestId('readiness-verdict')).toBeInTheDocument();
+  });
+
+  it('rechecks cached selected membership on revisit before offering invoice preparation', async () => {
+    const { services, history } = mount('/billing');
+    const user = await login();
+    const tenantId = services.store.getState().activeTenant!.tenant.id;
+    const original = services.ops.billing.earnings.bind(services.ops.billing);
+    const unfiltered = await original(tenantId, providerId(), {});
+    const claimId = unfiltered.currencies.flatMap((row) => row.invoiceableClaimIds)[0]!;
+    expect(claimId).toBeDefined();
+
+    await act(async () => history.push(`/billing?claimId=${claimId}`));
+    expect(
+      await screen.findByRole('button', { name: 'Bu claim için fatura hazırla' }),
+    ).toBeInTheDocument();
+    await act(async () => history.push(`/claims/${claimId}`));
+    const reread = vi
+      .spyOn(services.ops.billing, 'earnings')
+      .mockImplementation(async (tenant, provider, query) => {
+        const result = await original(tenant, provider, query);
+        return Object.keys(query ?? {}).length === 0
+          ? {
+              ...result,
+              currencies: result.currencies.map((row) => ({
+                ...row,
+                invoiceableClaimIds: row.invoiceableClaimIds.filter((id) => id !== claimId),
+              })),
+            }
+          : result;
+      });
+    await user.click(await screen.findByRole('link', { name: 'Hakediş ve faturalama' }));
+    await waitFor(() =>
+      expect(reread.mock.calls.some(([, , query]) => Object.keys(query ?? {}).length === 0)).toBe(
+        true,
+      ),
+    );
+    expect(await screen.findByTestId('selected-claim-unavailable')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Bu claim için fatura hazırla' })).toBeNull();
+  });
+
+  it('does not offer selected invoice preparation without invoice.read', async () => {
+    const billing = api.world.accounts.find((row) => row.username === 'billing.a')!;
+    billing.memberships[0]!.permissions = ['claim.read', 'invoice.manage'];
+    const { services, history } = mount('/billing');
+    await login();
+    const tenantId = services.store.getState().activeTenant!.tenant.id;
+    const unfiltered = await services.ops.billing.earnings(tenantId, providerId(), {});
+    const claimId = unfiltered.currencies.flatMap((row) => row.invoiceableClaimIds)[0]!;
+    expect(claimId).toBeDefined();
+
+    await act(async () => history.push(`/billing?claimId=${claimId}`));
+    expect(await screen.findByTestId('selected-claim-context')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        services.queryClient.getQueryState([
+          'provider',
+          tenantId,
+          'billing',
+          'earnings',
+          providerId(),
+          {},
+          claimId,
+        ])?.status,
+      ).toBe('success'),
+    );
+    expect(screen.queryByRole('button', { name: 'Bu claim için fatura hazırla' })).toBeNull();
+  });
 });
 
 describe('the invoice', () => {
@@ -75,11 +195,13 @@ describe('the invoice', () => {
       mount('/billing/invoices/new?currency=TRY');
       const user = await login();
       const header = await screen.findByTestId('invoice-header');
+      expect(within(header).getByText('Hizmet alanı seçin')).toBeInTheDocument();
       const field = (name: string) => header.querySelector(`[name="${name}"]`)!;
       fireEvent.change(field('invoiceNumber'), { target: { value: `PC05-${domainCode}` } });
       fireEvent.change(field('lineExtensionAmount'), { target: { value: '100' } });
       fireEvent.change(field('taxAmount'), { target: { value: '0' } });
       fireEvent.change(field('payableAmount'), { target: { value: '100' } });
+      await user.selectOptions(field('payerChoice'), '__tenant__');
       const save = screen.getByRole('button', { name: 'Kaydet' });
       expect(save).toBeDisabled();
       const before = api.world.invoices.length;
@@ -141,39 +263,49 @@ describe('the invoice', () => {
 
   it('hydrates invoice candidates in small batches and keeps earlier rows', async () => {
     const draft = api.world.invoices.find((invoice) => invoice.status === 'DRAFT')!;
-    const candidates = api.world.claims.filter(
-      (claim) =>
-        (claim.status === 'APPROVED' || claim.status === 'PARTIALLY_APPROVED') &&
-        !api.world.invoiceAllocations.some(
-          (allocation) => allocation.invoiceId === draft.id && allocation.claimId === claim.id,
-        ),
+    const { services, history } = mount('/billing');
+    const user = await login();
+    const tenantId = services.store.getState().activeTenant!.tenant.id;
+    const available = await services.ops.billing.earnings(
+      tenantId,
+      draft.providerOrganizationId,
+      {},
     );
-    expect(candidates.length).toBeGreaterThanOrEqual(4);
-    const firstFour = candidates.slice(0, 4);
-    const { services } = mount(
-      `/billing/invoices/${draft.id}?claims=${firstFour.map((claim) => claim.id).join(',')}`,
-    );
+    const candidateIds =
+      available.currencies.find((bucket) => bucket.currencyCode === draft.currencyCode)
+        ?.invoiceableClaimIds ?? [];
+    expect(candidateIds.length).toBeGreaterThanOrEqual(3);
+    const firstThree = candidateIds
+      .slice(0, 3)
+      .map((id) => api.world.claims.find((claim) => claim.id === id)!);
     const getClaim = vi.spyOn(services.ops.claims, 'get');
     const getReadiness = vi.spyOn(services.ops.claims, 'readiness');
-    const user = await login();
-    await screen.findByText(firstFour[1]!.reference);
+    await act(async () =>
+      history.push(
+        `/billing/invoices/${draft.id}?claims=${firstThree.map((claim) => claim.id).join(',')}`,
+      ),
+    );
+    await screen.findByText(firstThree[1]!.reference);
     await waitFor(() => {
       expect(getClaim).toHaveBeenCalledTimes(2);
       expect(getReadiness).toHaveBeenCalledTimes(2);
     });
     expect(getClaim.mock.calls.map((call) => call[1])).toEqual(
-      firstFour.slice(0, 2).map((claim) => claim.id),
+      firstThree.slice(0, 2).map((claim) => claim.id),
     );
     expect(getReadiness.mock.calls.map((call) => call[1])).toEqual(
-      firstFour.slice(0, 2).map((claim) => claim.id),
+      firstThree.slice(0, 2).map((claim) => claim.id),
     );
     await user.click(screen.getByTestId('allocation-show-more'));
-    await screen.findByText(firstFour[3]!.reference);
-    expect(screen.getByText(firstFour[0]!.reference)).toBeInTheDocument();
-    expect(getClaim.mock.calls.map((call) => call[1])).toContain(firstFour[3]!.id);
+    await screen.findByText(firstThree[2]!.reference);
+    expect(screen.getByText(firstThree[0]!.reference)).toBeInTheDocument();
+    expect(getClaim.mock.calls.map((call) => call[1])).toContain(firstThree[2]!.id);
     expect(getClaim).toHaveBeenCalledTimes(getReadiness.mock.calls.length);
     expect(getClaim.mock.calls.length).toBeLessThanOrEqual(5);
     const hydratedBeforeSave = getClaim.mock.calls.length;
+    fireEvent.change(screen.getByLabelText(`Dağıtılan ${firstThree[0]!.reference}`), {
+      target: { value: '1.25' },
+    });
     await user.click(screen.getByRole('button', { name: 'Dağıtımı kaydet' }));
     await waitFor(() => expect(getClaim.mock.calls.length).toBeGreaterThan(hydratedBeforeSave));
   });
@@ -234,9 +366,203 @@ describe('the invoice', () => {
     const chain = await screen.findByTestId('invoice-chain');
     expect(within(chain).getAllByRole('listitem').length).toBeGreaterThan(1);
   });
+
+  it.each(['REJECTED', 'SUBMITTED'] as const)(
+    'does not offer a correction on a %s invoice',
+    async (status) => {
+      const invoice = api.world.invoices.find(
+        (row) => row.status === status && row.providerOrganizationId === providerId(),
+      )!;
+      expect(invoice).toBeDefined();
+      mount(`/billing/invoices/${invoice.id}`);
+      await login();
+      expect(await screen.findByTestId('invoice-status')).toBeInTheDocument();
+      expect(screen.queryByTestId('invoice-correct')).not.toBeInTheDocument();
+    },
+  );
 });
 
 describe('the icmal', () => {
+  it('restarts candidate annotations after an epoch conflict and preserves chosen IDs at the same batch ETag', async () => {
+    const draft = api.world.batches.find((batch) => batch.status === 'DRAFT')!;
+    const { services } = mount(`/billing/batches/${draft.id}`);
+    const original = services.ops.billing.listBatchInvoiceCandidates.bind(services.ops.billing);
+    let firstPages = 0;
+    vi.spyOn(services.ops.billing, 'listBatchInvoiceCandidates').mockImplementation(
+      async (tenant, batchId, query) => {
+        if (query?.cursor)
+          throw new ApiError({
+            type: 'about:blank',
+            title: 'Stale cursor',
+            status: 409,
+            code: 'BATCH_CANDIDATE_CURSOR_STALE',
+            traceId: '',
+          });
+        const page = await original(tenant, batchId, query);
+        firstPages += 1;
+        return { ...page, nextCursor: firstPages === 1 ? 'old-epoch' : null };
+      },
+    );
+    const user = await login();
+    const list = await screen.findByTestId('membership-list');
+    const candidate = api.world.invoices.find(
+      (invoice) =>
+        invoice.status === 'SUBMITTED' &&
+        invoice.providerOrganizationId === draft.providerOrganizationId &&
+        invoice.payerOrganizationId === draft.payerOrganizationId &&
+        invoice.domainCode === draft.domainCode &&
+        !api.world.batchInvoices.some((member) => member.invoiceId === invoice.id),
+    )!;
+    const checkbox = await within(list).findByLabelText(new RegExp(candidate.invoiceNumber));
+    await user.click(checkbox);
+    await user.click(screen.getByRole('button', { name: 'Daha fazla yükle' }));
+    await screen.findByText(/Uygunluk kuralları değişti/);
+    await waitFor(() => expect(firstPages).toBe(2));
+    expect(checkbox).toBeChecked();
+  });
+
+  it('loads an invoice past the first 100 and saves it with the existing members', async () => {
+    const draft = api.world.batches.find((batch) => batch.status === 'DRAFT')!;
+    const template = api.world.invoices.find(
+      (invoice) =>
+        invoice.status === 'SUBMITTED' &&
+        invoice.providerOrganizationId === draft.providerOrganizationId &&
+        (invoice.payerOrganizationId ?? null) === (draft.payerOrganizationId ?? null) &&
+        invoice.currencyCode === draft.currencyCode &&
+        invoice.domainCode === draft.domainCode &&
+        invoice.batchId === null,
+    )!;
+    const extra = Array.from({ length: 101 }, (_, index) => ({
+      ...template,
+      id: api.world.nextId(),
+      invoiceNumber: `PAGED-${String(index).padStart(3, '0')}`,
+      createdAt: index === 100 ? '2099-01-01T00:00:00Z' : '2000-01-01T00:00:00Z',
+    }));
+    api.world.invoices.push(...extra);
+    api.world.invoices.push({
+      ...template,
+      id: api.world.nextId(),
+      invoiceNumber: 'WRONG-PAYER',
+      payerOrganizationId: api.world.nextId(),
+      createdAt: '2099-01-01T00:00:00Z',
+    });
+    const target = extra[100]!;
+    const originalMembers = api.world.batchInvoices
+      .filter((member) => member.batchId === draft.id)
+      .map((member) => member.invoiceId);
+    const { services } = mount(`/billing/batches/${draft.id}`);
+    const listCandidates = vi.spyOn(services.ops.billing, 'listBatchInvoiceCandidates');
+    const user = await login();
+    const list = await screen.findByTestId('membership-list');
+    expect(within(list).queryByLabelText(/PAGED-100/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Daha fazla yükle' }));
+    expect(within(list).queryByLabelText(/WRONG-PAYER/)).toBeNull();
+    await user.click(await within(list).findByLabelText(/PAGED-100/));
+    await user.click(screen.getByRole('button', { name: 'Faturaları kaydet' }));
+    await waitFor(() =>
+      expect(
+        api.world.batchInvoices
+          .filter((member) => member.batchId === draft.id)
+          .map((member) => member.invoiceId),
+      ).toEqual([...originalMembers, target.id]),
+    );
+    expect(listCandidates.mock.calls[0]).toMatchObject([
+      expect.any(String),
+      draft.id,
+      { pageSize: 100 },
+    ]);
+    expect(listCandidates.mock.calls[1]![2]).toMatchObject({ cursor: expect.any(String) });
+  }, 90_000);
+
+  it('keeps selected rows through a failed later page and deduplicates its retry', async () => {
+    const draft = api.world.batches.find((batch) => batch.status === 'DRAFT')!;
+    const { services } = mount(`/billing/batches/${draft.id}`);
+    const listCandidates = services.ops.billing.listBatchInvoiceCandidates.bind(
+      services.ops.billing,
+    );
+    let firstRow: Awaited<ReturnType<typeof listCandidates>>['items'][number] | undefined;
+    let attempts = 0;
+    vi.spyOn(services.ops.billing, 'listBatchInvoiceCandidates').mockImplementation(
+      async (tenantId, batchId, query) => {
+        if (query?.cursor === 'later-page') {
+          attempts += 1;
+          if (attempts === 1) throw new Error('Later page unavailable');
+          return {
+            items: [
+              firstRow!,
+              { ...firstRow!, invoiceId: 'later-invoice', invoiceNumber: 'LATER-INVOICE' },
+            ],
+            nextCursor: null,
+            batchETag: '"1"',
+            eligibilityEpoch: { active: false },
+          };
+        }
+        const page = await listCandidates(tenantId, batchId, query);
+        firstRow = page.items.find(
+          (invoice) =>
+            !api.world.batchInvoices.some((member) => member.invoiceId === invoice.invoiceId),
+        )!;
+        return { ...page, nextCursor: 'later-page' };
+      },
+    );
+    const user = await login();
+    const list = await screen.findByTestId('membership-list');
+    await waitFor(() => expect(firstRow).toBeDefined());
+    const checkbox = await within(list).findByLabelText(new RegExp(firstRow!.invoiceNumber));
+    await user.click(checkbox);
+    await user.click(screen.getByRole('button', { name: 'Daha fazla yükle' }));
+    await screen.findByRole('alert');
+    expect(checkbox).toBeChecked();
+    expect(within(list).getAllByLabelText(new RegExp(firstRow!.invoiceNumber))).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Yeniden dene' }));
+    expect(await within(list).findByLabelText(/LATER-INVOICE/)).toBeInTheDocument();
+    expect(checkbox).toBeChecked();
+    expect(within(list).getAllByLabelText(new RegExp(firstRow!.invoiceNumber))).toHaveLength(1);
+    expect(attempts).toBe(2);
+  });
+
+  it('preserves unsaved choices and blocks writes when the batch version changes until explicitly reloaded', async () => {
+    const draft = api.world.batches.find((batch) => batch.status === 'DRAFT')!;
+    const originalMembers = api.world.batchInvoices
+      .filter((member) => member.batchId === draft.id)
+      .map((member) => member.invoiceId);
+    const candidate = api.world.invoices.find(
+      (invoice) =>
+        invoice.status === 'SUBMITTED' &&
+        invoice.providerOrganizationId === draft.providerOrganizationId &&
+        (invoice.payerOrganizationId ?? null) === (draft.payerOrganizationId ?? null) &&
+        invoice.currencyCode === draft.currencyCode &&
+        !originalMembers.includes(invoice.id),
+    )!;
+    const { services } = mount(`/billing/batches/${draft.id}`);
+    const putInvoices = vi.spyOn(services.ops.billing, 'putBatchInvoices');
+    const user = await login();
+    const checkbox = await within(await screen.findByTestId('membership-list')).findByLabelText(
+      new RegExp(candidate.invoiceNumber),
+    );
+    await user.click(checkbox);
+    expect(checkbox).toBeChecked();
+    draft.rowVersion += 1;
+    const tenantId = services.store.getState().activeTenant!.tenant.id;
+    await services.queryClient.refetchQueries({
+      queryKey: ['provider', tenantId, 'billing', 'batch', draft.id],
+    });
+    await waitFor(() => expect(screen.getByTestId('batch-version-conflict')).toBeInTheDocument());
+    expect(checkbox).toBeChecked();
+    expect(screen.getByTestId('batch-save-membership')).toBeDisabled();
+    expect(screen.getByTestId('batch-submit')).toBeDisabled();
+    expect(putInvoices).not.toHaveBeenCalled();
+    await user.click(screen.getByTestId('batch-discard-changes'));
+    await waitFor(() => expect(checkbox).not.toBeChecked());
+    await waitFor(() =>
+      expect(
+        api.world.batchInvoices
+          .filter((member) => member.batchId === draft.id)
+          .map((member) => member.invoiceId),
+      ).toEqual(originalMembers),
+    );
+  });
+
   it('lists the submitted invoices in the draft and sends it', async () => {
     const draft = api.world.batches.find((b) => b.status === 'DRAFT')!;
     // The real API freezes invoiceCount at submit; draft membership lives in invoices.

@@ -54,12 +54,12 @@ import {
 import type { MockApi, MockSession } from './handlers';
 import {
   ANY,
+  appOfGrant,
   decodeCursor,
   encodeCursor,
   etagOf,
   guardTenant,
   hasPermission,
-  organizationScope,
   parseIfMatch,
   parseLimit,
   pathParam,
@@ -78,8 +78,8 @@ import {
   accessHeaderProblem,
   accessPurposeRequired,
   accessRequest,
-  decideProjection,
   type AccessRequest,
+  type Decision,
   type Projection,
 } from './health-handlers';
 import { runRules } from './rules-handlers';
@@ -90,6 +90,68 @@ const PERMISSION_SUBMIT = 'claim.submit';
 const PERMISSION_CANCEL = 'claim.cancel';
 const PERMISSION_MEDICAL_REVIEW = 'claim.medical.review';
 const PERMISSION_FINANCIAL_REVIEW = 'claim.financial.review';
+export type ClaimPermission =
+  | typeof PERMISSION_READ
+  | typeof PERMISSION_CREATE
+  | typeof PERMISSION_SUBMIT
+  | typeof PERMISSION_CANCEL
+  | typeof PERMISSION_MEDICAL_REVIEW
+  | typeof PERMISSION_FINANCIAL_REVIEW;
+
+const GRANT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
+/** Only the grant for this claim operation can authorize its provider. */
+export function claimPermissionScope(
+  api: MockApi,
+  session: MockSession,
+  tenantId: string,
+  permission: ClaimPermission,
+): string[] | null {
+  const tenant = api.world.tenants.find((row) => row.id === tenantId);
+  if (!tenant) return [];
+  const now = new Date().toISOString();
+  const organizations = new Set<string>();
+  for (const grant of session.account.memberships) {
+    if (
+      grant.tenantCode !== tenant.code ||
+      grant.membershipOnly ||
+      grant.validityEmpty ||
+      !withinPeriod(now, grant.validFrom ?? null, grant.validTo ?? null) ||
+      (session.app !== null && appOfGrant(grant.scopes) !== session.app) ||
+      !grant.permissions.includes(permission)
+    )
+      continue;
+    // Seed grants without explicit scopes represent TENANT. A mixed TENANT row is invalid.
+    if (!grant.scopes?.length) return null;
+    if (grant.scopes.some((scope) => scope.type === 'TENANT') && grant.scopes.length !== 1)
+      continue;
+    for (const scope of grant.scopes) {
+      if (scope.type === 'TENANT' && scope.id === null) return null;
+      if (
+        scope.type === 'ORGANIZATION' &&
+        scope.id !== null &&
+        GRANT_UUID.test(scope.id) &&
+        scope.id.toLowerCase() !== NIL_UUID
+      )
+        organizations.add(scope.id);
+    }
+  }
+  return [...organizations];
+}
+
+export function claimProviderAllowed(
+  api: MockApi,
+  session: MockSession,
+  tenantId: string,
+  permission: ClaimPermission,
+  providerId: string | null,
+): boolean {
+  return (
+    hasPermission(api, session, tenantId, permission) &&
+    withinScope(claimPermissionScope(api, session, tenantId, permission), providerId)
+  );
+}
 
 const ZERO = 0n;
 
@@ -374,9 +436,90 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
   const caseOf = (row: StoredClaim): StoredHealthCase | undefined =>
     row.caseId === null ? undefined : world().healthCases.find((c) => c.id === row.caseId);
 
+  const clinicalAllowed = (
+    session: MockSession,
+    tenantId: string,
+    permission: string,
+    providerId: string,
+    personId: string,
+  ): boolean => {
+    const tenant = world().tenants.find((row) => row.id === tenantId);
+    if (!tenant) return false;
+    const now = new Date().toISOString();
+    const eligible = session.account.memberships.filter(
+      (grant) =>
+        grant.tenantCode === tenant.code &&
+        !grant.membershipOnly &&
+        !grant.validityEmpty &&
+        withinPeriod(now, grant.validFrom ?? null, grant.validTo ?? null) &&
+        (session.app === null || appOfGrant(grant.scopes) === session.app),
+    );
+    const personBindings = new Set(
+      eligible.flatMap((grant) =>
+        (grant.scopes ?? [])
+          .filter((scope) => scope.type === 'PERSON' && scope.id)
+          .map((scope) => scope.id),
+      ),
+    );
+    for (const grant of eligible) {
+      if (!grant.permissions.includes(permission)) continue;
+      if (!grant.scopes?.length) return true;
+      if (grant.scopes.some((scope) => scope.type === 'TENANT') && grant.scopes.length !== 1)
+        continue;
+      for (const scope of grant.scopes) {
+        if (scope.type === 'TENANT' && scope.id === null) return true;
+        if (scope.id === null || !GRANT_UUID.test(scope.id) || scope.id.toLowerCase() === NIL_UUID)
+          continue;
+        if (scope.type === 'ORGANIZATION' && scope.id === providerId) return true;
+        if (
+          scope.type === 'PERSON' &&
+          scope.id === personId &&
+          personBindings.size === 1 &&
+          personBindings.has(personId)
+        )
+          return true;
+      }
+    }
+    return false;
+  };
+
+  const decideCommand = (
+    session: MockSession,
+    tenantId: string,
+    sensitivity: Schemas['HealthCaseSensitivity'],
+    providerId: string,
+    personId: string,
+    req: AccessRequest,
+  ): Decision => {
+    const financial = {
+      projection: 'FINANCIAL' as const,
+      refusedSensitive: false,
+      purposeMissing: false,
+    };
+    if (
+      req.financialOnly ||
+      !clinicalAllowed(session, tenantId, 'health.clinical.read', providerId, personId)
+    )
+      return financial;
+    if (sensitivity !== 'SENSITIVE')
+      return { projection: 'CLINICAL', refusedSensitive: false, purposeMissing: false };
+    if (!clinicalAllowed(session, tenantId, 'health.sensitive.read', providerId, personId))
+      return { ...financial, refusedSensitive: true };
+    if (req.purposeCode === '')
+      return { ...financial, refusedSensitive: true, purposeMissing: true };
+    return { projection: 'CLINICAL', refusedSensitive: false, purposeMissing: false };
+  };
+
   /** A claim has no sensitivity of its own: it is as sensitive as its episode of care. */
   const decide = (session: MockSession, tenantId: string, row: StoredClaim, req: AccessRequest) =>
-    decideProjection(api, session, tenantId, caseOf(row)?.sensitivity ?? 'STANDARD', req);
+    decideCommand(
+      session,
+      tenantId,
+      caseOf(row)?.sensitivity ?? 'STANDARD',
+      row.providerOrganizationId,
+      row.personId,
+      req,
+    );
 
   const versionsOf = (claimId: string): StoredClaimVersion[] =>
     world()
@@ -542,34 +685,52 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
     });
   };
 
-  const visible = (session: MockSession, tenantId: string, row: StoredClaim): boolean => {
-    const scope = organizationScope(api, session, tenantId);
-    return scope === null ? true : withinScope(scope, row.providerOrganizationId);
-  };
+  const visible = (
+    session: MockSession,
+    tenantId: string,
+    row: StoredClaim,
+    permission: ClaimPermission,
+  ): boolean =>
+    claimProviderAllowed(api, session, tenantId, permission, row.providerOrganizationId);
 
   const findClaim = (
     session: MockSession,
     tenantId: string,
     id: string,
+    permission: ClaimPermission,
   ): StoredClaim | undefined => {
     const row = world().claims.find((c) => c.id === id && c.tenantId === tenantId);
     if (!row) return undefined;
-    return visible(session, tenantId, row) ? row : undefined;
+    return visible(session, tenantId, row, permission) ? row : undefined;
   };
 
   /** The body a command answers with: read back, projected, recording nothing. */
-  const answer = (session: MockSession, tenantId: string, row: StoredClaim, status = 200) =>
+  const answer = (
+    session: MockSession,
+    tenantId: string,
+    row: StoredClaim,
+    status = 200,
+    req?: AccessRequest,
+  ) =>
     HttpResponse.json(
       projectClaim(
         row,
-        decide(session, tenantId, row, {
-          purposeCode: '',
-          reasonText: '',
-          financialOnly: false,
-          projectionInvalid: false,
-        }).projection,
+        decide(
+          session,
+          tenantId,
+          row,
+          req ?? {
+            purposeCode: '',
+            reasonText: '',
+            financialOnly: false,
+            projectionInvalid: false,
+          },
+        ).projection,
       ),
-      { status, headers: { ...NO_STORE, ETag: etagOf(row.rowVersion) } },
+      {
+        status,
+        headers: { ...NO_STORE, ETag: etagOf(row.rowVersion) },
+      },
     );
 
   /** The read every command makes before it writes: the claim, the boundary and the If-Match. */
@@ -579,8 +740,9 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
     tenantId: string,
     id: string,
     command: keyof typeof FROM,
+    permission: ClaimPermission,
   ): { row: StoredClaim } | { error: Response } => {
-    const row = findClaim(session, tenantId, id);
+    const row = findClaim(session, tenantId, id, permission);
     if (!row) return { error: claimNotFound(api) };
     const expected = parseIfMatch(request.headers.get('If-Match'));
     if (expected === null || expected < 1) {
@@ -603,6 +765,37 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       };
     }
     return { row };
+  };
+
+  /** Select authority from the pre-command status, never from the caller's unrelated grant. */
+  const forReview = (
+    request: Request,
+    session: MockSession,
+    tenantId: string,
+    id: string,
+    command: 'DECIDE' | 'APPROVE' | 'REJECT' | 'RETURN',
+  ): { row: StoredClaim; stage: Schemas['ClaimDecisionStage'] } | { error: Response } => {
+    const row = world().claims.find((claim) => claim.id === id && claim.tenantId === tenantId);
+    if (!row) return { error: claimNotFound(api) };
+    const candidates: Schemas['ClaimDecisionStage'][] =
+      row.status === 'PENDING_MEDICAL'
+        ? ['MEDICAL']
+        : row.status === 'PENDING_FINANCIAL'
+          ? ['FINANCIAL']
+          : ['MEDICAL', 'FINANCIAL'];
+    const stage = candidates.find((candidate) =>
+      visible(
+        session,
+        tenantId,
+        row,
+        candidate === 'MEDICAL' ? PERMISSION_MEDICAL_REVIEW : PERMISSION_FINANCIAL_REVIEW,
+      ),
+    );
+    if (!stage) return { error: claimNotFound(api) };
+    const permission =
+      stage === 'MEDICAL' ? PERMISSION_MEDICAL_REVIEW : PERMISSION_FINANCIAL_REVIEW;
+    const found = forCommand(request, session, tenantId, id, command, permission);
+    return 'error' in found ? found : { row: found.row, stage };
   };
 
   /** Validates a line set exactly as the Go domain does, one message per problem. */
@@ -1225,6 +1418,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
     tenantId: string,
     body: Schemas['CreateClaim'],
     source?: { type: 'INPATIENT_STAY'; id: string },
+    req?: AccessRequest,
   ) => {
     const now = new Date().toISOString();
     const claim: StoredClaim = {
@@ -1279,10 +1473,12 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
     };
     world().claimVersions.push(version);
     replaceLines(tenantId, version, body.lines);
-    return answer(session, tenantId, claim, 201);
+    return answer(session, tenantId, claim, 201, req);
   };
   return [
-    ...claimSourceHandlers(api, createDraft),
+    ...claimSourceHandlers(api, createDraft, (session, tenantId, providerId) =>
+      claimProviderAllowed(api, session, tenantId, PERMISSION_CREATE, providerId),
+    ),
     http.get(`${ANY}/api/v1/claims`, async ({ request }) => {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_READ, false);
@@ -1316,7 +1512,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
         .claims.filter(
           (c) =>
             c.tenantId === g.tenantId &&
-            visible(g.session, g.tenantId, c) &&
+            visible(g.session, g.tenantId, c, PERMISSION_READ) &&
             (personId === null || c.personId === personId) &&
             (caseId === null || c.caseId === caseId) &&
             (providerOrganizationId === null ||
@@ -1348,6 +1544,9 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_CREATE, true);
       if ('error' in g) return g.error;
+      const req = accessRequest(request);
+      const badAccess = accessHeaderProblem(api, req);
+      if (badAccess) return badAccess;
       const body = await readJson<Schemas['CreateClaim']>(request);
       if (!body) return problem(api, 400, 'INVALID_REQUEST_BODY', 'İstek gövdesi geçersiz');
 
@@ -1399,8 +1598,15 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
         }
       }
 
-      const scope = organizationScope(api, g.session, g.tenantId);
-      if (scope !== null && !withinScope(scope, body.providerOrganizationId)) {
+      if (
+        !claimProviderAllowed(
+          api,
+          g.session,
+          g.tenantId,
+          PERMISSION_CREATE,
+          body.providerOrganizationId,
+        )
+      ) {
         return problem(api, 403, 'CLAIM_PROVIDER_SCOPE', 'Bu sağlayıcı adına işlem yapamazsınız');
       }
       const provider = world().relationships.find(
@@ -1410,7 +1616,21 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
         return problem(api, 422, 'CLAIM_PROVIDER_UNKNOWN', "Bu kurum tenant'ın sağlayıcısı değil");
       }
 
-      return createDraft(g.session, g.tenantId, body);
+      const sensitivity =
+        world().healthCases.find((row) => row.tenantId === g.tenantId && row.id === body.caseId)
+          ?.sensitivity ?? 'STANDARD';
+      if (
+        decideCommand(
+          g.session,
+          g.tenantId,
+          sensitivity,
+          body.providerOrganizationId,
+          body.personId,
+          req,
+        ).purposeMissing
+      )
+        return accessPurposeRequired(api);
+      return createDraft(g.session, g.tenantId, body, undefined, req);
     }),
 
     http.get(`${ANY}/api/v1/claims/:claimId`, async ({ request, params }) => {
@@ -1421,7 +1641,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       const badAccess = accessHeaderProblem(api, req);
       if (badAccess) return badAccess;
 
-      const row = findClaim(g.session, g.tenantId, pathParam(params, 'claimId'));
+      const row = findClaim(g.session, g.tenantId, pathParam(params, 'claimId'), PERMISSION_READ);
       if (!row) return claimNotFound(api);
       const d = decide(g.session, g.tenantId, row, req);
       if (d.purposeMissing) {
@@ -1449,6 +1669,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
         g.tenantId,
         pathParam(params, 'claimId'),
         'EDIT',
+        PERMISSION_CREATE,
       );
       if ('error' in found) return found.error;
       const body = await readJson<Schemas['PatchClaimDraft']>(request);
@@ -1492,6 +1713,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
         g.tenantId,
         pathParam(params, 'claimId'),
         'EDIT',
+        PERMISSION_CREATE,
       );
       if ('error' in found) return found.error;
       const body = await readJson<Schemas['PutClaimLines']>(request);
@@ -1525,12 +1747,16 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_SUBMIT, true);
       if ('error' in g) return g.error;
+      const req = accessRequest(request);
+      const badAccess = accessHeaderProblem(api, req);
+      if (badAccess) return badAccess;
       const found = forCommand(
         request,
         g.session,
         g.tenantId,
         pathParam(params, 'claimId'),
         'SUBMIT',
+        PERMISSION_SUBMIT,
       );
       if ('error' in found) return found.error;
       const claim = found.row;
@@ -1599,7 +1825,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
         }
       }
       touch(claim);
-      return answer(g.session, g.tenantId, claim);
+      return answer(g.session, g.tenantId, claim, 200, req);
     }),
 
     http.post(`${ANY}/api/v1/claims/:claimId/line-decisions`, async ({ request, params }) => {
@@ -1607,7 +1833,10 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       const g = guardTenant(api, request, PERMISSION_MEDICAL_REVIEW, true);
       const gg = 'error' in g ? guardTenant(api, request, PERMISSION_FINANCIAL_REVIEW, true) : g;
       if ('error' in gg) return gg.error;
-      const found = forCommand(
+      const req = accessRequest(request);
+      const badAccess = accessHeaderProblem(api, req);
+      if (badAccess) return badAccess;
+      const found = forReview(
         request,
         gg.session,
         gg.tenantId,
@@ -1618,19 +1847,8 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       const own = ownFile(api, gg.session, gg.tenantId, found.row.personId);
       if (own) return own;
       const claim = found.row;
-      const stage: Schemas['ClaimDecisionStage'] =
-        claim.status === 'PENDING_MEDICAL' ? 'MEDICAL' : 'FINANCIAL';
-      // The stage is the claim's, not the caller's. A financial reviewer reaching a claim
-      // still in medical review is told so rather than allowed to write a clinical decision.
-      const holds =
-        stage === 'MEDICAL'
-          ? hasPermission(api, gg.session, gg.tenantId, PERMISSION_MEDICAL_REVIEW)
-          : hasPermission(api, gg.session, gg.tenantId, PERMISSION_FINANCIAL_REVIEW);
-      if (!holds) {
-        return problem(api, 409, 'CLAIM_STAGE_MISMATCH', 'Dosya bu inceleme aşamasında değil', {
-          detail: 'Tıbbi inceleme, mali incelemeden önce tamamlanır.',
-        });
-      }
+      const stage = found.stage;
+      // Authority was selected from the pre-command stage by forReview.
       const body = await readJson<Schemas['DecideClaimLines']>(request);
       if (!body) return problem(api, 400, 'INVALID_REQUEST_BODY', 'İstek gövdesi geçersiz');
 
@@ -1708,7 +1926,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
         claim.status = 'PENDING_FINANCIAL';
       }
       touch(claim);
-      return answer(gg.session, gg.tenantId, claim);
+      return answer(gg.session, gg.tenantId, claim, 200, req);
     }),
 
     http.post(`${ANY}/api/v1/claims/:claimId/approve`, async ({ request, params }) => {
@@ -1716,7 +1934,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       const g = guardTenant(api, request, PERMISSION_FINANCIAL_REVIEW, true);
       const gg = 'error' in g ? guardTenant(api, request, PERMISSION_MEDICAL_REVIEW, true) : g;
       if ('error' in gg) return gg.error;
-      const found = forCommand(
+      const found = forReview(
         request,
         gg.session,
         gg.tenantId,
@@ -1757,7 +1975,10 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
         claim.rejectReasonCode = body.reasonCode;
         claim.closedAt = new Date().toISOString();
       }
-      if (body.reviewComment) claim.reviewCommentFinancial = body.reviewComment;
+      if (body.reviewComment) {
+        if (found.stage === 'MEDICAL') claim.reviewCommentMedical = body.reviewComment;
+        else claim.reviewCommentFinancial = body.reviewComment;
+      }
       touch(claim);
       return answer(gg.session, gg.tenantId, claim);
     }),
@@ -1767,7 +1988,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       const g = guardTenant(api, request, PERMISSION_FINANCIAL_REVIEW, true);
       const gg = 'error' in g ? guardTenant(api, request, PERMISSION_MEDICAL_REVIEW, true) : g;
       if ('error' in gg) return gg.error;
-      const found = forCommand(
+      const found = forReview(
         request,
         gg.session,
         gg.tenantId,
@@ -1784,14 +2005,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       const claim = found.row;
       const version = versionOf(claim.id, claim.currentVersionNo);
       if (!version) return claimNotFound(api);
-      const stage: Schemas['ClaimDecisionStage'] = hasPermission(
-        api,
-        gg.session,
-        gg.tenantId,
-        PERMISSION_MEDICAL_REVIEW,
-      )
-        ? 'MEDICAL'
-        : 'FINANCIAL';
+      const stage = found.stage;
       // Every line is recorded REJECTED: a claim refused as a whole while its lines still
       // said "approved" would be a claim two systems disagreed about.
       for (const line of linesOf(version.id)) {
@@ -1829,7 +2043,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       const g = guardTenant(api, request, PERMISSION_FINANCIAL_REVIEW, true);
       const gg = 'error' in g ? guardTenant(api, request, PERMISSION_MEDICAL_REVIEW, true) : g;
       if ('error' in gg) return gg.error;
-      const found = forCommand(
+      const found = forReview(
         request,
         gg.session,
         gg.tenantId,
@@ -1918,6 +2132,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
         g.tenantId,
         pathParam(params, 'claimId'),
         'CANCEL',
+        PERMISSION_CANCEL,
       );
       if ('error' in found) return found.error;
       const body = await readJson<Schemas['ClaimReason']>(request);
@@ -1935,7 +2150,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_READ, false);
       if ('error' in g) return g.error;
-      const row = findClaim(g.session, g.tenantId, pathParam(params, 'claimId'));
+      const row = findClaim(g.session, g.tenantId, pathParam(params, 'claimId'), PERMISSION_READ);
       if (!row) return claimNotFound(api);
       const body: Schemas['ClaimVersionList'] = {
         items: versionsOf(row.id).map(versionSummary),
@@ -1950,7 +2165,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       const req = accessRequest(request);
       const badAccess = accessHeaderProblem(api, req);
       if (badAccess) return badAccess;
-      const row = findClaim(g.session, g.tenantId, pathParam(params, 'claimId'));
+      const row = findClaim(g.session, g.tenantId, pathParam(params, 'claimId'), PERMISSION_READ);
       if (!row) return claimNotFound(api);
       const versionNo = Number.parseInt(pathParam(params, 'versionNo'), 10);
       const version = Number.isFinite(versionNo) ? versionOf(row.id, versionNo) : undefined;
@@ -1978,7 +2193,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_READ, false);
       if ('error' in g) return g.error;
-      const row = findClaim(g.session, g.tenantId, pathParam(params, 'claimId'));
+      const row = findClaim(g.session, g.tenantId, pathParam(params, 'claimId'), PERMISSION_READ);
       if (!row) return claimNotFound(api);
       if (row.status !== 'APPROVED' && row.status !== 'PARTIALLY_APPROVED') {
         return problem(api, 409, 'CLAIM_NOT_DECIDED', 'Dosya henüz sonuçlanmadı', {
@@ -2003,7 +2218,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_READ, false);
       if ('error' in g) return g.error;
-      const row = findClaim(g.session, g.tenantId, pathParam(params, 'claimId'));
+      const row = findClaim(g.session, g.tenantId, pathParam(params, 'claimId'), PERMISSION_READ);
       if (!row) return claimNotFound(api);
       const body: Schemas['ClaimAdjustmentList'] = {
         // Oldest first, which is the order the reversal chain reads in.
@@ -2016,7 +2231,12 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_FINANCIAL_REVIEW, true);
       if ('error' in g) return g.error;
-      const row = findClaim(g.session, g.tenantId, pathParam(params, 'claimId'));
+      const row = findClaim(
+        g.session,
+        g.tenantId,
+        pathParam(params, 'claimId'),
+        PERMISSION_FINANCIAL_REVIEW,
+      );
       if (!row) return claimNotFound(api);
       const body = await readJson<Schemas['CreateClaimAdjustment']>(request);
       if (!body) return problem(api, 400, 'INVALID_REQUEST_BODY', 'İstek gövdesi geçersiz');
@@ -2144,8 +2364,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
       const g = guardTenant(api, request, PERMISSION_READ, false);
       if ('error' in g) return g.error;
       const providerId = pathParam(params, 'providerId');
-      const scope = organizationScope(api, g.session, g.tenantId);
-      if (scope !== null && !withinScope(scope, providerId)) {
+      if (!claimProviderAllowed(api, g.session, g.tenantId, PERMISSION_READ, providerId)) {
         return problem(api, 403, 'CLAIM_PROVIDER_SCOPE', 'Bu sağlayıcı adına işlem yapamazsınız');
       }
       const relationship = world().relationships.find(

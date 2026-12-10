@@ -96,6 +96,22 @@ describe('the icmal review', () => {
 });
 
 describe('the settlement', () => {
+  it('links the source batch only for readers with invoice access', async () => {
+    const pending = api.world.settlements.find((s) => s.status === 'PENDING_APPROVAL')!;
+    const batch = api.world.batches.find((b) => b.id === pending.batchId)!;
+    const { services, history } = mount(`/billing/settlements/${pending.id}`);
+    const user = await login('payer.approver');
+    await screen.findByTestId('settlement-status');
+
+    setDashboardPermissions(services, ['settlement.read']);
+    expect(screen.getByText(batch.reference)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: batch.reference })).toBeNull();
+
+    setDashboardPermissions(services, ['settlement.read', 'invoice.read']);
+    await user.click(screen.getByRole('link', { name: batch.reference }));
+    expect(history.location.pathname).toBe(`/billing/batches/${batch.id}`);
+  });
+
   it('shows the payable figure the server computed, is approved, and records the payment', async () => {
     const pending = api.world.settlements.find((s) => s.status === 'PENDING_APPROVAL')!;
     mount(`/billing/settlements/${pending.id}`);
@@ -105,6 +121,12 @@ describe('the settlement', () => {
       formatMoney(pending.payableAmount, 'TRY'),
     );
     expect(screen.getByTestId('recovery-list')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'İptal et' }));
+    const cancelForm = screen.getByTestId('cancel-form');
+    expect(within(cancelForm).getByRole('button', { name: 'İptal et' })).toBeDisabled();
+    expect(screen.getByTestId('approve-settlement')).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Kapat' }));
 
     await user.click(screen.getByTestId('approve-settlement'));
     await waitFor(() =>

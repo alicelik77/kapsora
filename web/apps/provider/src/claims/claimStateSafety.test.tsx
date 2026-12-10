@@ -81,16 +81,25 @@ it('keeps cached same-version claim drafts separate and saves the selected claim
   const { a, bId, line } = cloneDraft();
 
   const { services, history, user } = await mount(bId);
+  const put = vi.spyOn(services.ops.claims, 'putLines');
   expect(await screen.findByDisplayValue('321.00')).toBeInTheDocument();
   await act(async () => history.push(`/claims/${a.id}`));
   await screen.findByDisplayValue(line.lineAmount);
   await user.clear(amount());
   await user.type(amount(), '999.00');
 
+  const help = screen.getByRole('button', { name: 'Yardım' });
+  await user.click(help);
+  await screen.findByRole('dialog');
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(amount()).toHaveValue('999.00');
+  expect(history.location.pathname).toBe(`/claims/${a.id}`);
+  expect(put).not.toHaveBeenCalled();
+
   await act(async () => history.push(`/claims/${bId}`));
   expect(amount()).toHaveValue('321.00');
   expect(document.querySelectorAll('[name$="lineAmount"]')).toHaveLength(2);
-  const put = vi.spyOn(services.ops.claims, 'putLines');
   await user.click(screen.getByRole('button', { name: 'Satırları kaydet' }));
   await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
   expect(put.mock.calls[0]![1]).toBe(bId);

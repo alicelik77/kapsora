@@ -25,6 +25,7 @@ import { useForm } from 'react-hook-form';
 
 import { problemOf } from '../problems';
 import { CapabilitiesTab } from './CapabilitiesTab';
+import { EInvoiceCapabilityPanel } from './EInvoiceCapabilityPanel';
 import { LocationsTab } from './LocationsTab';
 import { PractitionersTab } from './PractitionersTab';
 import { useProvider, useProviderTransition, useUpdateProvider } from './queries';
@@ -119,7 +120,7 @@ export function ProviderDetailPage() {
           {
             value: 'capabilities',
             label: t('providers.tabs.capabilities'),
-            content: <CapabilitiesTab providerId={providerId} />,
+            content: <div className="grid gap-4"><CapabilitiesTab providerId={providerId} /><EInvoiceCapabilityPanel providerId={providerId} /></div>,
           },
           {
             value: 'practitioners',
@@ -281,6 +282,7 @@ function ProfileTab({ providerId, provider, etag }: CommandProps) {
       contractedFrom: provider.contractedFrom ?? '',
       contractedTo: provider.contractedTo ?? '',
       notes: provider.notes ?? '',
+      requirePractitionerDiplomaNumber: provider.requirePractitionerDiplomaNumber ?? false,
     },
     mode: 'onBlur',
   });
@@ -299,6 +301,7 @@ function ProfileTab({ providerId, provider, etag }: CommandProps) {
       contractedFrom: values.contractedFrom === '' ? null : values.contractedFrom,
       contractedTo: values.contractedTo === '' ? null : values.contractedTo,
       notes: values.notes === '' ? null : values.notes,
+      requirePractitionerDiplomaNumber: values.requirePractitionerDiplomaNumber,
     };
     try {
       await update.mutateAsync({ etag, patch });
@@ -334,6 +337,7 @@ function ProfileTab({ providerId, provider, etag }: CommandProps) {
             value={provider.contractedTo ?? t('common.none')}
           />
           <Field label={t('providers.fields.notes')} value={provider.notes ?? t('common.none')} />
+          <Field label="Hekim diploma numarası zorunlu" value={provider.requirePractitionerDiplomaNumber ? 'Evet' : 'Hayır'} />
         </dl>
       </Card>
     );
@@ -348,6 +352,10 @@ function ProfileTab({ providerId, provider, etag }: CommandProps) {
         data-testid="provider-profile-form"
       >
         <div className="grid gap-4 md:grid-cols-2">
+          <label className="flex items-center gap-2 text-sm md:col-span-2">
+            <input type="checkbox" {...form.register('requirePractitionerDiplomaNumber')} />
+            Hekim kayıtlarında diploma numarası zorunlu
+          </label>
           <FormField label={t('providers.fields.organization')}>
             <Input value={provider.organizationName} readOnly />
           </FormField>

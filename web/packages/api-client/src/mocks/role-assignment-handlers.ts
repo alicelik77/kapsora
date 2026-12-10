@@ -90,7 +90,7 @@ const catalogRows: Array<[string, string, string, Option['scopeType'], string]> 
     'Sağlayıcı Kayıt/Klinik',
     'Hak sorgusu, hizmet talebi, sağlık vakası, belge ve hizmet kaydı.',
     'ORGANIZATION',
-    'member.read eligibility.check catalog.read service_request.read service_request.create service_request.submit service_request.cancel fulfilment.record voucher.redeem health.case.read health.case.manage health.clinical.read health.medical_report.manage document.upload document.read document.link pricing.quote',
+    'member.read eligibility.check catalog.read provider.read service_request.read service_request.create service_request.submit service_request.cancel provision.generate provision.sign fulfilment.record voucher.redeem health.case.read health.case.manage health.clinical.read health.medical_report.manage document.upload document.read document.link pricing.quote',
   ],
   [
     'PROVIDER_BILLING',

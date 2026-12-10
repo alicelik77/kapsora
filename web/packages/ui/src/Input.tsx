@@ -2,7 +2,8 @@ import { forwardRef, type InputHTMLAttributes, type TextareaHTMLAttributes } fro
 import { cn } from './cn';
 
 const base =
-  'w-full rounded-md border bg-surface-raised px-3 text-sm text-fg placeholder:text-fg-muted ' +
+  'w-full rounded-lg border bg-surface-raised px-3.5 text-sm text-fg shadow-[0_1px_1px_rgb(16_36_62_/_0.025)] placeholder:text-fg-subtle ' +
+  'transition-[border-color,box-shadow] duration-150 focus-visible:border-primary ' +
   'disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-danger';
 
 export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
@@ -35,7 +36,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
     <textarea
       ref={ref}
       aria-invalid={invalid || rest['aria-invalid'] || undefined}
-      className={cn(base, 'min-h-24 border-line-strong py-2', className)}
+      className={cn(base, 'min-h-28 border-line-strong py-2.5', className)}
       {...rest}
     />
   );

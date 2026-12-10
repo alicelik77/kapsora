@@ -1,5 +1,6 @@
 import { formatDate, formatDateTime, useTranslation } from '@kapsora/i18n';
-import { useSession } from '@kapsora/auth';
+import type { ServiceRequest } from '@kapsora/api-client';
+import { usePermission, useSession } from '@kapsora/auth';
 import { Badge, Breadcrumb, Button, Card, PageHeader, ProblemAlert, Spinner } from '@kapsora/ui';
 import { Link, useParams } from '@tanstack/react-router';
 
@@ -11,6 +12,20 @@ import { DocumentsPanel } from './documents';
 import { useRequest, useServiceName } from './queries';
 import { problemOf } from './problems';
 import { canOpen } from './access';
+import { requestDetailCopy } from './requestDetailCopy';
+import { qty } from './health/words';
+
+function RequestedServiceLine({ item }: { item: ServiceRequest['items'][number] }) {
+  const { t, i18n } = useTranslation();
+  const copy = requestDetailCopy(i18n.resolvedLanguage ?? i18n.language);
+  const name = useServiceName(item.serviceDefinitionId);
+  return (
+    <li className="min-w-0 break-words">
+      {name === undefined ? '…' : (name ?? copy.unknownService)} · {copy.quantity}:{' '}
+      {qty(item.requestedQuantity)} {t(`units.${item.unitType}`)}
+    </li>
+  );
+}
 
 /**
  * One of the provider's requests: what it is, what it is waiting for, and — when it is
@@ -18,10 +33,13 @@ import { canOpen } from './access';
  * the server reports it; nothing here is optimistic.
  */
 export function RequestPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const copy = requestDetailCopy(i18n.resolvedLanguage ?? i18n.language);
   const { requestId } = useParams({ from: '/app/requests/$requestId' });
   const query = useRequest(requestId);
   const [editorEpoch, setEditorEpoch] = useState(0);
+  const canEdit = usePermission('service_request.create');
+  const canSubmit = usePermission('service_request.submit');
   const canOpenCase = useSession((s) =>
     canOpen('caseOpen', s.activeTenant?.permissions ?? [], true),
   );
@@ -56,6 +74,45 @@ export function RequestPage() {
     request.status === 'CANCELLED' ||
     request.status === 'EXPIRED' ||
     request.status === 'CLOSED';
+  const approved = request.status === 'APPROVED' || request.status === 'PARTIALLY_APPROVED';
+  const draftDescription =
+    canEdit && canSubmit
+      ? request.returnReasonCode
+        ? copy.returned
+        : copy.draft
+      : canEdit
+        ? request.returnReasonCode
+          ? copy.returnedEdit
+          : copy.draftEdit
+        : canSubmit
+          ? request.returnReasonCode
+            ? copy.returnedSubmit
+            : copy.draftSubmit
+          : copy.draftReadOnly;
+  const nextDescription =
+    request.status === 'DRAFT'
+      ? draftDescription
+      : request.status === 'PENDING_DOCUMENT'
+        ? copy.document
+        : request.status === 'PENDING_REVIEW'
+          ? copy.review
+          : request.status === 'SUBMITTED'
+            ? copy.submitted
+            : approved
+              ? canOpenCase
+                ? copy.approvedCase
+                : copy.approved
+              : request.status === 'ELIGIBILITY_FAILED'
+                ? copy.failed
+                : request.status === 'REJECTED'
+                  ? copy.rejected
+                  : request.status === 'CANCELLED'
+                    ? copy.cancelled
+                    : request.status === 'EXPIRED'
+                      ? copy.expired
+                      : copy.closed;
+  const actionClass =
+    'inline-flex min-h-10 max-w-full items-center justify-center rounded-lg border border-primary bg-primary px-4 text-center text-sm font-semibold text-primary-fg shadow-sm transition-colors hover:border-primary-strong hover:bg-primary-strong';
 
   return (
     <>
@@ -79,23 +136,69 @@ export function RequestPage() {
             <Badge tone={waiting ? 'warning' : request.status === 'REJECTED' ? 'danger' : 'info'}>
               {t(`requests.status.${request.status}`)}
             </Badge>
-            {canOpenCase &&
-            (request.status === 'APPROVED' || request.status === 'PARTIALLY_APPROVED') ? (
-              <Link to="/cases/new" search={{ requestId: request.id }}>
-                <Button size="sm" variant="secondary">
-                  {t('health.cases.open')}
-                </Button>
-              </Link>
-            ) : null}
           </div>
         }
       />
-      <div className="grid gap-4">
-        <Card>
+      <div className="grid min-w-0 gap-4">
+        <Card data-testid="request-next-action" className="min-w-0">
+          <h2 className="text-base font-semibold">{copy.nextStep}</h2>
+          <p className="text-fg-muted mt-1 break-words text-sm">{nextDescription}</p>
+          {request.status === 'DRAFT' ? (
+            <a href="#request-correction" className={`${actionClass} mt-4`}>
+              {canEdit || canSubmit ? copy.correctionAction : copy.draftReadOnlyAction}
+            </a>
+          ) : waiting ? (
+            <a href="#request-documents" className={`${actionClass} mt-4`}>
+              {copy.documentAction}
+            </a>
+          ) : approved && canOpenCase ? (
+            <Link
+              to="/cases/new"
+              search={{ requestId: request.id }}
+              className={`${actionClass} mt-4`}
+            >
+              {copy.caseAction}
+            </Link>
+          ) : approved ? (
+            <a href="#request-authorization" className={`${actionClass} mt-4`}>
+              {copy.authorizationAction}
+            </a>
+          ) : null}
+          {request.status === 'DRAFT' || (approved && canOpenCase) ? (
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-sm">
+              {request.status === 'DRAFT' ? (
+                <a
+                  className="text-primary underline-offset-2 hover:underline"
+                  href="#request-documents"
+                >
+                  {copy.documentAction}
+                </a>
+              ) : (
+                <a
+                  className="text-primary underline-offset-2 hover:underline"
+                  href="#request-authorization"
+                >
+                  {copy.authorizationAction}
+                </a>
+              )}
+            </div>
+          ) : null}
+        </Card>
+        <Card className="min-w-0">
           <dl className="grid grid-cols-[max-content_minmax(0,1fr)] [&>dd]:min-w-0 [&>dd]:break-words gap-x-6 gap-y-1 text-sm">
             <dt className="text-fg-muted">{t('provider.myRequests.waitingFor')}</dt>
             <dd className={waiting ? 'font-medium' : undefined}>
               {t(`provider.myRequests.waiting.${request.status}`)}
+            </dd>
+            <dt className="text-fg-muted">{copy.person}</dt>
+            <dd>{request.personDisplayName}</dd>
+            <dt className="text-fg-muted">{copy.service}</dt>
+            <dd>
+              <ul className="grid min-w-0 gap-1">
+                {request.items.map((item) => (
+                  <RequestedServiceLine key={item.id} item={item} />
+                ))}
+              </ul>
             </dd>
             <dt className="text-fg-muted">{t('requests.columns.serviceDate')}</dt>
             <dd>{formatDate(request.serviceDate)}</dd>
@@ -123,20 +226,24 @@ export function RequestPage() {
             ) : null}
           </dl>
         </Card>
-        {request.status === 'APPROVED' || request.status === 'PARTIALLY_APPROVED' || closed ? (
-          <RequestAuthorization key={request.id} requestId={request.id} />
+        {approved || closed ? (
+          <section id="request-authorization" className="min-w-0 scroll-mt-24">
+            <RequestAuthorization key={request.id} requestId={request.id} />
+          </section>
         ) : null}
         {request.status === 'DRAFT' ? (
-          <RequestCorrection
-            key={`${request.id}:${editorEpoch}`}
-            current={query.data}
-            reload={async () => {
-              const result = await query.refetch();
-              if (!result.error) setEditorEpoch((value) => value + 1);
-            }}
-          />
+          <section id="request-correction" className="min-w-0 scroll-mt-24">
+            <RequestCorrection
+              key={`${request.id}:${editorEpoch}`}
+              current={query.data}
+              reload={async () => {
+                const result = await query.refetch();
+                if (!result.error) setEditorEpoch((value) => value + 1);
+              }}
+            />
+          </section>
         ) : null}
-        <Card>
+        <Card id="request-documents" className="min-w-0 scroll-mt-24">
           <h2 className="text-base font-semibold">{t('provider.upload.title')}</h2>
           {waiting ? (
             <p className="text-fg-muted mb-3 mt-1 text-sm">{t('provider.upload.intro')}</p>
@@ -148,6 +255,7 @@ export function RequestPage() {
             aggregateType="SERVICE_REQUEST"
             aggregateId={request.id}
             requiredTypes={request.requiredDocumentTypes}
+            additionalTypes={['SIGNED_PROVISION']}
             readOnly={closed}
           />
         </Card>

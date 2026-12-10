@@ -51,6 +51,11 @@ describe('provider portal route access', () => {
     expect(portalLanding(permissions('reservation.a'))).toBe('/lodging/desk');
     expect(billingDestination(['invoice.read'])).toBe('/billing/invoices');
     expect(billingDestination(['report.read'])).toBe('/billing/statement');
+    expect(billingDestination(['batch.create'])).toBe('/billing/batches/new');
+    expect(canOpen('batchNew', ['batch.create'])).toBe(true);
+    expect(canOpen('batches', ['batch.create'])).toBe(false);
+    expect(portalLanding(['batch.create'])).toBe('/billing/batches/new');
+    expect(portalNav(['batch.create'])).toEqual([{ key: 'billing', path: '/billing/batches/new' }]);
     expect(portalNav(permissions('billing.a')).map((entry) => entry.key)).toEqual([
       'claims',
       'billing',
@@ -77,6 +82,7 @@ describe('provider portal route access', () => {
     const { history } = mount('/');
     await login(username);
     await waitFor(() => expect(history.location.pathname).toBe(path));
+    await userEvent.click(await screen.findByRole('button', { name: 'Turu atla' }));
     const nav = screen.getByRole('navigation', { name: /Sağlayıcı/ });
     const links = within(nav).getAllByRole('link');
     expect(links.some((link) => link.getAttribute('href')?.endsWith(path))).toBe(true);

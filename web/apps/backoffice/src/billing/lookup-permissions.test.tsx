@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useOrganizationName, usePersonName } from '../claims/names';
+import { useServiceName } from '../catalog/names';
 import { useCategoryOptions, useDefinitionOptions } from '../catalogOptions';
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   organizationGet: vi.fn(),
   listDefinitions: vi.fn(),
   listCategories: vi.fn(),
+  getDefinition: vi.fn(),
 }));
 
 vi.mock('@kapsora/auth', () => ({
@@ -25,7 +27,11 @@ vi.mock('../api', () => ({
   useOps: () => ({
     people: { get: mocks.personGet },
     organizations: { get: mocks.organizationGet },
-    catalog: { listDefinitions: mocks.listDefinitions, listCategories: mocks.listCategories },
+    catalog: {
+      listDefinitions: mocks.listDefinitions,
+      listCategories: mocks.listCategories,
+      getDefinition: mocks.getDefinition,
+    },
   }),
 }));
 
@@ -34,6 +40,7 @@ function LookupLabels() {
   const organization = useOrganizationName('organization-1');
   const definitions = useDefinitionOptions();
   const categories = useCategoryOptions();
+  const serviceName = useServiceName('definition-a');
   return (
     <>
       <output data-testid="person">{person ?? (person === null ? 'none' : 'loading')}</output>
@@ -46,6 +53,9 @@ function LookupLabels() {
       <output data-testid="definitions-pending">{String(definitions.isPending)}</output>
       <output data-testid="categories">
         {categories.data?.map((option) => option.label).join(',')}
+      </output>
+      <output data-testid="service-name">
+        {serviceName ?? (serviceName === null ? 'none' : 'loading')}
       </output>
     </>
   );
@@ -72,10 +82,37 @@ beforeEach(() => {
   mocks.listCategories.mockReset().mockResolvedValue({
     items: [{ id: 'category-a', code: 'OUTPATIENT', name: 'Outpatient' }],
   });
+  mocks.getDefinition.mockReset().mockResolvedValue({ data: { name: 'Consultation' } });
 });
 afterEach(cleanup);
 
 describe('billing lookup permissions', () => {
+  it('skips the claim service-name lookup without catalog permission, including after revocation', async () => {
+    const { rerender, client } = mount();
+    expect(screen.getByTestId('service-name')).toHaveTextContent('none');
+    expect(mocks.getDefinition).not.toHaveBeenCalled();
+
+    mocks.permissions = ['catalog.read'];
+    rerender(
+      <QueryClientProvider client={client}>
+        <LookupLabels />
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('service-name')).toHaveTextContent('Consultation'),
+    );
+    expect(mocks.getDefinition).toHaveBeenCalledTimes(1);
+
+    mocks.permissions = [];
+    rerender(
+      <QueryClientProvider client={client}>
+        <LookupLabels />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('service-name')).toHaveTextContent('none');
+    expect(mocks.getDefinition).toHaveBeenCalledTimes(1);
+  });
+
   it('skips forbidden reads and hides cached labels after permission loss', async () => {
     mocks.permissions = ['member.read', 'organization.read', 'catalog.read'];
     const { rerender, client } = mount();

@@ -16,11 +16,22 @@ import { notificationOperations } from './notification';
 import { providerOperations } from './provider';
 import { ruleOperations } from './rules';
 import { healthOperations } from './health';
-import { medicalReportOperations } from './medicalreport';
+import { healthFinancePolicyOperations } from './health-finance-policy';
+import { batchEligibilityOperations } from './batch-eligibility';
+import {
+  medicalReportOperations,
+  medicalReportDetailSchemaOperations,
+  medicalReportRequirementOperations,
+} from './medicalreport';
 import { inpatientOperations } from './inpatient';
+import { stayQuantityOperations } from './stay-quantity';
 import { claimOperations } from './claim';
 import { accommodationOperations } from './accommodation';
 import { billingOperations } from './billing';
+import { fiscalOperations } from './fiscal';
+import { fiscalMockOperations } from './fiscal-mock';
+import { fiscalResponseOperations } from './fiscal-response';
+import { fiscalMatchingOperations } from './fiscal-matching';
 import { reportOperations } from './report';
 import { randomId } from './client';
 import type { components } from './generated/kapsora-v1';
@@ -57,6 +68,11 @@ export function sessionOperations(client: KapsoraClient) {
     },
     async stepUp(password: string): Promise<void> {
       await unwrap(client.POST('/api/v1/session/step-up', { body: { password } }));
+    },
+    async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+      await unwrap(
+        client.POST('/api/v1/session/password', { body: { currentPassword, newPassword } }),
+      );
     },
     async me(): Promise<UserContext> {
       return (await unwrap(client.GET('/api/v1/me'))).data;
@@ -160,11 +176,20 @@ export function createOperations(client: KapsoraClient) {
     documents: documentOperations(client),
     notifications: notificationOperations(client),
     health: healthOperations(client),
+    healthFinancePolicy: healthFinancePolicyOperations(client),
+    batchEligibility: batchEligibilityOperations(client),
     reports: medicalReportOperations(client),
+    reportDetailSchemas: medicalReportDetailSchemaOperations(client),
+    reportRequirements: medicalReportRequirementOperations(client),
     stays: inpatientOperations(client),
+    stayQuantity: stayQuantityOperations(client),
     claims: claimOperations(client),
     lodging: accommodationOperations(client),
     billing: billingOperations(client),
+    fiscal: fiscalOperations(client),
+    fiscalMock: fiscalMockOperations(client),
+    fiscalResponse: fiscalResponseOperations(client),
+    fiscalMatching: fiscalMatchingOperations(client),
     report: reportOperations(client),
   };
 }

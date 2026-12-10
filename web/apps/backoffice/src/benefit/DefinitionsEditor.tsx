@@ -90,7 +90,9 @@ export function DefinitionsEditor({
       rolloverPolicy: row.rolloverPolicy,
       allowOverdraft: row.allowOverdraft,
       familyShared: row.familyShared,
-      ...(row.currencyCode !== '' ? { currencyCode: row.currencyCode } : {}),
+      ...(row.unitType === 'MONEY' && row.currencyCode !== ''
+        ? { currencyCode: row.currencyCode }
+        : {}),
       ...(row.periodLength !== '' ? { periodLength: Number(row.periodLength) } : {}),
       ...(row.rolloverCap !== '' ? { rolloverCap: row.rolloverCap } : {}),
     }));
@@ -140,6 +142,13 @@ export function DefinitionsEditor({
                 <FormField label={t('plans.definitions.fields.unitType')}>
                   <Select
                     {...form.register(`items.${index}.unitType`)}
+                    onChange={(event) => {
+                      const unitType = event.target.value as DefinitionRowValues['unitType'];
+                      form.setValue(`items.${index}.unitType`, unitType, { shouldValidate: true });
+                      if (unitType !== 'MONEY') {
+                        form.setValue(`items.${index}.currencyCode`, '', { shouldValidate: true });
+                      }
+                    }}
                     options={UNIT_TYPES.map((unit) => ({
                       value: unit,
                       label: t(`plans.definitions.units.${unit}`),

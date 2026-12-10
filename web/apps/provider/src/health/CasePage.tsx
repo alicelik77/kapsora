@@ -4,6 +4,7 @@ import type {
   EncounterType,
   HealthCase,
   InpatientStay,
+  MedicalReport,
 } from '@kapsora/api-client';
 import { usePermission } from '@kapsora/auth';
 import { formatDate, formatDateTime, useTranslation } from '@kapsora/i18n';
@@ -29,7 +30,7 @@ import {
   Textarea,
   useToast,
 } from '@kapsora/ui';
-import { Link, useNavigate, useParams } from '@tanstack/react-router';
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { useClaimsOfCase } from '../claims/queries';
@@ -343,10 +344,12 @@ function ReportCreateForm({
 function AdmitForm({
   record,
   diagnoses,
+  reports,
   onDone,
 }: {
   record: HealthCase;
   diagnoses: Diagnosis[];
+  reports: MedicalReport[];
   onDone: (stayId: string) => void;
 }) {
   const { t } = useTranslation();
@@ -356,6 +359,7 @@ function AdmitForm({
   const [admissionAt, setAdmissionAt] = useState(nowLocal());
   const [days, setDays] = useState('3');
   const [diagnosisId, setDiagnosisId] = useState('');
+  const [medicalReportId, setMedicalReportId] = useState('');
   const n = Number(days);
   const ok = admissionAt !== '' && Number.isInteger(n) && n > 0 && providerOrganizationId !== null;
 
@@ -369,6 +373,7 @@ function AdmitForm({
         admissionAt: toInstant(admissionAt),
         estimatedDays: n,
         ...(diagnosisId ? { admissionDiagnosisId: diagnosisId } : {}),
+        ...(medicalReportId ? { medicalReportId } : {}),
       });
       toast.notify({ tone: 'success', title: t('health.stays.form.created') });
       onDone(created.data.id);
@@ -423,6 +428,10 @@ function AdmitForm({
           options={diagnoses.map((d) => ({ value: d.id, label: `${d.code} · ${d.display}` }))}
         />
       </FormField>
+      <FormField label="Onaylı hekim raporu" hint="Program rapor gerektiriyorsa, planlanan yatış tarihi bu başvurunun tarihiyle eşleşmelidir.">
+        <Select name="medicalReportId" value={medicalReportId} onChange={(event) => setMedicalReportId(event.target.value)} placeholder={t('common.none')}
+          options={reports.filter((report) => report.status === 'APPROVED' && report.issuingProviderOrganizationId === providerOrganizationId).map((report) => ({ value: report.id, label: `${report.reference} · ${report.specialtyDetails?.plannedAdmissionDate ?? 'tarih yok'}` }))} />
+      </FormField>
       <div className="md:col-span-3">
         <ProblemAlert problem={admit.error ? problemOf(admit.error) : null} />
       </div>
@@ -448,6 +457,7 @@ export function CasePage() {
 
 function CaseContent({ caseId }: { caseId: string }) {
   const { t } = useTranslation();
+  const listSearch = useSearch({ from: '/app/cases/$caseId' });
   const toast = useToast();
   const navigate = useNavigate();
   const query = useCase(caseId);
@@ -515,9 +525,25 @@ function CaseContent({ caseId }: { caseId: string }) {
   const latestReport = [...(reports.data?.items ?? [])].sort((a, b) =>
     b.createdAt.localeCompare(a.createdAt),
   )[0];
-  const openClaims = (claims.data?.items ?? []).filter(
+  const seenClaims = new Set<string>();
+  const loadedClaims =
+    claims.data?.pages.flatMap((page) =>
+      page.items.filter((claim) => {
+        if (seenClaims.has(claim.id)) return false;
+        seenClaims.add(claim.id);
+        return true;
+      }),
+    ) ?? [];
+  const openClaims = loadedClaims.filter(
     (c) =>
-      !['APPROVED', 'PARTIALLY_APPROVED', 'REJECTED', 'CANCELLED', 'SETTLED'].includes(c.status),
+      ![
+        'APPROVED',
+        'PARTIALLY_APPROVED',
+        'REJECTED',
+        'CANCELLED',
+        'SETTLED',
+        'CLOSED_UNPAID',
+      ].includes(c.status),
   ).length;
 
   async function closeCase() {
@@ -542,7 +568,11 @@ function CaseContent({ caseId }: { caseId: string }) {
             items={[
               {
                 label: t('health.cases.title'),
-                render: (label) => <Link to="/cases">{label}</Link>,
+                render: (label) => (
+                  <Link to="/cases" search={listSearch}>
+                    {label}
+                  </Link>
+                ),
               },
               { label: title },
             ]}
@@ -579,10 +609,36 @@ function CaseContent({ caseId }: { caseId: string }) {
         </p>
       ) : null}
 
+      <nav
+        aria-label={t('health.case.sections.navigation')}
+        data-testid="case-chapter-navigation"
+        className="mb-4 flex flex-wrap gap-2 text-sm"
+      >
+        {(['encounters', 'documents', 'reports', 'stays'] as const).map((section) => (
+          <a
+            key={section}
+            href={`#case-${section}`}
+            className="border-line text-primary rounded-md border px-3 py-2 underline-offset-2 hover:underline focus-visible:outline-2"
+          >
+            {t(`health.case.sections.${section}`)}
+          </a>
+        ))}
+        {canReadClaims ? (
+          <a
+            href="#case-claims"
+            className="border-line text-primary rounded-md border px-3 py-2 underline-offset-2 hover:underline focus-visible:outline-2"
+          >
+            {t('health.case.sections.claims')}
+          </a>
+        ) : null}
+      </nav>
+
       <div className="grid gap-4">
         <Card>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">{t('health.case.sections.encounters')}</h2>
+            <h2 id="case-encounters" tabIndex={-1} className="scroll-mt-24 text-base font-semibold">
+              {t('health.case.sections.encounters')}
+            </h2>
             {open && canManage && !adding ? (
               <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
                 {t('health.encounters.add')}
@@ -649,7 +705,9 @@ function CaseContent({ caseId }: { caseId: string }) {
         </Card>
 
         <Card>
-          <h2 className="text-base font-semibold">{t('health.case.sections.documents')}</h2>
+          <h2 id="case-documents" tabIndex={-1} className="scroll-mt-24 text-base font-semibold">
+            {t('health.case.sections.documents')}
+          </h2>
           <DocumentsPanel aggregateType="HEALTH_CASE" aggregateId={record.id} readOnly={!open} />
         </Card>
 
@@ -657,7 +715,9 @@ function CaseContent({ caseId }: { caseId: string }) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* The mark and the badge sit beside the heading, not inside it: neither is its name. */}
             <div className="flex flex-wrap items-baseline gap-2">
-              <h2 className="text-base font-semibold">{t('health.case.sections.reports')}</h2>
+              <h2 id="case-reports" tabIndex={-1} className="scroll-mt-24 text-base font-semibold">
+                {t('health.case.sections.reports')}
+              </h2>
               <HelpHint term="tibbiRapor" />
               {latestReport ? (
                 <Badge tone={reportTone(latestReport.status)}>
@@ -742,7 +802,9 @@ function CaseContent({ caseId }: { caseId: string }) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* The mark and the badge sit beside the heading, not inside it: neither is its name. */}
             <div className="flex flex-wrap items-baseline gap-2">
-              <h2 className="text-base font-semibold">{t('health.case.sections.stays')}</h2>
+              <h2 id="case-stays" tabIndex={-1} className="scroll-mt-24 text-base font-semibold">
+                {t('health.case.sections.stays')}
+              </h2>
               <HelpHint term="yatis" />
               {openStay ? (
                 <Badge tone={stayTone(openStay.status)}>
@@ -826,6 +888,7 @@ function CaseContent({ caseId }: { caseId: string }) {
             <AdmitForm
               record={record}
               diagnoses={diagnoses}
+              reports={reports.data?.items ?? []}
               onDone={(stayId) => {
                 setAdmissionReadAtOpen(null);
                 void navigate({ to: '/stays/$stayId', params: { stayId } });
@@ -836,10 +899,16 @@ function CaseContent({ caseId }: { caseId: string }) {
 
         <Card data-testid="case-claims-card">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
+            <h2
+              id="case-claims"
+              tabIndex={-1}
+              className="scroll-mt-24 flex flex-wrap items-center gap-2 text-base font-semibold"
+            >
               {t('health.case.sections.claims')}
               {openClaims > 0 ? (
-                <Badge tone="info">{t('health.case.sections.claimsOpen', { n: openClaims })}</Badge>
+                <Badge tone="info">
+                  {t('health.case.sections.claimsOpenLoaded', { n: openClaims })}
+                </Badge>
               ) : null}
             </h2>
             {canClaim ? (
@@ -850,7 +919,7 @@ function CaseContent({ caseId }: { caseId: string }) {
               </Link>
             ) : null}
           </div>
-          {canReadClaims && claims.error ? (
+          {canReadClaims && (claims.isRefetchError || (claims.isError && !claims.data)) ? (
             <div className="mt-2 grid gap-2">
               <ProblemAlert problem={problemOf(claims.error)} />
               <Button
@@ -868,10 +937,13 @@ function CaseContent({ caseId }: { caseId: string }) {
             <p className="text-fg-muted mt-2 text-sm">{t('health.case.claimsRestricted')}</p>
           ) : claims.isPending ? (
             <p className="text-fg-muted mt-2 text-sm">{t('common.loading')}</p>
-          ) : !claims.data ? null : claims.data.items.length === 0 ? (
+          ) : !claims.data ? null : loadedClaims.length === 0 ? (
             <p className="text-fg-muted mt-2 text-sm">{t('claims.empty')}</p>
           ) : (
             <div className="mt-3">
+              <p className="text-fg-muted mb-2 text-sm">
+                {t('health.case.sections.claimsLoaded', { n: loadedClaims.length })}
+              </p>
               <Table data-testid="case-claims">
                 <THead>
                   <TR>
@@ -882,7 +954,7 @@ function CaseContent({ caseId }: { caseId: string }) {
                   </TR>
                 </THead>
                 <TBody>
-                  {claims.data!.items.map((c) => (
+                  {loadedClaims.map((c) => (
                     <TR key={c.id}>
                       <TD>
                         <Link
@@ -906,6 +978,24 @@ function CaseContent({ caseId }: { caseId: string }) {
               </Table>
             </div>
           )}
+          {canReadClaims && claims.isFetchNextPageError ? (
+            <div className="mt-3 grid gap-2">
+              <ProblemAlert problem={problemOf(claims.error)} />
+              <Button size="sm" variant="secondary" onClick={() => void claims.fetchNextPage()}>
+                {t('common.retry')}
+              </Button>
+            </div>
+          ) : canReadClaims && claims.hasNextPage ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="mt-3"
+              loading={claims.isFetchingNextPage}
+              onClick={() => void claims.fetchNextPage()}
+            >
+              {t('common.loadMore')}
+            </Button>
+          ) : null}
         </Card>
       </div>
 

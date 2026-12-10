@@ -45,7 +45,7 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
   {
     username: 'doctor.a',
     name: 'Demet Tıbbi Değerlendirici',
-    role: 'Tıbbi rapor ve claim incelemesi',
+    role: 'Tıbbi rapor ve başvuru incelemesi',
     app: 'backoffice',
   },
   {
@@ -96,21 +96,24 @@ function groupsFor(app: DemoAccountApp | undefined): readonly DemoAccountApp[] {
 }
 
 /**
- * The sample accounts beside the sign-in form, each signing in with one press. An app renders it
- * only on the development server (import.meta.env.DEV), with the sample data or against a local
- * API loaded by the demo seed: a built bundle never carries it, so a real deployment cannot show
- * a list of who may sign in.
+ * Sample accounts beside the sign-in form. Development supports one-click login;
+ * an explicitly enabled hosted demo selects the username and asks for its password.
+ * Ordinary deployments hide this chooser through the server's runtime capability.
  */
 export function DemoAccounts({
   accounts,
   app,
   busy = false,
+  passwordRequired = false,
+  selectedUsername,
   onPick,
 }: {
   accounts: DemoAccount[];
   /** The app whose sign-in screen this is; its group is listed first. */
   app?: DemoAccountApp;
   busy?: boolean;
+  passwordRequired?: boolean;
+  selectedUsername?: string | undefined;
   onPick: (username: string) => void;
 }) {
   const { t } = useTranslation();
@@ -120,49 +123,54 @@ export function DemoAccounts({
   return (
     <section
       aria-labelledby="demo-accounts-heading"
-      className="border-line border-t pt-4"
+      className="border-line rounded-2xl border bg-surface-raised p-4 shadow-card sm:p-6"
       data-testid="demo-accounts"
     >
-      <h2 id="demo-accounts-heading" className="text-base font-semibold">
-        {t('auth.demoTitle', { defaultValue: 'Demo hesapları' })}
+      <h2 id="demo-accounts-heading" className="text-xl font-semibold tracking-tight sm:text-2xl">
+        {t('auth.demoTitle')}
       </h2>
-      <p className="text-fg-muted mt-1 text-xs">
-        {t('auth.demoIntro', {
-          defaultValue: 'Geliştirme sunucusu. Bir hesaba dokunun, o hesapla girilir.',
-        })}
+      <p className="text-fg-muted mt-2 text-sm leading-5">
+        {t(passwordRequired ? 'auth.demoPasswordIntro' : 'auth.demoIntro')}
       </p>
-      <div className="mt-4 grid items-start gap-x-6 gap-y-4 sm:grid-cols-2">
+      <div className="mt-4 grid items-start gap-5">
         {groups.map((group) => {
           const rows = accounts.filter((account) => account.app === group);
           return (
-            <div
-              key={group}
-              className={cn(
-                '@container min-w-0',
-                groups.length === 4 && group === 'backoffice' && 'sm:row-span-3',
-              )}
-            >
+            <div key={group} className="@container min-w-0">
               <div className="border-line flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b pb-2">
                 <h3 className="text-fg text-sm font-semibold">{t(`auth.apps.${group}`)}</h3>
                 {group === app ? (
                   <span className="text-primary text-xs font-medium">{t('auth.youAreHere')}</span>
                 ) : null}
               </div>
-              <ul className="mt-2 grid gap-0.5">
+              <ul className="mt-2 grid gap-2 @lg:grid-cols-2">
                 {rows.map((account) => (
                   <li key={account.username}>
                     <button
                       type="button"
                       disabled={busy}
+                      aria-pressed={
+                        passwordRequired ? account.username === selectedUsername : undefined
+                      }
                       onClick={() => onPick(account.username)}
-                      className="hover:bg-surface-sunken focus-visible:outline-focus grid min-h-12 w-full items-baseline gap-x-3 gap-y-0.5 rounded-md px-2 py-1 text-left text-sm transition-colors focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-60 @xs:grid-cols-[minmax(0,1fr)_auto]"
+                      className={cn(
+                        'hover:border-primary hover:bg-surface-sunken focus-visible:outline-focus grid h-full min-h-14 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-60',
+                        account.username === selectedUsername
+                          ? 'border-primary bg-surface-sunken'
+                          : 'border-line',
+                      )}
                     >
                       <span className="min-w-0">
-                        <span className="font-medium">{account.name}</span>
-                        <span className="text-fg-muted block text-xs">{account.role}</span>
+                        <span className="font-semibold">{account.name}</span>
+                        <span className="text-fg-muted mt-0.5 block text-xs leading-4">
+                          {account.role}
+                        </span>
+                        <span className="text-fg-muted mt-1 block font-mono text-xs break-all">
+                          {account.username}
+                        </span>
                       </span>
-                      <span className="text-fg-muted min-w-0 font-mono text-xs break-all">
-                        {account.username}
+                      <span aria-hidden="true" className="text-primary text-base">
+                        {account.username === selectedUsername ? '✓' : '→'}
                       </span>
                     </button>
                   </li>

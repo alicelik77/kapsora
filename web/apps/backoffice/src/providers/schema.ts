@@ -62,6 +62,7 @@ export const providerFormSchema = z
     contractedFrom: dateOrEmpty,
     contractedTo: dateOrEmpty,
     notes: z.string().trim().max(2000, 'MAX_LENGTH:2000'),
+    requirePractitionerDiplomaNumber: z.boolean(),
   })
   .superRefine((form, ctx) => {
     if (
@@ -82,6 +83,7 @@ export const emptyProviderForm: ProviderFormValues = {
   contractedFrom: '',
   contractedTo: '',
   notes: '',
+  requirePractitionerDiplomaNumber: false,
 };
 
 /** Suspend and terminate both ask why; activate does not. */
@@ -199,6 +201,7 @@ export const practitionerFormSchema = z
     fullName: z.string().trim().min(2, 'MIN_LENGTH:2').max(200, 'MAX_LENGTH:200'),
     title: z.string().trim().max(60, 'MAX_LENGTH:60'),
     branchCode: z.string().trim().max(40, 'MAX_LENGTH:40'),
+    diplomaNumber: z.string().trim().max(80, 'MAX_LENGTH:80').refine((value) => !value || (/^[A-Za-z0-9/. -]{3,80}$/.test(value)), 'FORMAT'),
     registrationAuthority: z.enum(REGISTRATION_AUTHORITIES),
     registrationNumber: z.string().trim().min(1, 'REQUIRED').max(60, 'MAX_LENGTH:60'),
     validFrom: dateOrEmpty,
@@ -212,6 +215,7 @@ export const emptyPractitionerForm: PractitionerFormValues = {
   fullName: '',
   title: '',
   branchCode: '',
+  diplomaNumber: '',
   registrationAuthority: 'TTB',
   registrationNumber: '',
   validFrom: '',
@@ -224,6 +228,7 @@ export const practitionerEditSchema = z
     fullName: z.string().trim().min(2, 'MIN_LENGTH:2').max(200, 'MAX_LENGTH:200'),
     title: z.string().trim().max(60, 'MAX_LENGTH:60'),
     branchCode: z.string().trim().max(40, 'MAX_LENGTH:40'),
+    diplomaNumber: z.string().trim().max(80, 'MAX_LENGTH:80').refine((value) => !value || (/^[A-Za-z0-9/. -]{3,80}$/.test(value)), 'FORMAT'),
     status: z.enum(PRACTITIONER_STATUSES),
     validFrom: dateOrEmpty,
     validTo: dateOrEmpty,

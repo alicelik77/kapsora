@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createMockServer } from '@kapsora/api-client/mocks/node';
 import { initI18n } from '@kapsora/i18n';
 import { createMemoryHistory } from '@tanstack/react-router';
@@ -135,10 +136,24 @@ describe('contracts', () => {
     live.validTo = version.validFrom;
     version.status = 'UNDER_REVIEW';
     version.submittedBy = api.world.accounts[0]!.actorId;
+    const sourceList = api.world.priceLists.find((list) => list.contractVersionId === live.id)!;
+    const reviewList = { ...sourceList, id: randomUUID(), contractVersionId: version.id };
+    api.world.priceLists.push(reviewList);
+    const sourceItem = api.world.priceItems.find((item) => item.priceListId === sourceList.id)!;
+    api.world.priceItems.push({ ...sourceItem, id: randomUUID(), priceListId: reviewList.id });
+    const checker = api.world.accounts.find((account) => account.username === 'both.ab')!;
+    const checkerMembership = checker.memberships.find(
+      (membership) => membership.tenantCode === 'DEMO_A',
+    )!;
+    checkerMembership.permissions = checkerMembership.permissions.filter(
+      (permission) => !['catalog.read', 'catalog.manage', 'contract.manage'].includes(permission),
+    );
 
     mount(`/contract-versions/${version.id}`);
     const user = await loginToDemoA('both.ab');
     await screen.findByText('İncelemede');
+    expect(await screen.findByTestId('price-items-table')).toHaveTextContent('PHYSIO_SESSION');
+    expect(screen.getByTestId('price-items-table')).toHaveTextContent('750');
 
     await user.click(screen.getByRole('button', { name: 'Yayınla' }));
     const confirm = await screen.findByRole('dialog', { name: 'Yayınla' });

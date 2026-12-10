@@ -1,10 +1,11 @@
 import type { MedicalReportStatus } from '@kapsora/api-client';
-import { usePermission } from '@kapsora/auth';
+import { usePermission, useTenantId } from '@kapsora/auth';
 import { formatDate, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Button,
   EmptyState,
+  Input,
   PageHeader,
   ProblemAlert,
   Select,
@@ -17,12 +18,14 @@ import {
   Table,
 } from '@kapsora/ui';
 import { Link } from '@tanstack/react-router';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { useOrganizationName, usePersonName } from '../claims/names';
 import { useReports } from '../claims/queries';
 import { reportTone } from '../claims/status';
 import { problemOf } from '../problems';
+import { useOps } from '../api';
 
 const STATUSES: MedicalReportStatus[] = ['SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED'];
 
@@ -40,8 +43,23 @@ function ProviderCell({ organizationId }: { organizationId: string | null | unde
 export function ReportReviewListPage() {
   const { t } = useTranslation();
   const [status, setStatus] = useState<MedicalReportStatus>('SUBMITTED');
+  const [createdFrom, setCreatedFrom] = useState('');
+  const [createdTo, setCreatedTo] = useState('');
+  const [creatorId, setCreatorId] = useState('');
+  const ops = useOps();
+  const tenantId = useTenantId();
+  const creators = useQuery({
+    queryKey: ['medical-report-creators', tenantId],
+    queryFn: () => ops.reports.creators(tenantId),
+  });
   const canReadOrganizations = usePermission('organization.read');
-  const query = useReports({ status, limit: 50 });
+  const query = useReports({
+    status,
+    limit: 50,
+    ...(createdFrom ? { createdFrom } : {}),
+    ...(createdTo ? { createdTo } : {}),
+    ...(creatorId ? { creatorId } : {}),
+  });
   const rows = query.data?.pages.flatMap((page) => page.items) ?? [];
   const firstPageError = query.isError && rows.length === 0;
 
@@ -58,6 +76,42 @@ export function ReportReviewListPage() {
             options={STATUSES.map((s) => ({ value: s, label: t(`health.reports.status.${s}`) }))}
           />
         </label>
+        <label className="grid gap-1 text-sm">
+          <span className="font-medium">{t('health.reports.search.createdFrom')}</span>
+          <Input type="date" value={createdFrom} onChange={(e) => setCreatedFrom(e.target.value)} />
+        </label>
+        <label className="grid gap-1 text-sm">
+          <span className="font-medium">{t('health.reports.search.createdTo')}</span>
+          <Input
+            type="date"
+            min={createdFrom || undefined}
+            value={createdTo}
+            onChange={(e) => setCreatedTo(e.target.value)}
+          />
+        </label>
+        <label className="grid gap-1 text-sm">
+          <span className="font-medium">{t('health.reports.search.creator')}</span>
+          <Select
+            value={creatorId}
+            onChange={(e) => setCreatorId(e.target.value)}
+            placeholder={t('health.reports.search.allCreators')}
+            options={(creators.data?.items ?? []).map((creator) => ({
+              value: creator.id,
+              label: creator.displayName,
+            }))}
+          />
+        </label>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            setStatus('SUBMITTED');
+            setCreatedFrom('');
+            setCreatedTo('');
+            setCreatorId('');
+          }}
+        >
+          {t('health.reports.search.reset')}
+        </Button>
       </div>
       {query.isPending ? (
         <div className="text-fg-muted flex items-center gap-2 p-6 text-sm" aria-busy="true">

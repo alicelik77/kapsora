@@ -1,7 +1,7 @@
 import { createMockServer } from '@kapsora/api-client/mocks/node';
 import { initI18n } from '@kapsora/i18n';
 import { createMemoryHistory } from '@tanstack/react-router';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 
@@ -97,6 +97,35 @@ it('reaches an older submitted report through the second cursor page and resets 
     await screen.findByRole('link', { name: `${target.reference} · v${target.versionNo}` }),
   );
   await waitFor(() => expect(history.location.pathname).toBe(`/medical-reports/${target.id}`));
+});
+
+it('filters report creation date and scoped creator, then clears the filters', async () => {
+  addNewerSubmittedReports(1);
+  const { services } = mount();
+  const list = vi.spyOn(services.ops.reports, 'list');
+  const user = await login();
+  await screen.findByTestId('report-table');
+  fireEvent.change(screen.getByLabelText('Oluşturma başlangıcı'), {
+    target: { value: '2030-01-01' },
+  });
+  await waitFor(() =>
+    expect(list.mock.calls.at(-1)?.[1]).toEqual(
+      expect.objectContaining({ createdFrom: '2030-01-01' }),
+    ),
+  );
+  const creator = screen.getByLabelText('Oluşturan');
+  await waitFor(() => expect(within(creator).getAllByRole('option').length).toBeGreaterThan(1));
+  const chosen = within(creator).getAllByRole('option')[1] as HTMLOptionElement;
+  await user.selectOptions(creator, chosen.value);
+  await waitFor(() =>
+    expect(list.mock.calls.at(-1)?.[1]).toEqual(
+      expect.objectContaining({ creatorId: chosen.value }),
+    ),
+  );
+  await user.click(screen.getByRole('button', { name: 'Filtreleri temizle' }));
+  expect(screen.getByLabelText('Oluşturma başlangıcı')).toHaveValue('');
+  expect(screen.getByLabelText('Oluşturan')).toHaveValue('');
+  await screen.findByTestId('report-table');
 });
 
 it('keeps loaded reports visible and retries a failed later page with the same cursor', async () => {

@@ -1,5 +1,6 @@
 ﻿import { http, HttpResponse } from 'msw';
 import { mockAuthorizations } from './authorization-handlers';
+import type { AccessRequest } from './health-handlers';
 import {
   currentVersionOf,
   fromMicros,
@@ -11,8 +12,6 @@ import {
 import {
   ANY,
   guardTenant,
-  organizationScope,
-  withinScope,
   problem,
   etagOf,
   parseIfMatch,
@@ -36,7 +35,9 @@ export function claimSourceHandlers(
     tenantId: string,
     body: Schemas['CreateClaim'],
     source?: { type: 'INPATIENT_STAY'; id: string },
+    req?: AccessRequest,
   ) => Response,
+  providerAllowed: (session: MockSession, tenantId: string, providerId: string | null) => boolean,
 ) {
   const sourceFor = (session: MockSession, tenantId: string, id: string) => {
     const row = api.world.healthCases.find(
@@ -44,7 +45,7 @@ export function claimSourceHandlers(
         c.id === id &&
         c.tenantId === tenantId &&
         ['OUTPATIENT', 'INPATIENT'].includes(c.caseType) &&
-        withinScope(organizationScope(api, session, tenantId), c.providerOrganizationId),
+        providerAllowed(session, tenantId, c.providerOrganizationId),
     );
     if (!row) return null;
     let stay: StoredInpatientStay | null = null;
@@ -246,6 +247,16 @@ export function claimSourceHandlers(
       if (replay) {
         if (fingerprints.get(key) !== fingerprint)
           return problem(api, 409, 'IDEMPOTENCY_CONFLICT', 'İstek içeriği değişti');
+        const stored = replay.body as Schemas['Claim'];
+        const claim = api.world.claims.find(
+          (row) =>
+            row.id === stored.id &&
+            row.tenantId === g.tenantId &&
+            row.personId === stored.personId &&
+            row.providerOrganizationId === stored.providerOrganizationId,
+        );
+        if (!claim || !providerAllowed(g.session, g.tenantId, claim.providerOrganizationId))
+          return problem(api, 404, 'CLAIM_NOT_FOUND', 'Hasar dosyası bulunamadı');
         return HttpResponse.json(replay.body as Schemas['Claim'], {
           status: replay.status,
           headers: { ETag: replay.etag! },
@@ -304,6 +315,7 @@ export function claimSourceHandlers(
           lines,
         },
         found.source.stay ? { type: 'INPATIENT_STAY', id: found.source.stay.id } : undefined,
+        { purposeCode: '', reasonText: '', financialOnly: true, projectionInvalid: false },
       );
       if (response.status !== 201) return response;
       // Keep the stand-in holds for the submit pipeline. The real ledger is tested in Go.

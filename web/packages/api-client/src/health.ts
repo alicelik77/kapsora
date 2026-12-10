@@ -303,10 +303,10 @@ export function healthOperations(client: KapsoraClient) {
     },
 
     /**
-     * Who looked at a person's clinical data, when, and why — the member's own right to
-     * know, answered from the audit log. It carries reads and not writes, and a refused
-     * sensitive read is present with outcome DENIED: a screen that filtered those out would
-     * hide the attempts, which are the rows worth reading.
+     * Tenant-wide HEALTH audit history for current staff callers with an exact
+     * TENANT-scoped audit.read grant. personId optionally narrows the history and does not
+     * grant access. This describes the current staff route, not MEMBER self-service access.
+     * The log includes reads and refused sensitive reads with outcome DENIED.
      */
     async listAccessLog(
       tenantId: string,

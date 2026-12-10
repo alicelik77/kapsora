@@ -520,8 +520,8 @@ describe('the two review stages', () => {
         },
       }),
     );
-    expect(refused.code).toBe('CLAIM_STAGE_MISMATCH');
-    expect(refused.status).toBe(409);
+    expect(refused.code).toBe('CLAIM_NOT_FOUND');
+    expect(refused.status).toBe(404);
   });
 
   it('moves the claim on to financial review once medical review has decided every line', async () => {

@@ -1,6 +1,6 @@
 import type { CreateReimbursement, CreateServiceRequest } from '@kapsora/api-client';
-import { useTenantId } from '@kapsora/auth';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSessionStore, useTenantId } from '@kapsora/auth';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useOps } from '../services';
 
@@ -25,9 +25,11 @@ export function useMyPerson() {
 export function useMyReimbursements() {
   const ops = useOps();
   const tenantId = useTenantId();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ['member', tenantId, 'reimbursements'],
-    queryFn: () => ops.billing.myReimbursements(tenantId),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => ops.billing.myReimbursements(tenantId, undefined, pageParam),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 }
 
@@ -96,6 +98,7 @@ async function sha256Hex(file: File): Promise<string> {
 export function useUploadReceipt() {
   const ops = useOps();
   const tenantId = useTenantId();
+  const sessionStore = useSessionStore();
   return useMutation({
     mutationFn: async (input: { file: File; requestId: string }) => {
       const reserved = await ops.documents.createUpload(tenantId, {
@@ -108,7 +111,15 @@ export function useUploadReceipt() {
       if (target) {
         const put = await fetch(target.url, {
           method: target.method,
-          headers: target.headers as Record<string, string>,
+          credentials: 'same-origin',
+          headers: target.url.startsWith('/api/v1/documents/')
+            ? {
+                ...target.headers,
+                'X-Tenant-ID': tenantId,
+                'X-Kapsora-App': 'member',
+                'X-CSRF-Token': sessionStore.getState().csrfToken ?? '',
+              }
+            : (target.headers as Record<string, string>),
           body: input.file,
         });
         if (!put.ok) throw new Error(`upload refused by storage: ${put.status}`);

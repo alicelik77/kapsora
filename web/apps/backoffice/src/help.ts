@@ -62,10 +62,35 @@ export const HELP_ROUTES: Readonly<Record<string, string>> = {
   '/billing/reconciliation': 'reconciliation',
   '/billing/reconciliation/$runId': 'reconciliationRun',
   '/billing/exports': 'exports',
+  '/fiscal/inbox': 'fiscalInbox',
+  '/fiscal/inbox/$inboxId': 'fiscalInboxItem',
+  '/fiscal/mock-mailboxes': 'fiscalMockMailboxes',
+  '/fiscal/mock-mailboxes/$mailboxId': 'fiscalMockMailbox',
+  '/fiscal/mock-match-cohorts': 'fiscalMatchCohorts',
+  '/fiscal/mock-match-cohorts/$cohortId': 'fiscalMatchCohort',
   '/reports': 'reports',
   '/security': 'security',
   '/admin': 'adminUsers',
   '/admin/users/$membershipId': 'adminUser',
+  '/admin/invitations': 'adminInvitations',
+  '/admin/invitations/$invitationId': 'adminInvitation',
+  '/admin/member-invitations': 'memberInvitations',
+  '/admin/member-invitations/$invitationId': 'memberInvitation',
   '/notifications': 'notifications',
   '/profile': 'profile',
 };
+
+/** Select tab-specific copy only on the person detail route and its clinical audit tab. */
+export function helpRoutesForLocation(
+  pathname: string,
+  search: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, string>> {
+  if (
+    pathname !== '/people/new' &&
+    /^\/people\/[^/]+$/.test(pathname) &&
+    search['tab'] === 'accessLog'
+  ) {
+    return { ...HELP_ROUTES, '/people/$personId': 'personAccessHistory' };
+  }
+  return HELP_ROUTES;
+}

@@ -205,6 +205,9 @@ export function workflowHandlers(api: MockApi): HttpHandler[] {
       if (errors.length > 0) return validationFailed(api, errors);
       const item = findItem(g.session, g.tenantId, pathParam(params, 'workItemId'));
       if (!item) return itemNotFound(api);
+      if (command === 'COMPLETE' && item.aggregateType === 'RECONCILIATION_RUN') {
+        return transitionInvalid(api);
+      }
       const to = TRANSITIONS[command]?.[item.status];
       if (!to) return transitionInvalid(api);
       // Whether the caller holds the item is asked before the row version: "this is not
@@ -425,9 +428,14 @@ export function workflowHandlers(api: MockApi): HttpHandler[] {
             const mine = i.assigneeActorId === g.session.account.actorId;
             if (mine !== (assignedToMe === 'true')) return false;
           }
-          // Answered from the item's own due date, never from its queue's SLA today.
+          // The operational overdue view contains only unfinished work. A terminal
+          // item keeps its historical due date but is no longer actionable.
           if (overdue !== null) {
-            const late = i.dueAt !== null && i.dueAt !== undefined && i.dueAt < now;
+            const late =
+              (i.status === 'OPEN' || i.status === 'CLAIMED' || i.status === 'ESCALATED') &&
+              i.dueAt !== null &&
+              i.dueAt !== undefined &&
+              i.dueAt < now;
             if (late !== (overdue === 'true')) return false;
           }
           return true;
@@ -540,6 +548,101 @@ export function workflowHandlers(api: MockApi): HttpHandler[] {
           item.assignedAt = new Date().toISOString();
         },
       ),
+    ),
+
+    http.post(`${ANY}/api/v1/work-items/:workItemId/recover`, async ({ request, params }) => {
+      await wait(api);
+      const g = guardTenant(api, request, 'worklist.reassign', true);
+      if ('error' in g) return g.error;
+      const missingKey = requireIdempotencyKey(api, request);
+      if (missingKey) return missingKey;
+      const expected = requireIfMatch(api, request);
+      if (typeof expected !== 'number') return expected;
+      const body = await readJson<{
+        assigneeActorId?: string;
+        reasonCode?: string;
+        reasonText?: string;
+      }>(request);
+      const errors: FieldError[] = [];
+      if (!body?.assigneeActorId?.trim())
+        errors.push({ field: 'assigneeActorId', code: 'REQUIRED' });
+      if (!body?.reasonCode?.trim()) errors.push({ field: 'reasonCode', code: 'REQUIRED' });
+      if (errors.length) return validationFailed(api, errors);
+      const item = findItem(g.session, g.tenantId, pathParam(params, 'workItemId'));
+      if (!item) return itemNotFound(api);
+      if (item.status !== 'ESCALATED') return transitionInvalid(api);
+      if (item.rowVersion !== expected) return etagMismatch(api);
+      const tenant = world().tenants.find((entry) => entry.id === g.tenantId)!;
+      const queue = world().workQueues.find((entry) => entry.id === item.queueId)!;
+      const target = world().accounts.find((entry) => entry.actorId === body!.assigneeActorId);
+      const targetGrants = target?.memberships.find((entry) => entry.tenantCode === tenant.code);
+      const targetQueueScopes =
+        targetGrants?.scopes?.filter((scope) => scope.type === 'WORK_QUEUE') ?? [];
+      if (
+        !queue.active ||
+        !targetGrants?.permissions.includes('worklist.claim') ||
+        !targetGrants.permissions.includes(queue.requiredPermission) ||
+        (targetQueueScopes.length > 0 && !targetQueueScopes.some((scope) => scope.id === queue.id))
+      )
+        return problem(api, 403, 'PERMISSION_DENIED', 'Atanacak kişi bu kuyrukta yetkili değil');
+      item.status = 'CLAIMED';
+      item.assigneeActorId = body!.assigneeActorId!.trim();
+      item.assignedAt = new Date().toISOString();
+      item.rowVersion += 1;
+      return answerItem(item);
+    }),
+
+    http.post(
+      `${ANY}/api/v1/work-items/:workItemId/acknowledge-reconciliation`,
+      async ({ request, params }) => {
+        await wait(api);
+        const g = guardTenant(api, request, 'worklist.reassign', true);
+        if ('error' in g) return g.error;
+        const tenant = world().tenants.find((entry) => entry.id === g.tenantId)!;
+        const permissions = grantsFor(g.session, tenant.code).permissions;
+        if (!permissions.includes('report.read') || !permissions.includes('settlement.read'))
+          return problem(api, 403, 'PERMISSION_DENIED', 'Bu işlem için yetkiniz yok');
+        const missingKey = requireIdempotencyKey(api, request);
+        if (missingKey) return missingKey;
+        const expected = requireIfMatch(api, request);
+        if (typeof expected !== 'number') return expected;
+        const body = await readJson<{ reasonCode?: string; reasonText?: string }>(request);
+        const errors: FieldError[] = [];
+        if (!body?.reasonCode?.trim()) errors.push({ field: 'reasonCode', code: 'REQUIRED' });
+        if (!body?.reasonText?.trim()) errors.push({ field: 'reasonText', code: 'REQUIRED' });
+        if (errors.length) return validationFailed(api, errors);
+        const item = findItem(g.session, g.tenantId, pathParam(params, 'workItemId'));
+        if (!item) return itemNotFound(api);
+        if (
+          item.aggregateType !== 'RECONCILIATION_RUN' ||
+          !['OPEN', 'CLAIMED', 'ESCALATED'].includes(item.status)
+        )
+          return transitionInvalid(api);
+        if (
+          !world().reconciliationRuns.some(
+            (run) => run.tenantId === g.tenantId && run.id === item.aggregateId,
+          )
+        )
+          return itemNotFound(api);
+        if (item.rowVersion !== expected) return etagMismatch(api);
+        item.status = 'COMPLETED';
+        item.outcomeCode = 'RECONCILIATION_ACKNOWLEDGED';
+        item.completedAt = new Date().toISOString();
+        item.completedBy = g.session.account.actorId;
+        item.rowVersion += 1;
+        world().workItemComments.push({
+          tenantId: item.tenantId,
+          id: world().nextId(),
+          workItemId: item.id,
+          aggregateType: item.aggregateType,
+          aggregateId: item.aggregateId,
+          visibility: 'INTERNAL',
+          body: `${body!.reasonCode!.trim()}: ${body!.reasonText!.trim()}`,
+          authorActorId: g.session.account.actorId,
+          createdAt: item.completedAt,
+        });
+        return answerItem(item);
+      },
     ),
 
     http.post(

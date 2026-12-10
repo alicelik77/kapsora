@@ -10,6 +10,12 @@ import { createServices } from '../services';
 
 const { api, server } = createMockServer({ organizationsPerTenant: 6 });
 
+function caseLinks(table: HTMLElement, caseId: string) {
+  return [...table.querySelectorAll<HTMLAnchorElement>('a[href]')].filter(
+    (link) => new URL(link.href).pathname === `/cases/${caseId}`,
+  );
+}
+
 beforeAll(() => {
   initI18n('tr');
   server.listen({ onUnhandledRequest: 'error' });
@@ -55,7 +61,7 @@ it('loads cases beyond the first page, keeps rows on a failed next page, and sco
 
   const table = await screen.findByTestId('case-table');
   expect(within(table).getAllByRole('row')).toHaveLength(51);
-  expect(table.querySelector(`a[href="/cases/${open[0]!.id}"]`)).toBeNull();
+  expect(caseLinks(table, open[0]!.id)).toHaveLength(0);
   expect(list.mock.calls[0]?.[1]).toEqual({ status: 'OPEN', limit: 50 });
 
   await user.click(screen.getByRole('button', { name: 'Daha fazla yükle' }));
@@ -65,21 +71,18 @@ it('loads cases beyond the first page, keeps rows on a failed next page, and sco
   expect(attemptedCursor).toBeTruthy();
 
   await user.click(screen.getByRole('button', { name: 'Yeniden dene' }));
-  await waitFor(() =>
-    expect(table.querySelector(`a[href="/cases/${open[0]!.id}"]`)).not.toBeNull(),
-  );
+  await waitFor(() => expect(caseLinks(table, open[0]!.id)).toHaveLength(1));
   expect(list.mock.calls[2]?.[1]?.cursor).toBe(attemptedCursor);
   expect(within(table).getAllByRole('row')).toHaveLength(58);
-  expect(table.querySelectorAll(`a[href="/cases/${firstPageItem!.id}"]`)).toHaveLength(1);
+  expect(caseLinks(table, firstPageItem!.id)).toHaveLength(1);
+  expect(new URL(caseLinks(table, firstPageItem!.id)[0]!.href).searchParams.get('status')).toBe(
+    'OPEN',
+  );
 
   await user.selectOptions(screen.getByLabelText('Durum'), 'CLOSED');
   await waitFor(() =>
-    expect(
-      screen.getByTestId('case-table').querySelector(`a[href="/cases/${closed.id}"]`),
-    ).not.toBeNull(),
+    expect(caseLinks(screen.getByTestId('case-table'), closed.id)).toHaveLength(1),
   );
-  expect(
-    screen.getByTestId('case-table').querySelector(`a[href="/cases/${open[0]!.id}"]`),
-  ).toBeNull();
+  expect(caseLinks(screen.getByTestId('case-table'), open[0]!.id)).toHaveLength(0);
   expect(list.mock.lastCall?.[1]).toEqual({ status: 'CLOSED', limit: 50 });
 });

@@ -158,6 +158,22 @@ it('keeps claims restricted without attempting the claim read or offering retry'
   expect(list).not.toHaveBeenCalled();
 });
 
+it('shows closed-unpaid claims in history without counting them as open work', async () => {
+  const record = api.world.healthCases.find((entry) => entry.sensitivity === 'SENSITIVE')!;
+  const claims = api.world.claims.filter((entry) => entry.caseId === record.id);
+  expect(claims.length).toBeGreaterThan(0);
+  for (const claim of claims) claim.status = 'CLOSED_UNPAID';
+  api.world.accounts
+    .find((account) => account.username === 'provider.a')!
+    .memberships[0]!.permissions.push('claim.read');
+
+  await mount(record.id);
+  const chapter = await screen.findByTestId('case-claims-card');
+  await within(chapter).findByRole('link', { name: claims[0]!.reference });
+  expect(within(chapter).queryByText(/Gösterilenlerden \d+ açık/)).toBeNull();
+  expect(within(chapter).getByText(`Gösterilen claim: ${claims.length}`)).toBeInTheDocument();
+});
+
 it('retains loaded report and stay rows on refresh failure and blocks admission until stays recover', async () => {
   const { record, report, stay } = fixture();
   stay.status = 'DISCHARGED';

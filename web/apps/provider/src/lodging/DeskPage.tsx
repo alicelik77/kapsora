@@ -29,6 +29,7 @@ import { useBookings, useCheckIn, useCheckOut, useProperties, useReportNoShow } 
  */
 export function DeskPage() {
   const { t } = useTranslation();
+  const [checkedIn, setCheckedIn] = useState(false);
   const properties = useProperties();
   const arrivals = useBookings('CONFIRMED');
   const departures = useBookings('CHECKED_IN');
@@ -42,7 +43,12 @@ export function DeskPage() {
   return (
     <div className="grid gap-4">
       <PageHeader title={t('provider.lodging.desk.title')} />
-      <section aria-labelledby="arrivals" className="grid gap-2">
+      <section aria-labelledby="arrivals" className="grid gap-2" data-tour="desk-arrivals">
+        {checkedIn ? (
+          <p role="status" data-tour="desk-checked-in">
+            {t('provider.lodging.desk.checkedIn')}
+          </p>
+        ) : null}
         <h2 id="arrivals" className="text-base font-semibold">
           {t('provider.lodging.desk.arrivals')}
         </h2>
@@ -55,7 +61,12 @@ export function DeskPage() {
         ) : (
           <ul className="grid gap-2" data-testid="arrival-list">
             {sortByArrival(arrivalRows).map((b) => (
-              <ArrivalRow key={b.id} booking={b} propertyName={names.get(b.propertyId) ?? '…'} />
+              <ArrivalRow
+                key={b.id}
+                booking={b}
+                propertyName={names.get(b.propertyId) ?? '…'}
+                onCheckedIn={() => setCheckedIn(true)}
+              />
             ))}
           </ul>
         )}
@@ -78,7 +89,7 @@ export function DeskPage() {
         ) : null}
       </section>
 
-      <section aria-labelledby="departures" className="grid gap-2">
+      <section aria-labelledby="departures" className="grid gap-2" data-tour="desk-departures">
         <h2 id="departures" className="text-base font-semibold">
           {t('provider.lodging.desk.departures')}
         </h2>
@@ -151,7 +162,15 @@ function BookingHead({ booking, propertyName }: { booking: Booking; propertyName
   );
 }
 
-function ArrivalRow({ booking, propertyName }: { booking: Booking; propertyName: string }) {
+function ArrivalRow({
+  booking,
+  propertyName,
+  onCheckedIn,
+}: {
+  booking: Booking;
+  propertyName: string;
+  onCheckedIn: () => void;
+}) {
   const { t } = useTranslation();
   const toast = useToast();
   const checkIn = useCheckIn();
@@ -165,6 +184,7 @@ function ArrivalRow({ booking, propertyName }: { booking: Booking; propertyName:
       {
         onSuccess: () => {
           setToken('');
+          onCheckedIn();
           toast.notify({ tone: 'success', title: t('provider.lodging.desk.checkedIn') });
         },
       },
@@ -182,6 +202,7 @@ function ArrivalRow({ booking, propertyName }: { booking: Booking; propertyName:
         >
           <Input
             name={`token-${booking.id}`}
+            data-tour="desk-token"
             value={token}
             onChange={(e) => setToken(e.target.value)}
             autoComplete="off"
@@ -189,7 +210,13 @@ function ArrivalRow({ booking, propertyName }: { booking: Booking; propertyName:
             className="font-mono"
           />
         </FormField>
-        <Button type="submit" size="sm" loading={checkIn.isPending} disabled={token.trim() === ''}>
+        <Button
+          type="submit"
+          size="sm"
+          loading={checkIn.isPending}
+          disabled={token.trim() === ''}
+          data-tour="desk-check-in"
+        >
           {t('provider.lodging.desk.checkIn')}
         </Button>
         <Button type="button" size="sm" variant="secondary" onClick={() => setReporting((v) => !v)}>

@@ -126,10 +126,12 @@ describe('provider detail', () => {
     const tier = within(form).getByLabelText('Ağ kademesi');
     await user.clear(tier);
     await user.type(tier, 'B');
+    await user.click(within(form).getByLabelText('Hekim kayıtlarında diploma numarası zorunlu'));
     await user.click(within(form).getByRole('button', { name: 'Kaydet' }));
 
     expect(await screen.findByText('Sağlayıcı güncellendi.')).toBeInTheDocument();
     expect(api.world.providers.find((p) => p.id === provider.id)?.networkTier).toBe('B');
+    expect(api.world.providers.find((p) => p.id === provider.id)?.requirePractitionerDiplomaNumber).toBe(true);
   });
 
   it('moves the status through the explicit commands, never a form field', async () => {
@@ -213,6 +215,25 @@ describe('capabilities', () => {
 });
 
 describe('practitioners', () => {
+  it('creates a practitioner with a diploma number and reads it back for correction', async () => {
+    const { provider } = seededProvider();
+    const { user } = await mount(`/providers/${provider.id}`);
+    await user.click(await screen.findByRole('tab', { name: 'Uygulayıcılar' }));
+    await screen.findByTestId('practitioner-table');
+    await user.click(screen.getByRole('button', { name: 'Yeni uygulayıcı' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Yeni uygulayıcı' });
+    await user.type(within(dialog).getByLabelText(/^Ad soyad/), 'Dr. Deniz Ak');
+    await user.type(within(dialog).getByLabelText(/^Sicil numarası/), 'TTB-7112');
+    await user.type(within(dialog).getByLabelText('Diploma numarası'), 'DIP-7112');
+    await user.click(within(dialog).getByRole('button', { name: 'Kaydet' }));
+    await waitFor(() => expect(api.world.practitioners.some((item) => item.diplomaNumber === 'DIP-7112')).toBe(true));
+    const table = await screen.findByTestId('practitioner-table');
+    const row = within(table).getByText('Dr. Deniz Ak').closest('tr');
+    if (!row) throw new Error('new practitioner row missing');
+    await user.click(within(row).getByRole('button', { name: 'Düzenle' }));
+    const edit = await screen.findByRole('dialog', { name: 'Uygulayıcı' });
+    expect(within(edit).getByLabelText('Diploma numarası')).toHaveValue('DIP-7112');
+  });
   it('lists them with the registration masked', async () => {
     const { provider } = seededProvider();
     const { user } = await mount(`/providers/${provider.id}`);

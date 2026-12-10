@@ -1,5 +1,5 @@
-import type { BatchDecision, BatchStatus, Export } from '@kapsora/api-client';
-import { usePermission } from '@kapsora/auth';
+import { ApiError, type BatchDecision, type BatchStatus, type Export } from '@kapsora/api-client';
+import { usePermission, useSession, useTenantId } from '@kapsora/auth';
 import { formatDate, formatDateTime, formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
@@ -21,10 +21,11 @@ import {
   useToast,
 } from '@kapsora/ui';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { problemOf } from '../problems';
 import { useProviderOrganizationId } from '../queries';
+import { sessionFingerprint, useServices } from '../services';
 import {
   useCreateStatementExport,
   useDownloadStatementExport,
@@ -54,6 +55,7 @@ export function StatementPage() {
   const canReadInvoices = usePermission('invoice.read');
   const canExport = usePermission('report.export');
   const providerId = useProviderOrganizationId();
+  const contextKey = useSession(sessionFingerprint);
   const [periodFrom, setFrom] = useState(monthStart);
   const [periodTo, setTo] = useState(today);
   const statement = useStatement(providerId, { periodFrom, periodTo });
@@ -96,7 +98,12 @@ export function StatementPage() {
           </FormField>
         </div>
         {providerId && canExport ? (
-          <StatementExport providerId={providerId} periodFrom={periodFrom} periodTo={periodTo} />
+          <StatementExport
+            key={JSON.stringify([contextKey, providerId, periodFrom, periodTo])}
+            providerId={providerId}
+            periodFrom={periodFrom}
+            periodTo={periodTo}
+          />
         ) : null}
       </Card>
 
@@ -428,12 +435,109 @@ function StatementExport({
   periodTo: string;
 }) {
   const { t } = useTranslation();
+  const tenantId = useTenantId();
+  const services = useServices();
   const toast = useToast();
   const create = useCreateStatementExport();
   const [exportId, setExportId] = useState<string | null>(null);
   const current = useStatementExport(exportId);
   const download = useDownloadStatementExport(exportId);
   const record: Export | null = current.data?.data ?? create.data?.data ?? null;
+  const [downloading, setDownloading] = useState(false);
+  const [downloadFailure, setDownloadFailure] = useState<unknown>(null);
+  const [watermark, setWatermark] = useState<string | null>(null);
+  const activeRequest = useRef<AbortController | null>(null);
+
+  useEffect(
+    () => () => {
+      activeRequest.current?.abort();
+      activeRequest.current = null;
+    },
+    [],
+  );
+
+  async function downloadStatement() {
+    if (activeRequest.current || record?.status !== 'READY' || exportId === null) return;
+    const startedContext = sessionFingerprint(services.store.getState());
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    const stillCurrent = () =>
+      !controller.signal.aborted &&
+      activeRequest.current === controller &&
+      sessionFingerprint(services.store.getState()) === startedContext;
+    const byteError = (status = 0) =>
+      new ApiError({
+        type: 'about:blank',
+        title: t(
+          status === 401 || status === 403
+            ? 'billing.report.downloadDenied'
+            : 'billing.report.downloadFailed',
+        ),
+        status,
+        code: 'EXPORT_BYTES_UNAVAILABLE',
+        traceId: '',
+      });
+    setDownloading(true);
+    setDownloadFailure(null);
+    setWatermark(null);
+    let localBytes = false;
+    try {
+      const link = await download.mutateAsync({ purposeCode: 'OWN_STATEMENT' });
+      if (!stillCurrent()) return;
+      if (link.url.startsWith('/api/v1/documents/')) {
+        localBytes = true;
+        let response: Response;
+        try {
+          response = await fetch(link.url, {
+            credentials: 'same-origin',
+            signal: controller.signal,
+            headers: {
+              'X-Tenant-ID': tenantId,
+              'X-Kapsora-App': 'provider',
+              'X-Access-Purpose': 'OWN_STATEMENT',
+            },
+          });
+        } catch {
+          if (!stillCurrent()) return;
+          throw byteError();
+        }
+        if (!stillCurrent()) return;
+        if (!response.ok) throw byteError(response.status);
+        const blob = await response.blob();
+        if (!stillCurrent()) return;
+        const objectUrl = URL.createObjectURL(blob);
+        if (!stillCurrent()) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        const anchor = globalThis.document.createElement('a');
+        anchor.href = objectUrl;
+        anchor.download = 'statement';
+        try {
+          anchor.click();
+        } catch (error) {
+          URL.revokeObjectURL(objectUrl);
+          throw error;
+        }
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      } else {
+        window.open(link.url, '_blank', 'noopener');
+      }
+      if (!stillCurrent()) return;
+      setWatermark(link.watermark);
+      toast.notify({
+        tone: 'info',
+        title: t(localBytes ? 'billing.report.downloadStarted' : 'billing.report.opened'),
+      });
+    } catch (error) {
+      if (stillCurrent()) setDownloadFailure(error instanceof ApiError ? error : byteError());
+    } finally {
+      if (stillCurrent()) {
+        activeRequest.current = null;
+        setDownloading(false);
+      }
+    }
+  }
 
   return (
     <div className="border-line mt-3 grid gap-2 border-t pt-3" data-testid="statement-export">
@@ -442,7 +546,13 @@ function StatementExport({
           size="sm"
           variant="secondary"
           loading={create.isPending}
-          onClick={() =>
+          disabled={downloading || create.isPending}
+          onClick={() => {
+            if (downloading) return;
+            setExportId(null);
+            setWatermark(null);
+            setDownloadFailure(null);
+            create.reset();
             create.mutate(
               {
                 kind: 'PROVIDER_STATEMENT',
@@ -457,8 +567,8 @@ function StatementExport({
                   toast.notify({ tone: 'info', title: t('billing.report.requested') });
                 },
               },
-            )
-          }
+            );
+          }}
           data-testid="statement-export-request"
         >
           {t('billing.report.request')}
@@ -479,35 +589,26 @@ function StatementExport({
           <Button
             size="sm"
             variant="secondary"
-            loading={download.isPending}
-            onClick={() =>
-              download.mutate(
-                { purposeCode: 'OWN_STATEMENT' },
-                {
-                  onSuccess: (link) => {
-                    window.open(link.url, '_blank', 'noopener');
-                    toast.notify({ tone: 'info', title: t('billing.report.opened') });
-                  },
-                },
-              )
-            }
+            loading={downloading}
+            disabled={downloading}
+            onClick={() => void downloadStatement()}
             data-testid="statement-export-download"
           >
-            {t('billing.report.download')}
+            {t(downloadFailure ? 'billing.report.retryDownload' : 'billing.report.download')}
           </Button>
         ) : null}
       </div>
-      {download.data ? (
+      {watermark ? (
         <span className="text-fg-muted text-xs" data-testid="statement-export-watermark">
-          {t('billing.report.watermark')}: {download.data.watermark}
+          {t('billing.report.watermark')}: {watermark}
         </span>
       ) : null}
       <ProblemAlert
         problem={
           create.isError
             ? problemOf(create.error)
-            : download.isError
-              ? problemOf(download.error)
+            : downloadFailure
+              ? problemOf(downloadFailure)
               : null
         }
       />

@@ -187,6 +187,11 @@ export function ContractDetailPage() {
                     <TR key={version.id}>
                       <TD>
                         <Link
+                          data-tour={
+                            version.status === 'UNDER_REVIEW'
+                              ? 'contract-review-version'
+                              : undefined
+                          }
                           to="/contract-versions/$contractVersionId"
                           params={{ contractVersionId: version.id }}
                           className="font-medium underline-offset-2 hover:underline"

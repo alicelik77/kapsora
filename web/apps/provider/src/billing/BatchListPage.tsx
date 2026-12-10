@@ -1,5 +1,5 @@
 import type { BatchStatus } from '@kapsora/api-client';
-import { usePermission } from '@kapsora/auth';
+import { usePermission, useSession, useTenantId } from '@kapsora/auth';
 import { formatDate, formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
@@ -22,6 +22,13 @@ import { useState } from 'react';
 
 import { problemOf } from '../problems';
 import { useBatches } from './queries';
+import { useOps } from '../services';
+import { useProviderOrganizationId } from '../queries';
+import {
+  RecordSearchFilters,
+  activeRecordFilters,
+  type RecordFilters,
+} from '../RecordSearchFilters';
 import { batchTone } from './status';
 
 const STATUSES: BatchStatus[] = [
@@ -40,7 +47,12 @@ export function BatchListPage() {
   const wide = useMinWidth(768);
   const canCreate = usePermission('batch.create');
   const [status, setStatus] = useState('');
-  const batches = useBatches(status ? { status: status as BatchStatus } : {});
+  const [filters, setFilters] = useState<RecordFilters>({});
+  const tenantId = useTenantId();
+  const actorId = useSession((s) => s.session?.actorId ?? '');
+  const providerId = useProviderOrganizationId();
+  const ops = useOps();
+  const batches = useBatches({ ...(status ? { status: status as BatchStatus } : {}), ...filters });
   const rows = batches.data?.items ?? [];
 
   return (
@@ -65,6 +77,16 @@ export function BatchListPage() {
           className="w-56"
         />
       </FormField>
+      <RecordSearchFilters
+        key={`${tenantId}:${actorId}:${providerId ?? ''}`}
+        value={filters}
+        onChange={(next) => setFilters(activeRecordFilters(next))}
+        scope={`${tenantId}:${actorId}:${providerId ?? ''}`}
+        kind="batches"
+        load={(q, cursor) =>
+          ops.billing.listBatchCreators(tenantId, { q, ...(cursor ? { cursor } : {}), limit: 50 })
+        }
+      />
       {batches.isPending ? (
         <Spinner />
       ) : batches.isError ? (

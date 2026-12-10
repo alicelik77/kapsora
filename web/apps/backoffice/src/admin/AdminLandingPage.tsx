@@ -11,8 +11,9 @@ export function AdminLandingPage() {
   const { t } = useTranslation();
   const canReadUsers = useSession((s) => s.activeTenant?.canReadTenantUsers === true);
   const canReadSettings = useSession((s) => s.activeTenant?.canReadTenantSettings === true);
+  const canReadPolicy = useSession((s) => s.activeTenant?.canReadHealthFinancePolicy === true);
   const context = useSession(directoryContextKey);
-  if (!canReadUsers && !canReadSettings)
+  if (!canReadUsers && !canReadSettings && !canReadPolicy)
     return <EmptyState title={t('problems.PERMISSION_DENIED')} />;
   return (
     <Fragment key={context}>
@@ -25,6 +26,19 @@ export function AdminLandingPage() {
           className="text-primary mt-4 inline-block text-sm font-medium underline-offset-4 hover:underline focus-visible:underline"
         >
           {t('tenantSettings.title')}
+        </Link>
+      )}
+      {!canReadUsers && canReadPolicy && (
+        <Link
+          to="/admin/health-finance-policy"
+          className="text-primary mt-4 ml-4 inline-block text-sm font-medium underline-offset-4 hover:underline focus-visible:underline"
+        >
+          {t('healthFinancePolicy.title')}
+        </Link>
+      )}
+      {canReadSettings && (
+        <Link to="/admin/medical-report-detail-schemas" className="text-primary mt-4 ml-4 inline-block text-sm font-medium underline-offset-4 hover:underline focus-visible:underline">
+          Rapor ayrıntı şemaları
         </Link>
       )}
       {canReadUsers && <AdminUsersPage />}

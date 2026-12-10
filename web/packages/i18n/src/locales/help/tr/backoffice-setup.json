@@ -423,7 +423,7 @@
   },
   "import": {
     "title": "İçe aktarma",
-    "purpose": "Bir dosyanın içe aktarma kaydı: dosyada ne geldiği, doğrulama ve eşleştirmenin ne bulduğu, hangi satırların karar beklediği ve işi bitiren iki komut.",
+    "purpose": "Yüklenen üye dosyasındaki kayıtları, doğrulama ve eşleştirme sonuçlarını, karar bekleyen satırları ve işi tamamlama seçeneklerini gösterir.",
     "sections": [
       {
         "label": "Özet",
@@ -736,6 +736,32 @@
   "contractVersion": {
     "title": "Sözleşme sürümü",
     "purpose": "Bir teklifin, bir ön onayın ve bir claim'in fiyatlandığı cetveldir. Taslak düzenlenir, incelemeye gönderilir ve başka bir yetkili yayınlar; yayınlanan sürüm bir daha değişmez.",
+    "guideSteps": [
+      {
+        "label": "Durumu kontrol edin",
+        "body": "Taslakta fiyatları düzenleyin; incelemedeki sürümde tarih, para birimi ve fiyat satırlarını okuyun."
+      },
+      {
+        "label": "Yayımlama kararını verin",
+        "body": "Yayımla düğmesi yalnızca incelemedeki sürümün farklı bir yetkili yayımlayıcısına görünür. Onay penceresini okuyup işlemi tamamlayın."
+      },
+      {
+        "label": "Sonucu doğrulayın",
+        "body": "Sürüm rozetinin Yayında olduğunu ve yayın tarihini kontrol edin."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Fiyat cetvelleri",
+        "body": "Birden çok cetvel varsa seçim alanından her birini açıp fiyat satırlarını karşılaştırın."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Yayımın etkisi",
+        "body": "Yayımlanan sürüm değiştirilemez ve sonraki fiyatlamada kullanılır; kendi gönderdiğiniz sürümü yayımlayamazsınız."
+      }
+    ],
     "sections": [
       {
         "label": "Sözleşme sürümü",
@@ -1066,7 +1092,7 @@
   },
   "organizationNew": {
     "title": "Yeni kurum",
-    "purpose": "Yeni bir tüzel kişiyi ve onunla kurulan ilişkiyi kaydeder. Aynı tanımlayıcıyı taşıyan kurum, sunucuda tek kayıtta birleştirilir.",
+    "purpose": "Yeni bir tüzel kişiyi ve kurumunuzla ilişkisini kaydeder. Aynı tanımlayıcıya sahip kurumlar tek kayıt olarak tutulur.",
     "sections": [
       {
         "label": "Ticari unvan",

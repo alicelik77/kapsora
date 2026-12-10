@@ -14,7 +14,7 @@
  * Every one of them asserts a figure or a code. A test that only asserted "no error" would
  * pass against a handler that answered zeroes.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createKapsoraClient, randomId, type KapsoraClient } from '../client';
 import { createOperations } from '../operations';
@@ -28,7 +28,10 @@ const PASSWORD = 'demo parola 2026 kapsora';
 const DAY_MS = 86_400_000;
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
-afterEach(() => api.reset());
+afterEach(() => {
+  vi.useRealTimers();
+  api.reset();
+});
 afterAll(() => server.close());
 
 beforeEach(() => {
@@ -44,8 +47,12 @@ beforeEach(() => {
   for (const enrollment of active.slice(1)) enrollment.status = 'SUSPENDED';
 });
 
-function client(): KapsoraClient {
-  return createKapsoraClient({ baseUrl: BASE, csrfToken: () => api.session?.csrfToken ?? null });
+function client(app?: 'provider'): KapsoraClient {
+  return createKapsoraClient({
+    baseUrl: BASE,
+    csrfToken: () => api.session?.csrfToken ?? null,
+    ...(app ? { app } : {}),
+  });
 }
 
 interface Session {
@@ -53,8 +60,8 @@ interface Session {
   tenantId: string;
 }
 
-async function signIn(username: string): Promise<Session> {
-  const c = client();
+async function signIn(username: string, app?: 'provider'): Promise<Session> {
+  const c = client(app);
   const o = createOperations(c);
   await o.session.login(username, PASSWORD);
   const session = await o.session.get();
@@ -1257,6 +1264,10 @@ async function confirmedStay(
 
 describe('cancelling a stay', () => {
   it('reports the approved half night and converted unit in preview and recorded result', async () => {
+    // The mock inventory starts on 2026-09-03. Keep this fixed-seed stay inside its
+    // 48-hour free window as wall time advances; leave network/async timers real.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-03T09:00:00.000Z'));
     const s = await signIn('admin.a');
     const booking = await confirmedStay(
       s,
@@ -1601,7 +1612,8 @@ describe('a no-show', () => {
     ['foreign canonical', 404],
     ['health canonical', 404],
     ['unknown target', 404],
-    ['absent scope', 404],
+    // Removing the provider scope removes this grant from the resolved provider app.
+    ['absent scope', 403],
     ['empty scope', 404],
     ['wrong type', 403],
     ['wrong aggregate', 403],
@@ -1628,7 +1640,7 @@ describe('a no-show', () => {
       purgedAt: null,
     };
     api.world.documents.push(doc);
-    const desk = await signIn('reservation.a');
+    const desk = await signIn('reservation.a', 'provider');
     const membership = api.session!.account.memberships.find((m) => m.tenantCode === 'DEMO_A')!;
     if (kind === 'missing grant')
       membership.permissions = membership.permissions.filter(

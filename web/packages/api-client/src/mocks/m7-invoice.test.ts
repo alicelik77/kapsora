@@ -36,6 +36,7 @@ async function signIn(username: string): Promise<Session> {
   const c = createKapsoraClient({
     baseUrl: BASE,
     csrfToken: () => api.session?.csrfToken ?? null,
+    app: username === 'billing.a' ? 'provider' : username === 'member.a' ? 'member' : 'backoffice',
   });
   const o = createOperations(c);
   await o.session.login(username, PASSWORD);
@@ -124,6 +125,94 @@ function header(providerOrganizationId: string, invoiceNumber: string, payable: 
     payableAmount: payable,
   };
 }
+
+describe('invoice payer creation references', () => {
+  it('serves provider-linked names under invoice.manage without directory permission', async () => {
+    const account = api.world.accounts.find((row) => row.username === 'billing.a')!;
+    account.memberships[0]!.permissions = ['invoice.manage'];
+    const billing = await signIn('billing.a');
+    const providerId = account.memberships[0]!.scopes!.find(
+      (scope) => scope.type === 'ORGANIZATION',
+    )!.id!;
+    const options = await createOperations(billing.c).billing.listInvoicePayerOptions(
+      billing.tenantId,
+      providerId,
+    );
+    const payerId = api.world.contracts[0]!.payerOrganizationId;
+    expect(options.items.find((row) => row.id === payerId)?.displayName).toBeTruthy();
+    expect(
+      options.items.every((row) => Object.keys(row).sort().join(',') === 'displayName,id'),
+    ).toBe(true);
+    expect(
+      (
+        await refusal(
+          billing.c.GET('/api/v1/organizations', { params: { header: tenant(billing) } }),
+        )
+      ).status,
+    ).toBe(403);
+  });
+
+  it('accepts a same-tenant unlisted payer and null, and rejects unknown or cross-provider references', async () => {
+    const billing = await signIn('billing.a');
+    const providerId = api.world.accounts
+      .find((row) => row.username === 'billing.a')!
+      .memberships[0]!.scopes!.find((scope) => scope.type === 'ORGANIZATION')!.id!;
+    const otherProvider = api.world.relationships.find(
+      (row) =>
+        row.tenantId === billing.tenantId &&
+        row.relationshipRole === 'PROVIDER' &&
+        row.id !== providerId,
+    )!;
+    expect(
+      (
+        await refusal(
+          billing.c.GET('/api/v1/invoices/payer-options', {
+            params: {
+              header: tenant(billing),
+              query: { providerOrganizationId: otherProvider.id },
+            },
+          }),
+        )
+      ).status,
+    ).toBe(403);
+    const unlisted = api.world.relationships.find(
+      (row) =>
+        row.tenantId === billing.tenantId &&
+        row.id !== providerId &&
+        row.relationshipRole !== 'PAYER' &&
+        row.id !== api.world.contracts[0]!.payerOrganizationId,
+    )!;
+    const created = (
+      await unwrap(
+        billing.c.POST('/api/v1/invoices', {
+          params: { header: command(billing) },
+          body: {
+            ...header(providerId, 'UNLISTED-PAYER-1', '10'),
+            payerOrganizationId: unlisted.id,
+          },
+        }),
+      )
+    ).data;
+    expect(created.payerOrganizationId).toBe(unlisted.id);
+    expect(created.payerName).toBeTruthy();
+    const unnamed = (
+      await unwrap(
+        billing.c.POST('/api/v1/invoices', {
+          params: { header: command(billing) },
+          body: { ...header(providerId, 'UNNAMED-PAYER-1', '10'), payerOrganizationId: null },
+        }),
+      )
+    ).data;
+    expect(unnamed.payerOrganizationId).toBeUndefined();
+    const unknown = await refusal(
+      billing.c.POST('/api/v1/invoices', {
+        params: { header: command(billing) },
+        body: { ...header(providerId, 'UNKNOWN-PAYER-1', '10'), payerOrganizationId: randomId() },
+      }),
+    );
+    expect(unknown.status).toBe(422);
+  });
+});
 
 describe('the world WP-I7-02 seeds', () => {
   it('carries a submitted invoice on two claims, a draft that does not add up, and a returned invoice with its correction', async () => {
@@ -624,11 +713,12 @@ describe('the supersede chain', () => {
         }),
       )
     ).data;
+    const submitHeaders = ifMatch(finance, patched.rowVersion);
     const submitted = (
       await unwrap(
         finance.c.POST('/api/v1/invoices/{invoiceId}/submit', {
           params: {
-            header: ifMatch(finance, patched.rowVersion),
+            header: submitHeaders,
             path: { invoiceId: correction.id },
           },
         }),
@@ -640,6 +730,66 @@ describe('the supersede chain', () => {
     expect(after.supersededByInvoiceId).toBe(submitted.id);
     // Nothing was deleted: the cancelled invoice still says which claim it covered.
     expect(after.allocations).toHaveLength(1);
+    const parentVersion = after.rowVersion;
+    const replay = (
+      await unwrap(
+        finance.c.POST('/api/v1/invoices/{invoiceId}/submit', {
+          params: { header: submitHeaders, path: { invoiceId: correction.id } },
+        }),
+      )
+    ).data;
+    expect(replay).toEqual(submitted);
+    expect((await getInvoice(finance, returned.id)).rowVersion).toBe(parentVersion);
+  });
+
+  it('refuses a stale correction at submit without changing invoices, claims, or allocations', async () => {
+    const finance = await signIn('financial.reviewer');
+    const correction = correctionDraft();
+    const parent = api.world.invoices.find((i) => i.id === correction.supersedesInvoiceId)!;
+    const link = api.world.invoiceAllocations.find(
+      (a) => a.invoiceId === correction.id && a.active,
+    )!;
+    const patched = (
+      await unwrap(
+        finance.c.PATCH('/api/v1/invoices/{invoiceId}', {
+          params: {
+            header: ifMatch(finance, correction.rowVersion),
+            path: { invoiceId: correction.id },
+          },
+          body: {
+            lineExtensionAmount: link.allocatedAmount,
+            taxAmount: '0',
+            payableAmount: link.allocatedAmount,
+          },
+          headers: { 'Content-Type': 'application/merge-patch+json' },
+        }),
+      )
+    ).data;
+    // Simulate a draft created while the parent was RETURNED, then a later decision.
+    // Keep the child's allocated claim eligible so the parent guard is reached.
+    parent.status = 'REJECTED';
+    const before = JSON.stringify({
+      invoices: api.world.invoices,
+      claims: api.world.claims,
+      allocations: api.world.invoiceAllocations,
+    });
+    const problem = await refusal(
+      finance.c.POST('/api/v1/invoices/{invoiceId}/submit', {
+        params: {
+          header: ifMatch(finance, patched.rowVersion),
+          path: { invoiceId: correction.id },
+        },
+      }),
+    );
+    expect(problem.status).toBe(409);
+    expect(problem.code).toBe('INVOICE_NOT_SUPERSEDABLE');
+    expect(
+      JSON.stringify({
+        invoices: api.world.invoices,
+        claims: api.world.claims,
+        allocations: api.world.invoiceAllocations,
+      }),
+    ).toBe(before);
   });
 
   it('answers the chain in order from either end', async () => {
@@ -756,21 +906,26 @@ describe('the supersede chain', () => {
     expect(problem.code).toBe('INVOICE_NOT_SUPERSEDABLE');
   });
 
-  it('refuses a correction of an invoice that is not returned or rejected', async () => {
-    const finance = await signIn('financial.reviewer');
-    const submitted = invoiceIn('SUBMITTED');
-    const problem = await refusal(
-      finance.c.POST('/api/v1/invoices', {
-        params: { header: command(finance) },
-        body: {
-          ...header(submitted.providerOrganizationId, 'KPS2026900020', '100'),
-          supersedesInvoiceId: submitted.id,
-        },
-      }),
-    );
-    expect(problem.status).toBe(409);
-    expect(problem.code).toBe('INVOICE_NOT_SUPERSEDABLE');
-  });
+  it.each(['REJECTED', 'SUBMITTED'])(
+    'refuses a correction of a %s invoice without creating a draft',
+    async (status) => {
+      const finance = await signIn('financial.reviewer');
+      const parent = invoiceIn(status);
+      const before = api.world.invoices.length;
+      const problem = await refusal(
+        finance.c.POST('/api/v1/invoices', {
+          params: { header: command(finance) },
+          body: {
+            ...header(parent.providerOrganizationId, 'KPS2026900020', '100'),
+            supersedesInvoiceId: parent.id,
+          },
+        }),
+      );
+      expect(problem.status).toBe(409);
+      expect(problem.code).toBe('INVOICE_NOT_SUPERSEDABLE');
+      expect(api.world.invoices).toHaveLength(before);
+    },
+  );
 });
 
 describe('cancelling an invoice', () => {

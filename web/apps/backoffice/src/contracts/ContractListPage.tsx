@@ -163,7 +163,11 @@ export function ContractListPage() {
         <EmptyState title={t('contracts.empty')} description={t('contracts.emptyHint')} />
       ) : (
         <>
-          <Table aria-busy={query.isFetching || undefined} data-testid="contract-table">
+          <Table
+            aria-busy={query.isFetching || undefined}
+            data-testid="contract-table"
+            data-tour="contract-open"
+          >
             <THead>
               <TR>
                 <TH>{t('contracts.columns.code')}</TH>

@@ -13,15 +13,17 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variants: Record<ButtonVariant, string> = {
-  primary: 'bg-primary text-primary-fg hover:bg-primary-strong border-transparent',
-  secondary: 'bg-surface-raised text-fg border-line-strong hover:bg-surface-sunken',
-  ghost: 'bg-transparent text-fg border-transparent hover:bg-surface-sunken',
-  danger: 'bg-danger text-primary-fg border-transparent hover:opacity-90',
+  primary:
+    'border-primary bg-primary text-primary-fg shadow-sm hover:bg-primary-strong hover:border-primary-strong',
+  secondary:
+    'border-line-strong bg-surface-raised text-fg shadow-sm hover:border-primary/50 hover:bg-surface-sunken',
+  ghost: 'border-transparent bg-transparent text-fg hover:bg-surface-sunken',
+  danger: 'border-danger bg-danger text-primary-fg shadow-sm hover:brightness-90',
 };
 
 const sizes: Record<ButtonSize, string> = {
-  sm: 'h-8 px-3 text-sm',
-  md: 'h-10 px-4 text-sm',
+  sm: 'min-h-9 px-3 text-sm',
+  md: 'min-h-10 px-4 text-sm',
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -44,7 +46,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       className={cn(
-        'inline-flex items-center justify-center gap-2 rounded-md border font-medium whitespace-nowrap transition-colors',
+        'inline-flex items-center justify-center gap-2 rounded-lg border font-semibold whitespace-nowrap transition-[background-color,border-color,box-shadow,filter] duration-150',
         'disabled:cursor-not-allowed disabled:opacity-60',
         variants[variant],
         sizes[size],

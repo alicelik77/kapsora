@@ -12,9 +12,14 @@ import { AdminLandingPage } from './admin/AdminLandingPage';
 import { AdminUsersPage } from './admin/AdminUsersPage';
 import { TenantSettingsPage } from './admin/TenantSettingsPage';
 import { TenantSettingsAccess } from './admin/TenantSettingsAccess';
+import { HealthFinancePolicyAccess } from './admin/HealthFinancePolicyAccess';
+import { HealthFinancePolicyPage } from './admin/HealthFinancePolicyPage';
+import { ReportDetailSchemasPage } from './admin/ReportDetailSchemasPage';
 import { AdminUserDetailPage } from './admin/AdminUserDetailPage';
 import { AdminInvitationsPage } from './admin/AdminInvitationsPage';
 import { AdminInvitationDetailPage } from './admin/AdminInvitationDetailPage';
+import { MemberInvitationsPage } from './admin/MemberInvitationsPage';
+import { MemberInvitationDetailPage } from './admin/MemberInvitationDetailPage';
 import { AdminRoleAccess } from './admin/AdminRoleAccess';
 import { RoleChangeQueuePage } from './admin/RoleChangeQueuePage';
 import { RoleChangeDetailPage } from './admin/RoleChangeDetailPage';
@@ -32,7 +37,7 @@ import { ContractListPage, type ContractListSearch } from './contracts/ContractL
 import { ContractVersionPage } from './contracts/ContractVersionPage';
 import { QuotePage } from './pricing/QuotePage';
 import { ClaimDetailPage } from './claims/ClaimDetailPage';
-import { ClaimListPage, type ClaimListSearch } from './claims/ClaimListPage';
+import { CLAIM_STATUSES, ClaimListPage, type ClaimListSearch } from './claims/ClaimListPage';
 import { ReportReviewListPage } from './health/ReportReviewListPage';
 import { ReportReviewPage } from './health/ReportReviewPage';
 import { HealthServicesPage } from './health/HealthServicesPage';
@@ -54,10 +59,23 @@ import { PropertyDetailPage } from './lodging/PropertyDetailPage';
 import { WaitlistPage } from './lodging/WaitlistPage';
 import { BatchReviewListPage } from './billing/BatchReviewListPage';
 import { BillingAccess } from './billing/BillingAccess';
+import { FiscalInboxListPage } from './fiscal/FiscalInboxListPage';
+import { FiscalInboxDetailPage } from './fiscal/FiscalInboxDetailPage';
+import { MockMailboxListPage } from './fiscal/MockMailboxListPage';
+import { MockMailboxDetailPage } from './fiscal/MockMailboxDetailPage';
+import { SyntheticMatchListPage } from './fiscal/SyntheticMatchListPage';
+import { SyntheticMatchDetailPage } from './fiscal/SyntheticMatchDetailPage';
 import { BatchReviewPage } from './billing/BatchReviewPage';
 import { ReimbursementListPage } from './billing/ReimbursementListPage';
 import { ReimbursementPage } from './billing/ReimbursementPage';
 import { SettlementListPage } from './billing/SettlementListPage';
+import {
+  billingBatchListSearch,
+  recordFilterSearch,
+  reconciliationListSearch,
+  reimbursementListSearch,
+  settlementListSearch,
+} from './billing/listSearch';
 import { SettlementPage } from './billing/SettlementPage';
 import { ExportsPage } from './billing/ExportsPage';
 import { ReconciliationListPage } from './billing/ReconciliationListPage';
@@ -196,6 +214,7 @@ function requestListSearch(raw: Record<string, unknown>): RequestListSearch {
   if (typeof raw['channel'] === 'string' && raw['channel'] !== '')
     out.channel = raw['channel'] as NonNullable<RequestListSearch['channel']>;
   if (typeof raw['cursor'] === 'string' && raw['cursor'] !== '') out.cursor = raw['cursor'];
+  Object.assign(out, recordFilterSearch(raw));
   return out;
 }
 const requestsRoute = createRoute({
@@ -231,11 +250,14 @@ const worklistRoute = createRoute({
   component: WorklistPage,
 });
 function claimListSearch(raw: Record<string, unknown>): ClaimListSearch {
-  const out: ClaimListSearch = {};
-  if (typeof raw['status'] === 'string' && raw['status'] !== '')
-    out.status = raw['status'] as NonNullable<ClaimListSearch['status']>;
-  if (typeof raw['cursor'] === 'string' && raw['cursor'] !== '') out.cursor = raw['cursor'];
-  return out;
+  const status = CLAIM_STATUSES.find((value) => value === raw['status']);
+  const cursor =
+    typeof raw['cursor'] === 'string' &&
+    raw['cursor'].length <= 8192 &&
+    /^[A-Za-z0-9_.-]+$/.test(raw['cursor'])
+      ? raw['cursor']
+      : undefined;
+  return { ...(status ? { status } : {}), ...(cursor ? { cursor } : {}) };
 }
 const claimsRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -273,13 +295,70 @@ const lodgingWaitlistRoute = createRoute({
   path: '/lodging/waitlist',
   component: WaitlistPage,
 });
-function statusSearch(raw: Record<string, unknown>): { status?: string } {
-  return typeof raw['status'] === 'string' && raw['status'] !== '' ? { status: raw['status'] } : {};
-}
+const fiscalInboxRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/fiscal/inbox',
+  validateSearch: (raw: Record<string, unknown>) => ({
+    ...(raw['reviewStatus'] === 'UNMATCHED' || raw['reviewStatus'] === 'LINKED_TO_MANUAL_INVOICE'
+      ? { reviewStatus: raw['reviewStatus'] }
+      : {}),
+    ...(typeof raw['cursor'] === 'string' && raw['cursor'] ? { cursor: raw['cursor'] } : {}),
+  }),
+  component: () => (
+    <BillingAccess permission="fiscal.edocument.read">
+      <FiscalInboxListPage />
+    </BillingAccess>
+  ),
+});
+const fiscalInboxDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/fiscal/inbox/$inboxId',
+  component: () => (
+    <BillingAccess permission="fiscal.edocument.read">
+      <FiscalInboxDetailPage />
+    </BillingAccess>
+  ),
+});
+const fiscalMockListRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/fiscal/mock-mailboxes',
+  component: () => (
+    <BillingAccess permission="fiscal.mock.manage">
+      <MockMailboxListPage />
+    </BillingAccess>
+  ),
+});
+const fiscalMockDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/fiscal/mock-mailboxes/$mailboxId',
+  component: () => (
+    <BillingAccess permission="fiscal.mock.manage">
+      <MockMailboxDetailPage />
+    </BillingAccess>
+  ),
+});
+const fiscalMatchListRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/fiscal/mock-match-cohorts',
+  component: () => (
+    <BillingAccess permission="fiscal.mock.manage">
+      <SyntheticMatchListPage />
+    </BillingAccess>
+  ),
+});
+const fiscalMatchDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/fiscal/mock-match-cohorts/$cohortId',
+  component: () => (
+    <BillingAccess permission="fiscal.mock.manage">
+      <SyntheticMatchDetailPage />
+    </BillingAccess>
+  ),
+});
 const billingBatchesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/billing/batches',
-  validateSearch: statusSearch,
+  validateSearch: billingBatchListSearch,
   component: () => (
     <BillingAccess permission="invoice.read">
       <BatchReviewListPage />
@@ -298,7 +377,7 @@ const billingBatchRoute = createRoute({
 const billingSettlementsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/billing/settlements',
-  validateSearch: statusSearch,
+  validateSearch: settlementListSearch,
   component: () => (
     <BillingAccess permission="settlement.read">
       <SettlementListPage />
@@ -317,7 +396,7 @@ const billingSettlementRoute = createRoute({
 const billingReimbursementsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/billing/reimbursements',
-  validateSearch: statusSearch,
+  validateSearch: reimbursementListSearch,
   component: () => (
     <BillingAccess permission="claim.financial.review">
       <ReimbursementListPage />
@@ -336,6 +415,7 @@ const billingReimbursementRoute = createRoute({
 const billingReconciliationRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/billing/reconciliation',
+  validateSearch: reconciliationListSearch,
   component: ReconciliationListPage,
 });
 const billingReconciliationRunRoute = createRoute({
@@ -680,6 +760,20 @@ const tenantSettingsRoute = createRoute({
     </TenantSettingsAccess>
   ),
 });
+const healthFinancePolicyRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/admin/health-finance-policy',
+  component: () => (
+    <HealthFinancePolicyAccess>
+      <HealthFinancePolicyPage />
+    </HealthFinancePolicyAccess>
+  ),
+});
+const reportDetailSchemasRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/admin/medical-report-detail-schemas',
+  component: ReportDetailSchemasPage,
+});
 const adminUserDetailRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/admin/users/$membershipId',
@@ -706,6 +800,16 @@ const adminInvitationDetailRoute = createRoute({
       <AdminInvitationDetailPage />
     </AdminAccess>
   ),
+});
+const memberInvitationsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/admin/member-invitations',
+  component: MemberInvitationsPage,
+});
+const memberInvitationDetailRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/admin/member-invitations/$invitationId',
+  component: MemberInvitationDetailPage,
 });
 const roleChangeQueueRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -792,6 +896,12 @@ const routeTree = rootRoute.addChildren([
     lodgingBookingRoute,
     lodgingWaitlistRoute,
     billingBatchesRoute,
+    fiscalInboxRoute,
+    fiscalInboxDetailRoute,
+    fiscalMockListRoute,
+    fiscalMockDetailRoute,
+    fiscalMatchListRoute,
+    fiscalMatchDetailRoute,
     billingBatchRoute,
     billingSettlementsRoute,
     billingSettlementRoute,
@@ -804,9 +914,13 @@ const routeTree = rootRoute.addChildren([
     adminUsersRoute,
     adminDirectoryRoute,
     tenantSettingsRoute,
+    healthFinancePolicyRoute,
+    reportDetailSchemasRoute,
     adminUserDetailRoute,
     adminInvitationsRoute,
     adminInvitationDetailRoute,
+    memberInvitationsRoute,
+    memberInvitationDetailRoute,
     roleChangeQueueRoute,
     roleChangeDetailRoute,
     securityRoute,

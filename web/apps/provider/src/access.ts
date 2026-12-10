@@ -46,7 +46,7 @@ const required: Record<PortalArea, readonly string[]> = {
   invoices: ['invoice.read'],
   invoiceNew: ['invoice.manage', 'invoice.read'],
   batches: ['invoice.read'],
-  batchNew: ['batch.create', 'invoice.read'],
+  batchNew: ['batch.create'],
   statement: ['report.read'],
 };
 
@@ -63,10 +63,11 @@ export function canOpen(
 
 export function billingDestination(
   permissions: readonly string[],
-): '/billing' | '/billing/invoices' | '/billing/statement' | null {
+): '/billing' | '/billing/invoices' | '/billing/statement' | '/billing/batches/new' | null {
   if (canOpen('earnings', permissions)) return '/billing';
   if (canOpen('invoices', permissions)) return '/billing/invoices';
   if (canOpen('statement', permissions)) return '/billing/statement';
+  if (canOpen('batchNew', permissions)) return '/billing/batches/new';
   return null;
 }
 

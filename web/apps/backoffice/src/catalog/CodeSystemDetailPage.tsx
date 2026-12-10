@@ -36,6 +36,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useForm } from 'react-hook-form';
 
 import { problemOf } from '../problems';
+import { surgicalRuleCode } from './surgicalRuleCode';
 import { todayIso, useFieldMessage, useServerFieldErrors } from './forms';
 import { useCodeSystem, useCodeValues, useImportCodeValues, useUpdateCodeSystem } from './queries';
 import {
@@ -112,7 +113,7 @@ export function CodeSystemDetailPage() {
         ) : (
           <CodeSystemCard system={system} />
         )}
-        <CodeValuesPanel codeSystemId={codeSystemId} canManage={canManage} />
+        <CodeValuesPanel codeSystemId={codeSystemId} codeSystemVersion={system.version} canManage={canManage} />
       </div>
     </>
   );
@@ -259,11 +260,30 @@ function CodeSystemCard({ system }: { system: CodeSystem }) {
 }
 
 /** The codes of the system as they stood on a date, searchable and paged. */
+function SurgicalRuleCode({systemId, version, code}: {systemId: string; version: string; code: string}) {
+  const {t} = useTranslation();
+  const [token, setToken] = useState('');
+  useEffect(() => {
+    let active = true;
+    void surgicalRuleCode(systemId, version, code).then(value => {if (active) setToken(value);});
+    return () => {active = false;};
+  }, [systemId, version, code]);
+  if (!token) return <span className="text-fg-muted">…</span>;
+  return <div className="flex items-center gap-1"><code className="font-mono text-xs">{token}</code>
+    <Button size="sm" variant="ghost" title={token}
+      onClick={() => {void navigator.clipboard?.writeText(token);}}>
+      {t('claims.specialty.copyRuleCode')}
+    </Button></div>;
+}
+
+/** The codes of the system as they stood on a date, searchable and paged. */
 function CodeValuesPanel({
   codeSystemId,
+  codeSystemVersion,
   canManage,
 }: {
   codeSystemId: string;
+  codeSystemVersion: string;
   canManage: boolean;
 }) {
   const { t } = useTranslation();
@@ -362,6 +382,7 @@ function CodeValuesPanel({
                 <TH>{t('codeSystems.values.columns.code')}</TH>
                 <TH>{t('codeSystems.values.columns.display')}</TH>
                 <TH>{t('codeSystems.values.columns.period')}</TH>
+                <TH>{t('claims.specialty.ruleCode')}</TH>
               </TR>
             </THead>
             <TBody>
@@ -374,6 +395,7 @@ function CodeValuesPanel({
                   <TD>
                     {formatDate(value.validFrom)} – {formatDate(value.validTo) || t('common.none')}
                   </TD>
+                  <TD><SurgicalRuleCode systemId={codeSystemId} version={codeSystemVersion} code={value.code} /></TD>
                 </TR>
               ))}
             </TBody>

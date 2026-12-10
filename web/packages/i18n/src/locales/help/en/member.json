@@ -1,1 +1,235 @@
-{}
+{
+  "search": {
+    "guideSteps": [
+      { "label": "Search", "body": "Enter dates and party size to find available rooms." },
+      {
+        "label": "Select",
+        "body": "Move a room to the receipt and review the amount you would pay."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Room selection",
+        "body": "Selecting a room puts it in the receipt; the room is not held yet."
+      }
+    ]
+  },
+  "bookings": {
+    "guideSteps": [
+      { "label": "Bookings", "body": "Open a row to see its status, dates, and payable amount." },
+      { "label": "Waitlist", "body": "Review offers for dates on which you joined a waitlist." }
+    ]
+  },
+  "booking": {
+    "guideSteps": [
+      {
+        "label": "Hold deadline",
+        "body": "Check the time remaining before confirming a held room."
+      },
+      { "label": "Confirm", "body": "Review the payable amount and confirm the reservation." },
+      { "label": "Release", "body": "Release the held room if you no longer want it." }
+    ],
+    "cautions": [
+      { "label": "Hold deadline", "body": "The room is released when the hold expires." }
+    ]
+  },
+  "reimbursementNew": {
+    "guideSteps": [
+      { "label": "Request", "body": "Enter the service, date, provider, and amount paid." },
+      { "label": "Receipt", "body": "Upload a photo or PDF and wait for the file scan." },
+      { "label": "Account", "body": "Enter the account that should receive the payment." }
+    ],
+    "cautions": [
+      {
+        "label": "Receipt scan",
+        "body": "The account step waits for the scan; creating the request saves a draft, and submission is separate."
+      }
+    ]
+  },
+  "app": {
+    "title": "Member app",
+    "purpose": "View your benefit accounts, find a stay, and follow reimbursements.",
+    "sections": [
+      {
+        "label": "My benefits",
+        "body": "Shows your account balances and links to reimbursements and stays."
+      },
+      { "label": "Find a stay", "body": "Search available rooms for your dates and party." },
+      { "label": "My stay bookings", "body": "Review stay bookings and waitlist entries." },
+      { "label": "My reimbursements", "body": "Review requests for services you paid for." }
+    ]
+  },
+  "home": {
+    "title": "My benefits",
+    "purpose": "See your account balances and ways to reach reimbursements and stays.",
+    "guideSteps": [
+      {
+        "label": "My benefits",
+        "body": "Each account shows its name, unit, period, and whether it is shared with family. Available is the balance you may use. Reserved is set aside but not yet used. Used is recorded consumption. These amounts do not guarantee approval of a request."
+      },
+      { "label": "Find a stay", "body": "Open the accommodation search." }
+    ],
+    "cautions": [
+      { "label": "Balance", "body": "These amounts do not guarantee approval of a request." }
+    ],
+    "sections": [
+      {
+        "label": "My benefits",
+        "body": "Each account shows its name, unit, period, and whether it is shared with family. Available is the balance you may use. Reserved is set aside but not yet used. Used is recorded consumption. These amounts do not guarantee approval of a request."
+      },
+      { "label": "My reimbursements", "body": "Open requests for services you paid for." },
+      {
+        "label": "Next stay",
+        "body": "Review your next stay when all booking pages have been checked."
+      }
+    ],
+    "actions": [{ "label": "Find a stay", "body": "Open the accommodation search." }]
+  },
+  "reimbursements": {
+    "title": "My reimbursements",
+    "purpose": "Review your reimbursement requests for services you paid for, newest first.",
+    "guideSteps": [
+      {
+        "label": "Amounts",
+        "body": "Each row shows the requested amount and, when available, the approved amount separately. An approved amount of zero is shown too. Open a row to see its status and next step."
+      },
+      {
+        "label": "Ask for reimbursement",
+        "body": "Start a reimbursement request for a service you paid for."
+      }
+    ],
+    "sections": [
+      {
+        "label": "Amounts",
+        "body": "Each row shows the requested amount and, when available, the approved amount separately. An approved amount of zero is shown too. Open a row to see its status and next step."
+      },
+      {
+        "label": "Older requests",
+        "body": "Choose Show more to fetch older requests. If the list or another page fails to load, use the retry button shown on the page; already loaded requests stay visible."
+      }
+    ],
+    "actions": [
+      {
+        "label": "Ask for reimbursement",
+        "body": "Start a reimbursement request for a service you paid for."
+      }
+    ],
+    "statuses": [
+      { "label": "Draft", "body": "The request is created but has not been submitted." },
+      {
+        "label": "Submitted",
+        "body": "The organization received the request and placed it in the queue."
+      },
+      {
+        "label": "Under review",
+        "body": "The request is being reviewed. You will be notified of the result."
+      },
+      {
+        "label": "Approved",
+        "body": "The requested amount was approved. It is sent to your account after a payment order is issued."
+      },
+      {
+        "label": "Partially approved",
+        "body": "Part of the amount was approved. See the approved amount and reason on the request page."
+      },
+      {
+        "label": "Rejected",
+        "body": "No payment will be made for this request. See the reason on the request page."
+      },
+      {
+        "label": "Payment ordered",
+        "body": "A payment instruction is ready for the approved amount. The money has not reached your account yet."
+      },
+      {
+        "label": "Paid",
+        "body": "The approved amount was sent to your reported account. See the payment date and reference on the request page."
+      },
+      {
+        "label": "Cancelled",
+        "body": "The request was removed from processing; no payment will be made."
+      }
+    ]
+  },
+  "reimbursement": {
+    "title": "Reimbursement request",
+    "purpose": "Review what you requested, what was approved, and the request's current status and next step.",
+    "guideSteps": [
+      {
+        "label": "Submit",
+        "body": "Send the draft to the organization. Submission is available only after the receipt read succeeds and the scan is clean. After submitting, check the updated status and next-step card."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Submission",
+        "body": "The draft can be submitted only after its receipt is read successfully and the scan is clean."
+      }
+    ],
+    "sections": [
+      {
+        "label": "Requested amount",
+        "body": "The amount you reported paying for the service."
+      },
+      {
+        "label": "Approved amount",
+        "body": "The amount the organization approved. The organization decides this amount; the page does not calculate it."
+      },
+      {
+        "label": "Status and next step",
+        "body": "The card near the top explains what to do for the current status. Check it again when the request changes."
+      },
+      {
+        "label": "Receipt check",
+        "body": "A draft can be submitted only after its receipt has been read successfully and the scan is clean. If reading fails, use the retry button; Submit stays unavailable until the check completes."
+      },
+      {
+        "label": "Request history",
+        "body": "The timeline shows when the request was created, submitted, decided, and paid, with the payment reference when available."
+      }
+    ],
+    "actions": [
+      {
+        "label": "Submit",
+        "body": "Send the draft to the organization. Submission is available only after the receipt read succeeds and the scan is clean. After submitting, check the updated status and next-step card."
+      }
+    ],
+    "statuses": [
+      {
+        "label": "Draft",
+        "body": "The request is created but not submitted. Submit it after the receipt read succeeds and its scan is clean; retry if reading fails."
+      },
+      {
+        "label": "Submitted",
+        "body": "The organization received the request and placed it in the queue."
+      },
+      {
+        "label": "Under review",
+        "body": "The request is being reviewed. You will be notified of the result."
+      },
+      {
+        "label": "Approved",
+        "body": "The requested amount was approved. It is sent to your account after a payment order is issued."
+      },
+      {
+        "label": "Partially approved",
+        "body": "Part of the amount was approved. See the approved amount and reason on this page."
+      },
+      {
+        "label": "Rejected",
+        "body": "No payment will be made for this request. See the reason on this page."
+      },
+      {
+        "label": "Payment ordered",
+        "body": "A payment instruction is ready for the approved amount. The money has not reached your account yet."
+      },
+      {
+        "label": "Paid",
+        "body": "The approved amount was sent to your reported account. See the payment date and reference on this page."
+      },
+      {
+        "label": "Cancelled",
+        "body": "The request was removed from processing; no payment will be made."
+      }
+    ]
+  }
+}

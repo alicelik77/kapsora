@@ -12,26 +12,35 @@ import {
   useSession,
   useSessionStore,
 } from '@kapsora/auth';
-import { useTranslation } from '@kapsora/i18n';
+import { helpPage, useTranslation } from '@kapsora/i18n';
 import {
   AppShell,
+  AppIcon,
   Badge,
   Button,
   Card,
   DemoAccounts,
   FormField,
+  GuidedTour,
   HelpButton,
   HelpDrawer,
+  HelpTaskLauncher,
   Input,
   PasswordInput,
+  PasswordChangeForm,
   ProblemAlert,
   SignInLayout,
   ToastProvider,
   pageHelpFor,
+  taskForPath,
+  useHelpTask,
   useToast,
   useMinWidth,
   DEMO_ACCOUNTS,
   DEMO_PASSWORD,
+  selectDemoAccount,
+  useDemoAvailability,
+  useOnboardingTour,
 } from '@kapsora/ui';
 import { QueryClientProvider } from '@tanstack/react-query';
 import {
@@ -47,7 +56,7 @@ import {
   useSearch,
   type RouterHistory,
 } from '@tanstack/react-router';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { HELP_ROUTES } from './help';
 import { BookingPage } from './lodging/BookingPage';
 import { BookingsPage } from './lodging/BookingsPage';
@@ -59,10 +68,11 @@ import { ReimbursementsPage } from './reimbursement/ReimbursementsPage';
 import { ServicesProvider, type AppServices } from './services';
 import { APP_URLS } from './appUrls';
 import { AppChooserPage } from './AppChooserPage';
+import { memberTourSteps } from './tour';
 
 /**
  * Member PWA shell (mobile-first): routing, session bootstrap, the tenant header and the
- * three tabs — Ana sayfa · Ara · Rezervasyonlarım — pinned to the bottom of a phone and
+ * four tabs — Haklarım · Konaklama ara · Rezervasyonlarım · Geri ödemelerim — on a phone and
  * standing in the header on a wide screen.
  */
 
@@ -83,11 +93,7 @@ function returnToSearch(raw: Record<string, unknown>): { returnTo?: string } {
   return typeof raw['returnTo'] === 'string' ? { returnTo: raw['returnTo'] } : {};
 }
 
-/**
- * Demo sign-in: only on the development server. A built bundle
- * has DEV false, so the list below never reaches a real deployment, whether it talks to the sample data or to a local API.
- */
-const DEMO_LOGIN = import.meta.env.DEV;
+/** Demo account visibility is enabled locally or by the same-origin runtime capability endpoint. */
 // The hand-over between apps is a page load into another origin, and it only means anything
 // where they share a session. The demo launcher runs the three apps on their own in-browser
 // worlds and sets VITE_SINGLE_SIGN_IN=false, so there an account stays where it signed in and
@@ -110,6 +116,9 @@ function LoginPage() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<ProblemView | null>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const demo = useDemoAvailability(import.meta.env.DEV);
+  const [selectedDemoUsername, setSelectedDemoUsername] = useState<string>();
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -153,33 +162,50 @@ function LoginPage() {
     <SignInLayout
       app="member"
       demoAccounts={
-        DEMO_LOGIN ? (
+        demo.enabled ? (
           <DemoAccounts
             accounts={DEMO_LIST}
             app="member"
             busy={busy}
+            passwordRequired={!import.meta.env.DEV || demo.loginMode !== 'direct'}
+            selectedUsername={selectedDemoUsername}
             onPick={(user) => {
-              setUsername(user);
-              void signIn(user, DEMO_PASSWORD);
+              setSelectedDemoUsername(user);
+              setProblem(null);
+              selectDemoAccount({
+                username: user,
+                isDevelopment: import.meta.env.DEV,
+                loginMode: demo.loginMode,
+                setUsername,
+                clearPassword: () => setPassword(''),
+                signInDirectly: import.meta.env.DEV
+                  ? (selected) => void signIn(selected, DEMO_PASSWORD)
+                  : () => undefined,
+                focusPassword: () => passwordRef.current?.focus(),
+              });
             }}
           />
         ) : null
       }
     >
-      <Card className="w-full">
-        <h2 className="text-xl font-semibold">{t('auth.loginTitle')}</h2>
-        <form onSubmit={submit} className="mt-6 grid gap-4" noValidate>
+      <Card className="w-full border-line rounded-2xl p-6 shadow-card sm:p-8">
+        <h2 className="text-2xl font-semibold tracking-tight">{t('auth.loginTitle')}</h2>
+        <form onSubmit={submit} className="mt-7 grid gap-5" noValidate>
           <FormField label={t('auth.username')} required requiredLabel={t('common.requiredMark')}>
             <Input
               name="username"
               autoComplete="username"
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                setSelectedDemoUsername(undefined);
+              }}
               required
             />
           </FormField>
           <FormField label={t('auth.password')} required requiredLabel={t('common.requiredMark')}>
             <PasswordInput
+              ref={passwordRef}
               name="password"
               autoComplete="current-password"
               value={password}
@@ -188,7 +214,12 @@ function LoginPage() {
             />
           </FormField>
           <ProblemAlert problem={problem} />
-          <Button type="submit" loading={busy} disabled={username.trim() === '' || password === ''}>
+          <Button
+            type="submit"
+            className="mt-2 w-full"
+            loading={busy}
+            disabled={username.trim() === '' || password === ''}
+          >
             {t('auth.submit')}
           </Button>
         </form>
@@ -231,31 +262,29 @@ function TenantPage() {
   );
 }
 
-/** A drawn icon per tab: one stroke weight, no glyph standing in for it. */
-function TabIcon({ name }: { name: 'home' | 'search' | 'bookings' }) {
-  const paths = {
-    home: 'M3 10.5 10 4l7 6.5M5 9.5V16h10V9.5',
-    search: 'M12.5 12.5 16 16M4 9a5 5 0 1 0 10 0A5 5 0 0 0 4 9Z',
-    bookings: 'M5 3h10v14l-5-3-5 3V3Z',
-  } as const;
+function PasswordPage() {
+  const store = useSessionStore();
+  const forced = useSession((state) => state.session?.mustChangePassword === true);
+  const navigate = useNavigate();
   return (
-    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-      <path
-        d={paths[name]}
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+    <PasswordChangeForm
+      forced={forced}
+      onChange={async (current, next) => {
+        await store.changePassword(current, next);
+        await navigate({ to: '/' });
+      }}
+      onLogout={() =>
+        void store.logout().finally(() => navigate({ to: '/auth/login', search: {} }))
+      }
+    />
   );
 }
 
 function Tabs({ wide }: { wide: boolean }) {
   const { t } = useTranslation();
   const tab = wide
-    ? 'aria-[current=page]:text-primary aria-[current=page]:border-primary flex items-center gap-2 border-b-2 border-transparent px-3 py-2 text-sm'
-    : 'aria-[current=page]:text-primary text-fg-muted flex flex-1 flex-col items-center gap-0.5 py-2 text-xs';
+    ? 'text-fg-muted hover:text-fg aria-[current=page]:text-primary aria-[current=page]:border-primary flex min-h-14 items-center gap-2 border-b-[3px] border-transparent px-4 text-sm font-medium transition-colors'
+    : 'text-fg-muted aria-[current=page]:text-primary aria-[current=page]:bg-primary-soft flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-center text-xs leading-tight font-medium';
   return (
     <nav
       aria-label={t('member.nav')}
@@ -263,20 +292,24 @@ function Tabs({ wide }: { wide: boolean }) {
       className={
         wide
           ? 'flex items-center gap-1'
-          : 'bg-surface-raised border-line fixed inset-x-0 bottom-0 z-30 flex border-t pb-[env(safe-area-inset-bottom)]'
+          : 'bg-surface-raised border-line fixed inset-x-0 bottom-0 z-30 flex gap-1 border-t px-2 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+0.375rem)] shadow-[0_-8px_24px_rgb(16_36_62_/_0.07)]'
       }
     >
       <Link to="/" className={tab} activeOptions={{ exact: true }}>
-        <TabIcon name="home" />
+        <AppIcon name="home" className="size-5 shrink-0" />
         {t('member.home')}
       </Link>
       <Link to="/search" className={tab}>
-        <TabIcon name="search" />
+        <AppIcon name="search" className="size-5 shrink-0" />
         {t('member.search')}
       </Link>
       <Link to="/bookings" className={tab}>
-        <TabIcon name="bookings" />
+        <AppIcon name="bookings" className="size-5 shrink-0" />
         {t('member.bookings')}
+      </Link>
+      <Link to="/reimbursements" className={tab} data-tour="member-nav-reimbursements">
+        <AppIcon name="reimbursements" className="size-5 shrink-0" />
+        {t('member.reimbursements')}
       </Link>
     </nav>
   );
@@ -298,19 +331,62 @@ function Shell() {
       void navigate({ to: '/auth/login', search: {} });
     }
   });
-  const wide = useMinWidth(768);
+  const wide = useMinWidth(1024);
   const active = useSession((s) => s.activeTenant);
+  const session = useSession((s) => s.session);
   const color = active ? tenantColor(active.tenant.code) : null;
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [helpOpen, setHelpOpen] = useState(false);
+  const tourScope =
+    session && active && !session.mustChangePassword
+      ? { userId: session.actorId, tenantId: active.tenant.id, app: 'member', version: '2' }
+      : undefined;
+  const tourKey = tourScope
+    ? `${tourScope.userId}:${tourScope.tenantId}:${tourScope.app}:${tourScope.version}`
+    : 'pending';
+  const reimbursementHelp = helpPage('member', 'reimbursementNew');
+  const reimbursementSteps = memberTourSteps();
+  const reimbursementStepIndex = reimbursementSteps.findIndex((step) => step.route === pathname);
+  const tasks = reimbursementHelp
+    ? [
+        {
+          id: 'reimbursement',
+          title: reimbursementHelp.title,
+          description: reimbursementHelp.purpose,
+          steps: reimbursementSteps.slice(Math.max(0, reimbursementStepIndex)),
+          routes: ['/reimbursements', '/reimbursements/new'],
+        },
+      ]
+    : [];
+  const taskScope = tourScope
+    ? `${tourScope.userId}:${tourScope.tenantId}:${(active?.permissions ?? []).slice().sort().join(',')}`
+    : undefined;
+  const task = useHelpTask(taskScope, tasks);
+  const tour = useOnboardingTour({
+    scope: tourScope,
+    enabled: Boolean(tourScope),
+    canAutoStart: pathname === '/' && !helpOpen && !task.active,
+  });
   const help = pageHelpFor('member', pathname, HELP_ROUTES, {
     title: t('help.open'),
     purpose: t('help.none'),
   });
+  const contextualTask = taskForPath(pathname, tasks);
+  function startTask(id: string) {
+    tour.skip();
+    setHelpOpen(false);
+    task.start(id);
+  }
   const header = (
-    <div className="flex h-14 items-center gap-3 px-4">
-      <Link to="/" className="font-semibold">
-        {t('app.name')}
+    <div className="flex h-16 items-center gap-3 px-4 lg:px-6">
+      <Link to="/" className="flex items-center gap-2.5 font-bold tracking-tight">
+        <span
+          aria-hidden="true"
+          className="bg-nav text-nav-fg flex size-8 items-center justify-center rounded-lg text-sm"
+        >
+          K
+        </span>
+        <span className="sr-only sm:not-sr-only">{t('app.name')}</span>
       </Link>
       {active && color ? (
         <Badge
@@ -324,7 +400,7 @@ function Shell() {
         </Badge>
       ) : null}
       {wide ? (
-        <div className="ml-4">
+        <div className="ml-5 self-stretch">
           <Tabs wide />
         </div>
       ) : null}
@@ -332,9 +408,27 @@ function Shell() {
         label={t('help.open')}
         expanded={helpOpen}
         className="ml-auto"
-        onClick={() => setHelpOpen(true)}
+        onClick={() => {
+          if (tour.open) tour.skip();
+          task.stop();
+          setHelpOpen(true);
+        }}
       />
-      <HelpDrawer open={helpOpen} onOpenChange={setHelpOpen} page={help} />
+      <HelpDrawer
+        open={helpOpen}
+        onOpenChange={setHelpOpen}
+        page={help}
+        onReplayOnboarding={() => {
+          task.stop();
+          tour.start();
+        }}
+      >
+        <HelpTaskLauncher
+          tasks={tasks}
+          primaryTaskIds={contextualTask ? [contextualTask.id] : []}
+          onStart={startTask}
+        />
+      </HelpDrawer>
       <Button
         size="sm"
         variant="secondary"
@@ -344,6 +438,9 @@ function Shell() {
       >
         {t('auth.logout')}
       </Button>
+      <Link to="/auth/password" className="text-primary text-xs underline">
+        {t('auth.changePassword', { defaultValue: 'Change password' })}
+      </Link>
     </div>
   );
   return (
@@ -352,10 +449,30 @@ function Shell() {
       skipLinkLabel={t('app.skipToContent')}
       {...(color ? { accent: color.accent } : {})}
     >
-      <div className={wide ? 'mx-auto w-full max-w-5xl' : 'pb-16'}>
+      <div className={wide ? 'mx-auto w-full max-w-6xl' : 'pb-24'}>
         <Outlet />
       </div>
       {!wide ? <Tabs wide={false} /> : null}
+      <GuidedTour
+        key={tourKey}
+        open={tour.open}
+        steps={memberTourSteps()}
+        onSkip={tour.skip}
+        onFinish={tour.finish}
+        onNavigate={(path) => {
+          void navigate({ href: path });
+        }}
+      />
+      <GuidedTour
+        key={`${taskScope ?? 'pending'}:${task.active?.id ?? 'none'}`}
+        open={Boolean(task.active)}
+        steps={task.active?.steps ?? []}
+        onSkip={task.stop}
+        onFinish={task.stop}
+        onNavigate={(path) => {
+          void navigate({ href: path });
+        }}
+      />
     </AppShell>
   );
 }
@@ -375,6 +492,16 @@ const tenantRoute = createRoute({
   path: '/auth/tenant',
   validateSearch: returnToSearch,
   component: TenantPage,
+});
+const passwordRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/auth/password',
+  beforeLoad: ({ context, location }) =>
+    requireAuthenticated(context.services.store, {
+      pathname: location.pathname,
+      searchStr: location.searchStr,
+    }),
+  component: PasswordPage,
 });
 const appChooserRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -435,6 +562,7 @@ const reimbursementRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   loginRoute,
   tenantRoute,
+  passwordRoute,
   appChooserRoute,
   appRoute.addChildren([
     homeRoute,

@@ -24,6 +24,28 @@ function declarations(selector: string): string[] {
     .filter((one) => one.length > 0);
 }
 
+function colorOf(rule: string[], token: string): string {
+  const declaration = rule.find((item) => item.startsWith(`--color-${token}:`));
+  expect(declaration, `missing ${token} color`).toBeDefined();
+  return declaration!.split(':')[1]!.trim();
+}
+
+function luminance(hex: string): number {
+  const channels = hex.match(/[0-9a-f]{2}/gi);
+  expect(channels).toHaveLength(3);
+  const [red, green, blue] = channels!.map((channel) => {
+    const value = parseInt(channel, 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * red! + 0.7152 * green! + 0.0722 * blue!;
+}
+
+function contrast(first: string, second: string): number {
+  const light = Math.max(luminance(first), luminance(second));
+  const dark = Math.min(luminance(first), luminance(second));
+  return (light + 0.05) / (dark + 0.05);
+}
+
 describe('theme.css', () => {
   it('paints the same dark palette whichever way dark is reached', () => {
     const chosen = declarations("[data-theme='dark']");
@@ -47,5 +69,17 @@ describe('theme.css', () => {
     expect(css.indexOf(":root:not([data-theme='light'])")).toBeGreaterThan(
       css.indexOf(":root[data-theme='dark']"),
     );
+  });
+
+  it('keeps the navigation text legible in both palettes', () => {
+    for (const palette of [declarations('@theme'), declarations("[data-theme='dark']")]) {
+      const nav = colorOf(palette, 'nav');
+      const active = colorOf(palette, 'nav-active');
+      const foreground = colorOf(palette, 'nav-fg');
+      const muted = colorOf(palette, 'nav-muted');
+      expect(contrast(nav, foreground)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(nav, muted)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(active, foreground)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

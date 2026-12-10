@@ -42,6 +42,7 @@ export function SettlementPage() {
   const mayApprove = usePermission('settlement.approve');
   const mayRecordPayment = usePermission('settlement.record_payment');
   const canReadClaims = usePermission('claim.read');
+  const canReadBatch = usePermission('invoice.read');
   const settlement = useSettlement(settlementId);
   const approve = useApproveSettlement(settlementId);
   const cancel = useCancelSettlement(settlementId);
@@ -62,9 +63,15 @@ export function SettlementPage() {
     (record.status === 'APPROVED' ||
       record.status === 'POSTED' ||
       record.status === 'PARTIALLY_PAID');
+  const approvalBusy = approve.isPending || stepUp.required || cancel.isPending;
+  const paymentReady =
+    payment.externalReference.trim() !== '' &&
+    payment.amount.trim() !== '' &&
+    payment.paidAt !== '' &&
+    Number.isFinite(Date.parse(payment.paidAt));
 
   async function onApprove() {
-    if (!canApprove) return;
+    if (!canApprove || approvalBusy || cancelOpen || !etag) return;
     try {
       const result = await stepUp.run(() => approve.mutateAsync(etag));
       if (result) {
@@ -77,7 +84,7 @@ export function SettlementPage() {
 
   function onCancel(e: FormEvent) {
     e.preventDefault();
-    if (!canApprove) return;
+    if (!canApprove || approvalBusy || !cancelOpen || !etag || !reasonCode.trim()) return;
     cancel.mutate(
       {
         etag,
@@ -97,7 +104,7 @@ export function SettlementPage() {
 
   function onPay(e: FormEvent) {
     e.preventDefault();
-    if (!canPay) return;
+    if (!canPay || pay.isPending || !paymentReady) return;
     pay.mutate(
       {
         externalReference: payment.externalReference.trim(),
@@ -126,13 +133,27 @@ export function SettlementPage() {
       />
       <PageHeader
         title={record.reference}
-        description={`${record.providerName ?? ''} · ${t('billing.office.batch')} ${record.batchReference}`}
+        description={record.providerName}
         actions={
           <Badge tone={settlementTone(record.status)} data-testid="settlement-status">
             {t(`billing.settlementStatus.${record.status}`)}
           </Badge>
         }
       />
+      <p className="text-fg-muted text-sm">
+        {t('billing.office.batch')}{' '}
+        {canReadBatch ? (
+          <Link
+            to="/billing/batches/$batchId"
+            params={{ batchId: record.batchId }}
+            className="text-primary font-mono underline underline-offset-4"
+          >
+            {record.batchReference || record.batchId}
+          </Link>
+        ) : (
+          <span className="font-mono">{record.batchReference || record.batchId}</span>
+        )}
+      </p>
       <BillingNav />
 
       <Card>
@@ -250,16 +271,28 @@ export function SettlementPage() {
             <Button
               onClick={() => void onApprove()}
               loading={approve.isPending}
+              disabled={approvalBusy || cancelOpen || !etag}
               data-testid="approve-settlement"
             >
               {t('billing.office.approveSettlement')}
             </Button>
-            <Button variant="secondary" onClick={() => setCancelOpen((v) => !v)}>
-              {t('billing.office.cancelSettlement')}
+            <Button
+              variant="secondary"
+              disabled={approvalBusy || !etag}
+              aria-expanded={cancelOpen}
+              aria-controls={cancelOpen ? 'settlement-cancel-form' : undefined}
+              onClick={() => {
+                approve.reset();
+                cancel.reset();
+                setCancelOpen((v) => !v);
+              }}
+            >
+              {t(cancelOpen ? 'common.close' : 'billing.office.cancelSettlement')}
             </Button>
           </div>
           {cancelOpen ? (
             <form
+              id="settlement-cancel-form"
               onSubmit={onCancel}
               className="border-line mt-3 grid gap-3 border-t pt-3 sm:grid-cols-2"
               noValidate
@@ -287,7 +320,13 @@ export function SettlementPage() {
                 />
               </FormField>
               <div className="sm:col-span-2">
-                <Button type="submit" size="sm" variant="secondary" loading={cancel.isPending}>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="secondary"
+                  loading={cancel.isPending}
+                  disabled={approvalBusy || !etag || !reasonCode.trim()}
+                >
                   {t('billing.office.cancelSettlement')}
                 </Button>
               </div>
@@ -360,11 +399,7 @@ export function SettlementPage() {
                 type="submit"
                 size="sm"
                 loading={pay.isPending}
-                disabled={
-                  payment.externalReference.trim() === '' ||
-                  payment.amount.trim() === '' ||
-                  payment.paidAt === ''
-                }
+                disabled={!paymentReady}
                 data-testid="record-payment"
               >
                 {t('billing.office.recordPayment')}

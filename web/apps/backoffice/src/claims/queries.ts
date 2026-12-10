@@ -13,7 +13,7 @@ import { etagOf } from '@kapsora/api-client';
 import { useSession, useTenantId } from '@kapsora/auth';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { useOps } from '../api';
+import { directoryContextKey, useOps } from '../api';
 
 /**
  * The review desk's reads and commands. Every read of a claim or a report carries the
@@ -21,12 +21,14 @@ import { useOps } from '../api';
  * 428 is not retried: it is the server asking a question the screen puts to the operator.
  */
 
-export function useClaims(query: ClaimListQuery) {
+export function useClaims(query: ClaimListQuery, enabled = true) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const context = useSession(directoryContextKey);
   return useQuery({
-    queryKey: ['claims', tenantId, 'list', query],
+    queryKey: ['claims', tenantId, 'list', context, query],
     queryFn: () => ops.claims.list(tenantId, query),
+    enabled,
   });
 }
 
@@ -204,8 +206,9 @@ export function useAccessLog(query: HealthAccessLogQuery, enabled = true) {
   const ops = useOps();
   const tenantId = useTenantId();
   const actorId = useSession((s) => s.session?.actorId ?? null);
+  const context = useSession(directoryContextKey);
   return useQuery({
-    queryKey: ['health', tenantId, actorId, 'access-log', query],
+    queryKey: ['health', tenantId, actorId, context, 'access-log', query],
     queryFn: () => ops.health.listAccessLog(tenantId, query),
     enabled,
   });

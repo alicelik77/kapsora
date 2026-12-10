@@ -44,6 +44,7 @@ import {
   useRequestVersions,
 } from './queries';
 import { RequestAuthorization } from './RequestAuthorization';
+import { requestReviewCopy } from './reviewCopy';
 import { allowedCommands, isReturned, requestTone } from './status';
 
 type Command = 'submit' | 'return' | 'reject' | 'approve' | 'partiallyApprove' | 'cancel';
@@ -643,7 +644,8 @@ function VersionsList({ versions }: { versions: ServiceRequestVersionSummary[] }
  * disabled. Return and reject look different because they ask for different things.
  */
 export function RequestDetailPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const copy = requestReviewCopy(i18n.resolvedLanguage ?? i18n.language);
   const toast = useToast();
   const { requestId } = useParams({ from: '/app/requests/$requestId' });
   const query = useRequest(requestId);
@@ -827,123 +829,222 @@ export function RequestDetailPage() {
         </section>
       ) : null}
 
-      {ownPending ? <OwnFileNotice className="mb-4" /> : null}
-      {anyCommand ? (
-        <div className="mb-4 flex flex-wrap gap-2" data-testid="request-commands">
-          {offer.submit ? (
-            <Button onClick={() => setDialog('submit')}>{t('requests.commands.submit')}</Button>
-          ) : null}
-          {offer.approve ? (
-            <Button onClick={() => setDialog('approve')}>{t('requests.commands.approve')}</Button>
-          ) : null}
-          {offer.partiallyApprove ? (
-            <Button variant="secondary" onClick={() => setDialog('partiallyApprove')}>
-              {t('requests.commands.partiallyApprove')}
-            </Button>
-          ) : null}
-          {offer.return ? (
-            <Button variant="secondary" onClick={() => setDialog('return')}>
-              {t('requests.commands.return')}
-            </Button>
-          ) : null}
-          {offer.reject ? (
-            <Button variant="danger" onClick={() => setDialog('reject')}>
-              {t('requests.commands.reject')}
-            </Button>
-          ) : null}
-          {offer.cancel ? (
-            <Button variant="ghost" onClick={() => setDialog('cancel')}>
-              {t('requests.commands.cancel')}
-            </Button>
-          ) : null}
+      <nav
+        className="bg-surface-raised border-line mb-4 rounded-lg border p-4 text-sm"
+        aria-label={copy.nextStep}
+        data-testid="request-next-step"
+      >
+        <h2 className="font-semibold">{copy.nextStep}</h2>
+        <p className="text-fg-muted mt-1">
+          {allowed.edit
+            ? copy.editDraft
+            : request.status === 'PENDING_REVIEW'
+              ? copy.reviewPending
+              : request.status === 'PENDING_DOCUMENT'
+                ? copy.documentPending
+                : copy.outcome}
+        </p>
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
+          {allowed.edit ||
+          request.status === 'PENDING_REVIEW' ||
+          request.status === 'PENDING_DOCUMENT' ? (
+            <>
+              <a className="text-primary font-medium hover:underline" href="#request-items-section">
+                {copy.items}
+              </a>
+              {request.status === 'PENDING_REVIEW' ? (
+                <a
+                  className="text-primary font-medium hover:underline"
+                  href="#request-system-section"
+                >
+                  {copy.system}
+                </a>
+              ) : null}
+              <a
+                className="text-primary font-medium hover:underline"
+                href="#request-documents-section"
+              >
+                {copy.documentsSection}
+              </a>
+              {anyCommand || ownPending ? (
+                <a
+                  className="text-primary font-medium hover:underline"
+                  href="#request-review-section"
+                >
+                  {copy.decision}
+                </a>
+              ) : null}
+            </>
+          ) : (
+            <a className="text-primary font-medium hover:underline" href="#request-outcome-section">
+              {copy.outcomeSection}
+            </a>
+          )}
         </div>
-      ) : null}
+      </nav>
 
-      <div className="grid gap-4">
+      <div className="grid min-w-0 gap-4">
+        <section
+          id="request-items-section"
+          data-testid="request-items-section"
+          className="min-w-0 scroll-mt-24"
+        >
+          <Card>
+            <h2 className="text-base font-semibold">{t('requests.sections.asked')}</h2>
+            <dl className="mt-3 grid grid-cols-[max-content_minmax(0,1fr)] [&>dd]:min-w-0 [&>dd]:break-words gap-x-6 gap-y-1 text-sm">
+              <dt className="text-fg-muted">{t('requests.columns.type')}</dt>
+              <dd>{t(`requests.type.${request.requestType}`)}</dd>
+              <dt className="text-fg-muted">{t('requests.columns.channel')}</dt>
+              <dd>{t(`requests.channel.${request.channel}`)}</dd>
+              <dt className="text-fg-muted">{t('requests.columns.serviceDate')}</dt>
+              <dd>{formatDate(request.serviceDate)}</dd>
+              {request.submittedAt ? (
+                <>
+                  <dt className="text-fg-muted">{t('requests.columns.submittedAt')}</dt>
+                  <dd>{formatDateTime(request.submittedAt)}</dd>
+                </>
+              ) : null}
+            </dl>
+            <div className="mt-4">
+              {allowed.edit && canCreate ? (
+                <>
+                  <ProblemAlert
+                    problem={commands.items.error ? problemOf(commands.items.error) : null}
+                    className="mb-3"
+                  />
+                  <ItemsEditor
+                    key={request.rowVersion}
+                    items={request.items}
+                    saving={commands.items.isPending}
+                    onSave={(body) => void commands.items.mutateAsync({ etag, body })}
+                  />
+                </>
+              ) : (
+                <ItemsTable items={request.items} />
+              )}
+            </div>
+          </Card>
+        </section>
+
+        <section
+          id="request-system-section"
+          data-testid="request-system-section"
+          className="min-w-0 scroll-mt-24"
+        >
+          <Card>
+            <h2 className="mb-3 text-base font-semibold">{t('requests.sections.said')}</h2>
+            <SystemSaid request={request} />
+          </Card>
+        </section>
+
+        <section
+          id="request-documents-section"
+          data-testid="request-documents-section"
+          className="min-w-0 scroll-mt-24"
+        >
+          <Card>
+            <h2 className="mb-1 text-base font-semibold">{t('requests.sections.missing')}</h2>
+            {request.requiredDocumentTypes === null ||
+            request.requiredDocumentTypes === undefined ? (
+              <p className="text-fg-muted mb-3 text-sm">{t('requests.eligibility.none')}</p>
+            ) : request.requiredDocumentTypes.length === 0 ? (
+              <p className="text-fg-muted mb-3 text-sm">{t('requests.requiredDocuments.none')}</p>
+            ) : null}
+            <DocumentsPanel
+              aggregateType="SERVICE_REQUEST"
+              aggregateId={request.id}
+              requiredTypes={request.requiredDocumentTypes}
+              additionalTypes={['SIGNED_PROVISION']}
+              uploadOwnerOrganizationId={request.providerOrganizationId ?? undefined}
+              readOnly={closed}
+            />
+          </Card>
+        </section>
+
+        <section
+          id="request-review-section"
+          data-testid="request-review-section"
+          className="min-w-0 scroll-mt-24"
+        >
+          <Card>
+            <h2 className="mb-3 text-base font-semibold">
+              {decided ? copy.outcomeSection : copy.decision}
+            </h2>
+            {ownPending ? <OwnFileNotice className="mb-4" /> : null}
+            {anyCommand ? (
+              <div className="mb-4 flex flex-wrap gap-2" data-testid="request-commands">
+                {offer.submit ? (
+                  <Button onClick={() => setDialog('submit')}>
+                    {t('requests.commands.submit')}
+                  </Button>
+                ) : null}
+                {offer.approve ? (
+                  <Button onClick={() => setDialog('approve')}>
+                    {t('requests.commands.approve')}
+                  </Button>
+                ) : null}
+                {offer.partiallyApprove ? (
+                  <Button variant="secondary" onClick={() => setDialog('partiallyApprove')}>
+                    {t('requests.commands.partiallyApprove')}
+                  </Button>
+                ) : null}
+                {offer.return ? (
+                  <Button variant="secondary" onClick={() => setDialog('return')}>
+                    {t('requests.commands.return')}
+                  </Button>
+                ) : null}
+                {offer.reject ? (
+                  <Button variant="danger" onClick={() => setDialog('reject')}>
+                    {t('requests.commands.reject')}
+                  </Button>
+                ) : null}
+                {offer.cancel ? (
+                  <Button variant="ghost" onClick={() => setDialog('cancel')}>
+                    {t('requests.commands.cancel')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+            <div
+              id="request-outcome-section"
+              data-testid="request-outcome-section"
+              className="scroll-mt-24 text-sm"
+            >
+              <div data-testid="request-decision">
+                <h3 className="font-medium">{t('requests.decision.title')}</h3>
+                <p className="mt-1">
+                  {t(`requests.decision.${decided ? request.status : 'none'}`)}
+                </p>
+                {request.rejectReasonCode ? (
+                  <p className="mt-1">
+                    <code className="font-mono text-xs">{request.rejectReasonCode}</code>
+                  </p>
+                ) : null}
+                {request.reviewComment ? <p className="mt-1">{request.reviewComment}</p> : null}
+                {request.closedAt ? (
+                  <p className="text-fg-muted mt-1">
+                    {t('requests.decision.closedAt')}: {formatDateTime(request.closedAt)}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+            <details open className="border-line mt-4 border-t pt-3 text-sm">
+              <summary className="cursor-pointer font-medium">{copy.history}</summary>
+              <div className="mt-3">
+                {versions.isPending ? (
+                  <Spinner />
+                ) : (versions.data ?? []).length === 0 ? (
+                  <p className="text-fg-muted">{t('common.none')}</p>
+                ) : (
+                  <VersionsList versions={versions.data ?? []} />
+                )}
+              </div>
+            </details>
+          </Card>
+        </section>
         {decided && request.status !== 'REJECTED' && request.status !== 'ELIGIBILITY_FAILED' ? (
           <RequestAuthorization key={request.id} request={request} />
         ) : null}
-        <Card>
-          <h2 className="text-base font-semibold">{t('requests.sections.asked')}</h2>
-          <dl className="mt-3 grid grid-cols-[max-content_minmax(0,1fr)] [&>dd]:min-w-0 [&>dd]:break-words gap-x-6 gap-y-1 text-sm">
-            <dt className="text-fg-muted">{t('requests.columns.type')}</dt>
-            <dd>{t(`requests.type.${request.requestType}`)}</dd>
-            <dt className="text-fg-muted">{t('requests.columns.channel')}</dt>
-            <dd>{t(`requests.channel.${request.channel}`)}</dd>
-            <dt className="text-fg-muted">{t('requests.columns.serviceDate')}</dt>
-            <dd>{formatDate(request.serviceDate)}</dd>
-            {request.submittedAt ? (
-              <>
-                <dt className="text-fg-muted">{t('requests.columns.submittedAt')}</dt>
-                <dd>{formatDateTime(request.submittedAt)}</dd>
-              </>
-            ) : null}
-          </dl>
-          <div className="mt-4">
-            {allowed.edit && canCreate ? (
-              <>
-                <ProblemAlert
-                  problem={commands.items.error ? problemOf(commands.items.error) : null}
-                  className="mb-3"
-                />
-                <ItemsEditor
-                  key={request.rowVersion}
-                  items={request.items}
-                  saving={commands.items.isPending}
-                  onSave={(body) => void commands.items.mutateAsync({ etag, body })}
-                />
-              </>
-            ) : (
-              <ItemsTable items={request.items} />
-            )}
-          </div>
-        </Card>
-
-        <Card>
-          <h2 className="mb-3 text-base font-semibold">{t('requests.sections.said')}</h2>
-          <SystemSaid request={request} />
-        </Card>
-
-        <Card>
-          <h2 className="mb-3 text-base font-semibold">{t('requests.sections.decided')}</h2>
-          {versions.isPending ? (
-            <Spinner />
-          ) : (versions.data ?? []).length === 0 ? (
-            <p className="text-fg-muted text-sm">{t('common.none')}</p>
-          ) : (
-            <VersionsList versions={versions.data ?? []} />
-          )}
-          <div className="border-line mt-4 border-t pt-3 text-sm" data-testid="request-decision">
-            <h3 className="font-medium">{t('requests.decision.title')}</h3>
-            <p className="mt-1">{t(`requests.decision.${decided ? request.status : 'none'}`)}</p>
-            {request.rejectReasonCode ? (
-              <p className="mt-1">
-                <code className="font-mono text-xs">{request.rejectReasonCode}</code>
-              </p>
-            ) : null}
-            {request.reviewComment ? <p className="mt-1">{request.reviewComment}</p> : null}
-            {request.closedAt ? (
-              <p className="text-fg-muted mt-1">
-                {t('requests.decision.closedAt')}: {formatDateTime(request.closedAt)}
-              </p>
-            ) : null}
-          </div>
-        </Card>
-
-        <Card>
-          <h2 className="mb-1 text-base font-semibold">{t('requests.sections.missing')}</h2>
-          {request.requiredDocumentTypes === null || request.requiredDocumentTypes === undefined ? (
-            <p className="text-fg-muted mb-3 text-sm">{t('requests.eligibility.none')}</p>
-          ) : request.requiredDocumentTypes.length === 0 ? (
-            <p className="text-fg-muted mb-3 text-sm">{t('requests.requiredDocuments.none')}</p>
-          ) : null}
-          <DocumentsPanel
-            aggregateType="SERVICE_REQUEST"
-            aggregateId={request.id}
-            requiredTypes={request.requiredDocumentTypes}
-            readOnly={closed}
-          />
-        </Card>
       </div>
 
       {dialog === 'submit' || dialog === 'approve' ? (

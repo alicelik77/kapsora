@@ -1,4 +1,5 @@
-import type { components } from '@kapsora/api-client';
+import type { Claim, components } from '@kapsora/api-client';
+import { usePermission, useSession, useTenantId } from '@kapsora/auth';
 import { formatDate, useTranslation } from '@kapsora/i18n';
 import {
   Breadcrumb,
@@ -13,11 +14,16 @@ import {
   Spinner,
 } from '@kapsora/ui';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
+import { useQuery } from '@tanstack/react-query';
 import { useRef, useState, type FormEvent } from 'react';
 
 import { problemOf } from '../problems';
+import { useOps } from '../services';
+import { PurposeDialog } from '../../../backoffice/src/health/PurposeDialog';
+import { accessFor, needsPurpose, useAccessState } from '../../../backoffice/src/health/access';
+import { ReportCandidateSelect } from './ReportCandidateSelect';
 import { claimDecimal, validClaimDecimal } from './numbers';
-import { useCaseSource, useCaseSources, useCreateFromCase } from './queries';
+import { useCaseSource, useCaseSources, useClaim, useCreateFromCase } from './queries';
 
 type Detail = components['schemas']['ClaimCaseSourceDetail'];
 type Body = components['schemas']['CreateClaimFromCase'];
@@ -25,7 +31,11 @@ type Body = components['schemas']['CreateClaimFromCase'];
 /** Financial handoff: service choices come from the scoped episode, not the clinical API. */
 export function ClaimNewPage() {
   const { t } = useTranslation();
+  const tenantId = useTenantId();
+  const actorId = useSession((s) => s.session?.actorId ?? '');
   const search = useSearch({ from: '/app/claims/new' });
+  const repeatClaimId = search.repeatClaimId ?? '';
+  const repeat = useClaim(repeatClaimId, Boolean(repeatClaimId));
   const [selected, setSelected] = useState(search.caseId ?? '');
   const [locked, setLocked] = useState(false);
   const sources = useCaseSources();
@@ -39,8 +49,8 @@ export function ClaimNewPage() {
   return (
     <>
       <PageHeader
-        title={t('claims.create.title')}
-        description={t('claims.handoff.intro')}
+        title={repeatClaimId ? t('claims.repeat.title') : t('claims.create.title')}
+        description={repeatClaimId ? t('claims.repeat.intro') : t('claims.handoff.intro')}
         breadcrumb={
           <Breadcrumb
             items={[
@@ -51,6 +61,34 @@ export function ClaimNewPage() {
         }
       />
       <div className="grid max-w-4xl gap-4">
+        {repeatClaimId && repeat.isPending ? (
+          <p role="status">
+            <Spinner /> {t('common.loading')}
+          </p>
+        ) : null}
+        {repeatClaimId && repeat.error ? (
+          <ProblemAlert page problem={problemOf(repeat.error)} />
+        ) : null}
+        {repeat.data ? (
+          <Card>
+            <p className="text-sm">
+              {t('claims.repeat.source', { reference: repeat.data.data.reference })}
+            </p>
+            <p className="text-fg-muted mt-1 text-sm">{t('claims.repeat.sourceHint')}</p>
+            {repeat.data.data.status === 'DRAFT' || repeat.data.data.status === 'RETURNED' ? (
+              <p role="alert" className="text-danger mt-2 text-sm">
+                {t('claims.repeat.savedSourceRequired')}
+              </p>
+            ) : null}
+            {!locked ? (
+              <Link to="/claims/$claimId" params={{ claimId: repeat.data.data.id }}>
+                <Button size="sm" variant="ghost">
+                  {t('claims.repeat.cancel')}
+                </Button>
+              </Link>
+            ) : null}
+          </Card>
+        ) : null}
         <Card>
           <FormField label={t('claims.handoff.case')} hint={t('claims.handoff.caseHint')}>
             <Select
@@ -111,11 +149,12 @@ export function ClaimNewPage() {
             </Button>
           </Card>
         ) : null}
-        {source.data && !source.error ? (
+        {source.data && !source.error && (!repeatClaimId || repeat.data) ? (
           <Charges
-            key={`${selected}:${source.data.etag}`}
+            key={`${tenantId}:${actorId}:${selected}:${source.data.etag}:${repeatClaimId}`}
             detail={source.data.data}
             etag={source.data.etag}
+            repeatClaim={repeat.data?.data}
             onLock={setLocked}
             onReload={async () => {
               await source.refetch();
@@ -131,31 +170,59 @@ export function ClaimNewPage() {
 function Charges({
   detail,
   etag,
+  repeatClaim,
   onLock,
   onReload,
 }: {
   detail: Detail;
   etag: string;
+  repeatClaim?: Claim | undefined;
   onLock: (locked: boolean) => void;
   onReload: () => Promise<void>;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const create = useCreateFromCase();
-  const [lines, setLines] = useState<Body['lines']>(() =>
+  const ops = useOps();
+  const tenantId = useTenantId();
+  const canClinical = usePermission('health.clinical.read');
+  const gate = useAccessState(detail.source.caseId);
+  const access = accessFor(gate.state);
+  const caseQuery = useQuery({
+    queryKey: ['provider', tenantId, 'claim-handoff-case', detail.source.caseId, access ?? null],
+    queryFn: () => ops.health.getCase(tenantId, detail.source.caseId, access),
+    enabled: canClinical,
+    retry: false,
+  });
+  const caseRecord = caseQuery.data?.data;
+  const [lines, setLines] = useState<
+    (Body['lines'][number] & { selected: boolean; medicalReportId: string })[]
+  >(() =>
     detail.lines.map((line) => ({
       serviceDefinitionId: line.serviceDefinitionId,
       quantity: line.quantity,
       lineAmount: '',
+      medicalReportId: '',
+      selected:
+        !repeatClaim ||
+        repeatClaim.lines.some((old) => old.serviceDefinitionId === line.serviceDefinitionId),
     })),
   );
+  const [dateConfirmed, setDateConfirmed] = useState(!repeatClaim);
   const attempt = useRef<{ body: Body; etag: string; key: string } | null>(null);
   const pending = useRef(false);
   const [frozen, setFrozen] = useState(false);
   const valid =
-    lines.length > 0 &&
+    lines.some((line) => line.selected) &&
+    dateConfirmed &&
+    (!repeatClaim ||
+      (repeatClaim.caseId !== detail.source.caseId &&
+        repeatClaim.status !== 'DRAFT' &&
+        repeatClaim.status !== 'RETURNED')) &&
     lines.every(
-      (line) => validClaimDecimal(line.quantity, true) && validClaimDecimal(line.lineAmount),
+      (line) =>
+        !line.selected ||
+        (validClaimDecimal(line.quantity, true) && validClaimDecimal(line.lineAmount)),
     );
   const issue = create.error ? problemOf(create.error) : null;
   const definiteRefusal =
@@ -169,11 +236,16 @@ function Charges({
     if (pending.current || (!valid && !attempt.current)) return;
     attempt.current ??= {
       body: {
-        lines: lines.map((line) => ({
-          ...line,
-          quantity: claimDecimal(line.quantity),
-          lineAmount: claimDecimal(line.lineAmount),
-        })),
+        lines: lines
+          .filter((line) => line.selected)
+          .map((line) => ({
+            serviceDefinitionId: line.serviceDefinitionId,
+            quantity: claimDecimal(line.quantity),
+            lineAmount: claimDecimal(line.lineAmount),
+            ...(caseRecord?.projection === 'CLINICAL' && line.medicalReportId
+              ? { medicalReportId: line.medicalReportId }
+              : {}),
+          })),
       },
       etag,
       key: crypto.randomUUID(),
@@ -207,13 +279,65 @@ function Charges({
         <p className="text-fg-muted mb-4 mt-1 text-sm">
           {t('claims.handoff.date', { date: formatDate(detail.source.serviceDate) })}
         </p>
+        {repeatClaim ? (
+          <div className="mb-4 grid gap-2">
+            <p className="text-sm">{t('claims.repeat.targetHint')}</p>
+            {repeatClaim.caseId === detail.source.caseId ? (
+              <p role="alert" className="text-danger text-sm">
+                {t('claims.repeat.sameSource')}
+              </p>
+            ) : null}
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={dateConfirmed}
+                disabled={frozen}
+                onChange={(e) => setDateConfirmed(e.target.checked)}
+              />
+              {t('claims.repeat.confirmDate', { date: formatDate(detail.source.serviceDate) })}
+            </label>
+            <p className="text-fg-muted text-xs">{t('claims.repeat.resetHint')}</p>
+          </div>
+        ) : null}
         <div className="grid gap-4">
+          {needsPurpose(caseQuery.error) && !gate.state.purpose && !gate.state.declined ? (
+            <PurposeDialog
+              open
+              defaultPurpose="TREATMENT"
+              onGrant={gate.grant}
+              onDecline={gate.decline}
+            />
+          ) : null}
+          {caseQuery.error && !needsPurpose(caseQuery.error) ? (
+            <ProblemAlert problem={problemOf(caseQuery.error)} />
+          ) : null}
           {detail.lines.map((line, index) => (
             <div
               key={line.serviceDefinitionId}
               className="grid gap-3 border-t pt-4 sm:grid-cols-[minmax(0,1fr)_8rem_12rem]"
             >
               <div>
+                <label className="mb-1 flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={lines[index]!.selected}
+                    disabled={frozen}
+                    onChange={(e) =>
+                      setLines((all) =>
+                        all.map((l, i) =>
+                          i === index
+                            ? {
+                                ...l,
+                                selected: e.target.checked,
+                                medicalReportId: e.target.checked ? l.medicalReportId : '',
+                              }
+                            : l,
+                        ),
+                      )
+                    }
+                  />
+                  {t('claims.repeat.includeService')}
+                </label>
                 <p className="font-medium">{line.serviceName}</p>
                 <p className="text-fg-muted mt-1 text-sm">
                   {t('claims.handoff.reserved', {
@@ -225,17 +349,17 @@ function Charges({
               <FormField
                 label={t('claims.lines.quantity')}
                 error={
-                  !validClaimDecimal(lines[index]!.quantity, true)
+                  lines[index]!.selected && !validClaimDecimal(lines[index]!.quantity, true)
                     ? t('claims.handoff.quantityError')
                     : undefined
                 }
-                required
+                required={lines[index]!.selected}
                 requiredLabel={t('common.requiredMark')}
               >
                 <Input
                   name={`lines.${index}.quantity`}
                   value={lines[index]!.quantity}
-                  disabled={frozen}
+                  disabled={frozen || !lines[index]!.selected}
                   inputMode="decimal"
                   className="text-right font-mono tabular-nums"
                   onChange={(e) =>
@@ -248,17 +372,17 @@ function Charges({
               <FormField
                 label={t('claims.handoff.amount')}
                 error={
-                  !validClaimDecimal(lines[index]!.lineAmount)
+                  lines[index]!.selected && !validClaimDecimal(lines[index]!.lineAmount)
                     ? t('claims.handoff.amountError')
                     : undefined
                 }
-                required
+                required={lines[index]!.selected}
                 requiredLabel={t('common.requiredMark')}
               >
                 <Input
                   name={`lines.${index}.lineAmount`}
                   value={lines[index]!.lineAmount}
-                  disabled={frozen}
+                  disabled={frozen || !lines[index]!.selected}
                   inputMode="decimal"
                   className="text-right font-mono tabular-nums"
                   onChange={(e) =>
@@ -268,6 +392,33 @@ function Charges({
                   }
                 />
               </FormField>
+              {caseRecord &&
+              caseRecord.projection === 'CLINICAL' &&
+              caseRecord.providerOrganizationId ? (
+                <div className="sm:col-span-3">
+                  <ReportCandidateSelect
+                    scope={{
+                      programId: caseRecord.programId,
+                      personId: caseRecord.personId,
+                      caseId: caseRecord.id,
+                      providerOrganizationId: caseRecord.providerOrganizationId,
+                      serviceDefinitionId: line.serviceDefinitionId,
+                      serviceDate: line.stayBillingEvidence?.startDate ?? detail.source.serviceDate,
+                    }}
+                    value={lines[index]!.medicalReportId}
+                    onChange={(id) =>
+                      setLines((all) =>
+                        all.map((item, i) =>
+                          i === index ? { ...item, medicalReportId: id } : item,
+                        ),
+                      )
+                    }
+                    disabled={frozen || !lines[index]!.selected}
+                    clinical
+                    accessOverride={access}
+                  />
+                </div>
+              ) : null}
             </div>
           ))}
         </div>
@@ -293,6 +444,9 @@ function Charges({
           </Button>
         ) : null}
       </div>
+      {repeatClaim && !frozen ? (
+        <p className="text-fg-muted text-xs">{t('claims.repeat.unsaved')}</p>
+      ) : null}
     </form>
   );
 }

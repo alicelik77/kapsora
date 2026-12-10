@@ -1,7 +1,9 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
 import { createMockServer } from '@kapsora/api-client/mocks/node';
 import { initI18n } from '@kapsora/i18n';
 import { createMemoryHistory } from '@tanstack/react-router';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 
@@ -12,9 +14,11 @@ const { api, server } = createMockServer({ organizationsPerTenant: 6 });
 
 beforeAll(() => {
   initI18n('tr');
+  window.scrollTo = vi.fn();
   server.listen({ onUnhandledRequest: 'error' });
 });
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
   api.reset();
 });
@@ -28,9 +32,26 @@ async function mount(stayId: string) {
   await user.type(await screen.findByLabelText(/Kullanıcı adı/), 'provider.a');
   await user.type(screen.getByLabelText(/^Parola/), 'demo parola 2026 kapsora');
   await user.click(screen.getByRole('button', { name: 'Giriş yap' }));
-  await screen.findByTestId('segments-editor');
+  await screen.findByTestId('stay-figures');
   return { services, history, user };
 }
+
+it('guides an authorized stay through its first segment and exposes discharge after saving', async () => {
+  const stay = api.world.inpatientStays.find((row) => row.status === 'ADMITTED')!;
+  stay.status = 'AUTHORIZED';
+  api.world.staySegments = api.world.staySegments.filter((row) => row.stayId !== stay.id);
+  const { user } = await mount(stay.id);
+  const jump = screen.getByRole('button', { name: 'Yatış kaydına git' });
+  expect(screen.getByTestId('stay-status')).toHaveTextContent('Onaylandı');
+  await user.click(jump);
+  expect(screen.getByRole('heading', { name: 'Segmentler' })).toHaveFocus();
+  expect(screen.getByText(/İlk kayıt yatışı başlatır/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Segment ekle' }));
+  await user.click(screen.getByRole('button', { name: 'Segmentleri kaydet' }));
+  await waitFor(() => expect(screen.getByTestId('stay-status')).toHaveTextContent('Yatan'));
+  expect(jump).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Taburcu et' })).toBeEnabled();
+});
 
 it('keeps cached equal-version stays and their draft segments and dialogs separate', async () => {
   const a = api.world.inpatientStays.find((row) => row.status === 'ADMITTED')!;

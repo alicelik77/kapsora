@@ -1,5 +1,5 @@
 import type { Claim, ClaimException, ClaimLine } from '@kapsora/api-client';
-import { usePermission } from '@kapsora/auth';
+import { usePermission, useSession, useTenantId } from '@kapsora/auth';
 import { formatDate, formatDateTime, formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
@@ -29,6 +29,7 @@ import { REASON_CODE, claimTone, qty } from '../health/words';
 import { problemOf } from '../problems';
 import { useServiceName } from '../queries';
 import { LinesEditor, draftFrom, linesValid, toNewLines, type DraftLine } from './LinesEditor';
+import { ReportCandidateSelect } from './ReportCandidateSelect';
 import {
   useClaim,
   useClaimCommands,
@@ -48,6 +49,45 @@ function ServiceCell({ line }: { line: ClaimLine }) {
     );
   }
   return <>{name === undefined ? '…' : (name ?? '—')}</>;
+}
+
+function SpecialtyDetails({ line }: { line: ClaimLine }) {
+  const { t } = useTranslation();
+  if (!line.deviceItem && !line.surgery && !line.pricingEvidence) return null;
+  const evidence = line.pricingEvidence;
+  return (
+    <div className="text-fg-muted mt-1 grid gap-0.5 text-xs">
+      {line.deviceItem ? (
+        <span>
+          {t('claims.specialty.device')}:{' '}
+          <span className="font-mono">{line.deviceItem.barcode}</span>
+          {' · '}
+          {line.deviceItem.codeSystemCode}/{line.deviceItem.codeSystemVersion}
+        </span>
+      ) : null}
+      {line.surgery ? (
+        <span>
+          {t('claims.specialty.surgery')}:{' '}
+          <span className="font-mono">{line.surgery.operatorPractitionerId}</span>
+          {line.surgery.specialCircumstanceCodes.length
+            ? ` · ${line.surgery.specialCircumstanceCodes.join(', ')}`
+            : ''}
+        </span>
+      ) : null}
+      {evidence ? (
+        <span>
+          {t('claims.specialty.base')}: {evidence.baseContractAmount} ·{' '}
+          {t('claims.specialty.result')}: {evidence.resultingContractAmount}
+          {evidence.appliedCriterionCodes.length
+            ? ` · ${t('claims.specialty.applied')}: ${evidence.appliedCriterionCodes.join(', ')}`
+            : ''}
+          {evidence.unpricedCriterionCodes.length
+            ? ` · ${t('claims.specialty.unpriced')}: ${evidence.unpricedCriterionCodes.join(', ')}`
+            : ''}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 /** The exceptions panel: why a person is looking at this claim at all, before anything else. */
@@ -132,6 +172,7 @@ export function LinesTable({
             {clinical && line.description ? (
               <p className="break-words">{line.description}</p>
             ) : null}
+            {clinical ? <SpecialtyDetails line={line} /> : null}
             <dl className="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)] gap-x-3 gap-y-1">
               <dt className="text-fg-muted">{t('claims.lines.asked')}</dt>
               <dd className="font-mono">{formatMoney(line.lineAmount, line.currencyCode)}</dd>
@@ -175,7 +216,12 @@ export function LinesTable({
             <TD>
               <ServiceCell line={line} />
             </TD>
-            {clinical ? <TD className="break-words">{line.description ?? '—'}</TD> : null}
+            {clinical ? (
+              <TD className="break-words">
+                {line.description ?? '—'}
+                <SpecialtyDetails line={line} />
+              </TD>
+            ) : null}
             <TD className="text-right font-mono">
               {qty(line.quantity)} {t(`units.${line.unitType}`)}
             </TD>
@@ -219,7 +265,7 @@ function DraftLines({
     try {
       await commands.putLines.mutateAsync({
         rowVersion: claim.rowVersion,
-        body: { lines: toNewLines(lines) },
+        body: { lines: toNewLines(lines, claim.projection === 'CLINICAL') },
       });
       onSaved();
     } catch {
@@ -232,6 +278,7 @@ function DraftLines({
         <LinesEditor
           lines={lines}
           onChange={setLines}
+          serviceDate={claim.serviceDateFrom}
           {...(claim.projection === 'FINANCIAL'
             ? {
                 fixedServices: claim.lines.map((line) => ({
@@ -242,6 +289,31 @@ function DraftLines({
               }
             : {})}
         />
+        {claim.projection === 'CLINICAL'
+          ? lines.map((line, index) =>
+              line.serviceDefinitionId ? (
+                <ReportCandidateSelect
+                  key={`${index}:${line.serviceDefinitionId}`}
+                  scope={{
+                    programId: claim.programId,
+                    personId: claim.personId,
+                    ...(claim.caseId ? { caseId: claim.caseId } : {}),
+                    providerOrganizationId: claim.providerOrganizationId,
+                    serviceDefinitionId: line.serviceDefinitionId,
+                    serviceDate: claim.serviceDateFrom,
+                  }}
+                  value={line.medicalReportId}
+                  onChange={(id) =>
+                    setLines((all) =>
+                      all.map((item, i) => (i === index ? { ...item, medicalReportId: id } : item)),
+                    )
+                  }
+                  disabled={busy}
+                  clinical
+                />
+              ) : null,
+            )
+          : null}
       </fieldset>
       <ProblemAlert problem={commands.putLines.error ? problemOf(commands.putLines.error) : null} />
       <div className="flex justify-end">
@@ -266,6 +338,8 @@ function DraftLines({
  */
 export function ClaimPage() {
   const { t } = useTranslation();
+  const tenantId = useTenantId();
+  const actorId = useSession((s) => s.session?.actorId ?? '');
   const { claimId } = useParams({ from: '/app/claims/$claimId' });
   const query = useClaim(claimId);
   const personName = usePersonName(query.data?.data.personId);
@@ -300,7 +374,7 @@ export function ClaimPage() {
   }
   return (
     <ClaimDetail
-      key={claim.id}
+      key={`${tenantId}:${actorId}:${claim.id}:${claim.caseId ?? ''}:${claim.programId}:${claim.personId}:${claim.providerOrganizationId}:${claim.serviceDateFrom}`}
       claim={claim}
       personName={personName}
       previousNo={previousNo}
@@ -331,6 +405,7 @@ function ClaimDetail({
   const canEdit = usePermission('claim.create');
   const canSubmit = usePermission('claim.submit');
   const canCancel = usePermission('claim.cancel');
+  const canOpenEarnings = usePermission('claim.read');
   const commands = useClaimCommands(claim.id);
   const busy = Object.values(commands).some((command) => command.isPending);
   const mounted = useRef(true);
@@ -458,11 +533,28 @@ function ClaimDetail({
                 {t('claims.commands.cancel')}
               </Button>
             ) : null}
+            {canEdit && claim.status !== 'DRAFT' && claim.status !== 'RETURNED' ? (
+              <Link to="/claims/new" search={{ repeatClaimId: claim.id }}>
+                <Button size="sm" variant="secondary" disabled={busy}>
+                  {t('claims.repeat.action')}
+                </Button>
+              </Link>
+            ) : null}
           </div>
         }
       />
 
       <div className="grid gap-4">
+        {commands.submit.error ? (
+          <div>
+            <ProblemAlert problem={problemOf(commands.submit.error)} />
+            {problemOf(commands.submit.error).code === 'REQUIRED_TREATMENT_REPORT' && clinical ? (
+              <p role="alert" className="text-danger mt-2 text-sm">
+                {t('claims.reportPicker.unresolved')}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         <Exceptions items={claim.exceptions} />
 
         {claim.status === 'RETURNED' && previousNo ? (
@@ -540,12 +632,25 @@ function ClaimDetail({
 
         {decided ? (
           <Card data-testid="readiness">
-            <h2 className="text-base font-semibold">{t('claims.readiness.title')}</h2>
-            {readiness.isPending ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold">{t('claims.readiness.title')}</h2>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={readiness.isFetching}
+                onClick={() => void readiness.refetch()}
+              >
+                {t('claims.readiness.refresh')}
+              </Button>
+            </div>
+            {readiness.isPending || readiness.isFetching ? (
               <p className="text-fg-muted mt-2 text-sm">{t('common.loading')}</p>
             ) : readiness.error ? (
               <div className="mt-2">
                 <ProblemAlert problem={problemOf(readiness.error)} />
+                <Button size="sm" variant="secondary" onClick={() => void readiness.refetch()}>
+                  {t('common.retry')}
+                </Button>
               </div>
             ) : readiness.data ? (
               <>
@@ -583,6 +688,18 @@ function ClaimDetail({
                   </div>
                 ) : null}
               </>
+            ) : null}
+            {canOpenEarnings ? (
+              <div className="mt-4 border-t border-line pt-3">
+                <p className="text-fg-muted mb-2 text-sm">{t('claims.readiness.billingHint')}</p>
+                <Link
+                  to="/billing"
+                  search={{ claimId: claim.id }}
+                  className="text-primary text-sm underline-offset-4 hover:underline"
+                >
+                  {t('claims.readiness.openBilling')}
+                </Link>
+              </div>
             ) : null}
           </Card>
         ) : null}

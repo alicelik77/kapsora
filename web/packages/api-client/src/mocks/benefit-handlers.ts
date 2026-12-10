@@ -116,6 +116,19 @@ export function benefitHandlers(api: MockApi): HttpHandler[] {
 
   return [
     // --- programs ---------------------------------------------------------------
+    http.get(`${ANY}/api/v1/programs/types`, async ({ request }) => {
+      await wait(api);
+      const g = guardTenant(api, request, 'program.read', false);
+      if ('error' in g) return g.error;
+      return HttpResponse.json({
+        items: world()
+          .programTypes.filter((row) => row.tenantId === g.tenantId && row.status === 'ACTIVE')
+          .sort(
+            (a, b) => a.displayName.localeCompare(b.displayName) || a.code.localeCompare(b.code),
+          )
+          .map(({ code, displayName }) => ({ code, displayName })),
+      } satisfies Schemas['ProgramTypeList']);
+    }),
     http.get(`${ANY}/api/v1/programs`, async ({ request }) => {
       await wait(api);
       const g = guardTenant(api, request, 'program.read', false);
@@ -157,6 +170,14 @@ export function benefitHandlers(api: MockApi): HttpHandler[] {
       if (!body.code || !CODE.test(body.code)) errors.push({ field: 'code', code: 'FORMAT' });
       if (!body.name || [...body.name].length < 2) errors.push({ field: 'name', code: 'LENGTH' });
       if (!body.programType) errors.push({ field: 'programType', code: 'REQUIRED' });
+      else if (
+        !world().programTypes.some(
+          (row) =>
+            row.tenantId === g.tenantId && row.code === body.programType && row.status === 'ACTIVE',
+        )
+      ) {
+        errors.push({ field: 'programType', code: 'PROGRAM_TYPE_UNKNOWN' });
+      }
       for (const [field, id, role] of [
         ['sponsorOrganizationId', body.sponsorOrganizationId, 'SPONSOR'],
         ['payerOrganizationId', body.payerOrganizationId, 'PAYER'],

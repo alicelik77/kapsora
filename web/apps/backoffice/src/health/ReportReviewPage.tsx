@@ -1,5 +1,5 @@
 import type { MedicalReport } from '@kapsora/api-client';
-import { usePermission, useSelfPersonId } from '@kapsora/auth';
+import { usePermission, useSelfPersonId, useTenantId } from '@kapsora/auth';
 import { formatDate, formatDateTime, formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
@@ -26,12 +26,14 @@ import { Link, useParams } from '@tanstack/react-router';
 import { useLayoutEffect, useRef, useState } from 'react';
 
 import { useOrganizationName, usePersonName } from '../claims/names';
+import { useOps } from '../api';
 import { useReport, useReportCommands } from '../claims/queries';
 import { REASON_CODE, qty, reportTone } from '../claims/status';
 import { DocumentsPanel } from '../documents/DocumentsPanel';
 import { problemOf } from '../problems';
 import { PurposeDialog } from './PurposeDialog';
 import { accessFor, needsPurpose, useAccessState } from './access';
+import { saveReportPDF } from './reportDownload';
 
 /**
  * The medical reviewer's screen for a treatment report: the clinical projection — the
@@ -54,6 +56,9 @@ type Decision = {
 function ReportReviewContent({ reportId }: { reportId: string }) {
   const { t } = useTranslation();
   const toast = useToast();
+  const ops = useOps();
+  const tenantId = useTenantId();
+  const [printing, setPrinting] = useState(false);
   const gate = useAccessState(reportId);
   const access = accessFor(gate.state);
   const query = useReport(reportId, access);
@@ -217,6 +222,23 @@ function ReportReviewContent({ reportId }: { reportId: string }) {
   }
   const commandError = commands.approve.error ?? commands.reject.error;
 
+  async function print() {
+    if (!report || !clinical || printing) return;
+    setPrinting(true);
+    try {
+      saveReportPDF(
+        await ops.reports.print(tenantId, report.id, access),
+        report.reference,
+        report.versionNo,
+      );
+    } catch (err) {
+      if (mounted.current)
+        toast.notify({ tone: 'danger', title: problemOf(err).title || t('problems.UNKNOWN') });
+    } finally {
+      if (mounted.current) setPrinting(false);
+    }
+  }
+
   return (
     <>
       <PageHeader
@@ -244,6 +266,17 @@ function ReportReviewContent({ reportId }: { reportId: string }) {
               {t(`health.reports.status.${report.status}`)}
             </Badge>
             {ownPending ? <OwnFileNotice /> : null}
+            {clinical ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={printing}
+                disabled={printing}
+                onClick={() => void print()}
+              >
+                {t('health.reports.print')}
+              </Button>
+            ) : null}
             {canStart ? (
               <Button
                 size="sm"
@@ -321,6 +354,45 @@ function ReportReviewContent({ reportId }: { reportId: string }) {
             <p className="mt-2 break-words text-sm" data-testid="report-summary">
               {report.clinicalSummary || t('review.report.noSummary')}
             </p>
+            {(report.externalReportNumber || report.preparationType || report.specialtyDetails) && (
+              <dl
+                className="mt-3 grid gap-x-4 gap-y-1 text-sm md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]"
+                data-testid="report-specialty-details"
+              >
+                {report.externalReportNumber && (
+                  <>
+                    <dt>{t('health.reports.specialty.externalReportNumber')}</dt>
+                    <dd>{report.externalReportNumber}</dd>
+                  </>
+                )}
+                {report.preparationType && (
+                  <>
+                    <dt>{t('health.reports.specialty.preparationType')}</dt>
+                    <dd>{report.preparationType}</dd>
+                  </>
+                )}
+                {report.specialtyDetails &&
+                  Object.entries(report.specialtyDetails)
+                    .filter(
+                      ([key, value]) =>
+                        key !== 'schemaVersion' && value !== null && value !== undefined,
+                    )
+                    .map(([key, value]) => (
+                      <>
+                        <dt key={`${key}-label`}>{t(`health.reports.specialty.${key}`)}</dt>
+                        <dd key={`${key}-value`}>
+                          {typeof value === 'boolean'
+                            ? t(
+                                value
+                                  ? 'health.reports.specialty.yes'
+                                  : 'health.reports.specialty.no',
+                              )
+                            : String(value)}
+                        </dd>
+                      </>
+                    ))}
+              </dl>
+            )}
             {report.reviewComment ? (
               <p className="text-fg-muted mt-3 text-sm">
                 {t('review.report.comment')}: {report.reviewComment}
@@ -369,7 +441,21 @@ function ReportReviewContent({ reportId }: { reportId: string }) {
         {clinical ? (
           <Card>
             <h2 className="text-base font-semibold">{t('review.report.documents')}</h2>
-            <DocumentsPanel aggregateType="MEDICAL_REPORT" aggregateId={report.id} readOnly />
+            <DocumentsPanel
+              aggregateType="MEDICAL_REPORT"
+              aggregateId={report.id}
+              access={
+                access?.purpose
+                  ? {
+                      purposeCode: access.purpose,
+                      ...(access.reason ? { reasonText: access.reason } : {}),
+                    }
+                  : access?.projection
+                    ? { projection: access.projection }
+                    : undefined
+              }
+              readOnly
+            />
           </Card>
         ) : null}
       </div>

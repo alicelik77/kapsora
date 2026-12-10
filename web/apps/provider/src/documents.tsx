@@ -1,10 +1,11 @@
 import type {
   Document,
+  DocumentAccessOptions,
   DocumentClassification,
   DocumentListQuery,
   DocumentScanStatus,
 } from '@kapsora/api-client';
-import { usePermission, useTenantId } from '@kapsora/auth';
+import { usePermission, useSessionStore, useTenantId } from '@kapsora/auth';
 import { formatDateTime, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
@@ -43,11 +44,20 @@ async function sha256Hex(file: File): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function useLinkedDocuments(aggregateType: string, aggregateId: string) {
+export function useLinkedDocuments(
+  aggregateType: string,
+  aggregateId: string,
+  access?: DocumentAccessOptions,
+) {
   const ops = useOps();
   const tenantId = useTenantId();
   const canRead = usePermission('document.read');
-  const query: DocumentListQuery = { aggregateType, aggregateId, limit: 100 };
+  const query: DocumentListQuery = {
+    aggregateType,
+    aggregateId,
+    limit: 100,
+    ...(access ? { access } : {}),
+  };
   return useQuery({
     queryKey: ['provider', tenantId, 'documents', query],
     queryFn: () => ops.documents.list(tenantId, query),
@@ -62,6 +72,7 @@ export function useLinkedDocuments(aggregateType: string, aggregateId: string) {
 export function useUploadDocument() {
   const ops = useOps();
   const tenantId = useTenantId();
+  const sessionStore = useSessionStore();
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (input: {
@@ -70,6 +81,7 @@ export function useUploadDocument() {
       classification: DocumentClassification;
       aggregateType: string;
       aggregateId: string;
+      requiredPermission?: string;
     }) => {
       const reserved = await ops.documents.createUpload(tenantId, {
         originalFilename: input.file.name,
@@ -81,7 +93,15 @@ export function useUploadDocument() {
       if (target) {
         const put = await fetch(target.url, {
           method: target.method,
-          headers: target.headers as Record<string, string>,
+          credentials: 'same-origin',
+          headers: target.url.startsWith('/api/v1/documents/')
+            ? {
+                ...target.headers,
+                'X-Tenant-ID': tenantId,
+                'X-Kapsora-App': 'provider',
+                'X-CSRF-Token': sessionStore.getState().csrfToken ?? '',
+              }
+            : (target.headers as Record<string, string>),
           body: input.file,
         });
         if (!put.ok) throw new Error(`upload refused by storage: ${put.status}`);
@@ -94,6 +114,7 @@ export function useUploadDocument() {
         aggregateType: input.aggregateType,
         aggregateId: input.aggregateId,
         documentTypeCode: input.documentTypeCode,
+        ...(input.requiredPermission ? { requiredPermission: input.requiredPermission } : {}),
       });
       return completed.data;
     },
@@ -101,11 +122,15 @@ export function useUploadDocument() {
   });
 }
 
-export function useDownloadDocument() {
+export function useDownloadDocument(access?: DocumentAccessOptions) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useMutation({
-    mutationFn: (documentId: string) => ops.documents.download(tenantId, documentId),
+    mutationFn: (documentId: string) =>
+      ops.documents.download(tenantId, documentId, {
+        ...(access?.purposeCode ? { purposeCode: access.purposeCode } : {}),
+        ...(access?.reasonText ? { reasonText: access.reasonText } : {}),
+      }),
   });
 }
 
@@ -130,26 +155,36 @@ export function DocumentsPanel({
   aggregateType,
   aggregateId,
   requiredTypes,
+  additionalTypes,
   readOnly = false,
+  access,
+  uploadClassification = 'PERSONAL',
+  requiredPermission,
 }: {
   aggregateType: string;
   aggregateId: string;
   requiredTypes?: string[] | null | undefined;
+  additionalTypes?: string[] | undefined;
   /** A closed record takes no more documents; the form is absent rather than refused. */
   readOnly?: boolean | undefined;
+  access?: DocumentAccessOptions | undefined;
+  uploadClassification?: DocumentClassification;
+  requiredPermission?: string;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
+  const tenantId = useTenantId();
   const canRead = usePermission('document.read');
   const canUpload = usePermission('document.upload');
   const canLink = usePermission('document.link');
   const canLinkBookingEvidence = usePermission('document.booking_evidence.link');
-  const documents = useLinkedDocuments(aggregateType, aggregateId);
+  const documents = useLinkedDocuments(aggregateType, aggregateId, access);
   const upload = useUploadDocument();
-  const download = useDownloadDocument();
+  const download = useDownloadDocument(access);
   const [file, setFile] = useState<File | null>(null);
   const [typeCode, setTypeCode] = useState('');
-  const [classification, setClassification] = useState<DocumentClassification>('PERSONAL');
+  const [classification, setClassification] =
+    useState<DocumentClassification>(uploadClassification);
 
   if (!canRead) return null;
 
@@ -167,7 +202,7 @@ export function DocumentsPanel({
   // text box under the cursor would be the screen changing its mind mid-gesture. The
   // callout above says what is still outstanding; this offers every type the request
   // deals with, an attached one included, because a corrected invoice is a second invoice.
-  const offeredTypes = requiredTypes ?? [];
+  const offeredTypes = requiredTypes?.length ? [...new Set([...requiredTypes, ...(additionalTypes ?? [])])] : [];
 
   async function submitUpload(event: FormEvent) {
     event.preventDefault();
@@ -182,9 +217,10 @@ export function DocumentsPanel({
       await upload.mutateAsync({
         file,
         documentTypeCode: typeCode.trim(),
-        classification,
+        classification: uploadClassification === 'HEALTH' || typeCode === 'SIGNED_PROVISION' ? 'HEALTH' : classification,
         aggregateType,
         aggregateId,
+        ...(requiredPermission ? { requiredPermission } : {}),
       });
       setFile(null);
       setTypeCode('');
@@ -197,7 +233,26 @@ export function DocumentsPanel({
   async function open(document: Document) {
     try {
       const ticket = await download.mutateAsync(document.id);
-      window.open(ticket.url, '_blank', 'noopener');
+      if (ticket.url.startsWith('/api/v1/documents/')) {
+        const response = await fetch(ticket.url, {
+          credentials: 'same-origin',
+          headers: {
+            'X-Tenant-ID': tenantId,
+            'X-Kapsora-App': 'provider',
+            ...(access?.purposeCode ? { 'X-Access-Purpose': access.purposeCode } : {}),
+            ...(access?.reasonText
+              ? { 'X-Access-Reason': encodeURIComponent(access.reasonText) }
+              : {}),
+          },
+        });
+        if (!response.ok) throw new Error(`download refused: ${response.status}`);
+        const objectUrl = URL.createObjectURL(await response.blob());
+        const link = globalThis.document.createElement('a');
+        link.href = objectUrl;
+        link.download = document.originalFilename;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      } else window.open(ticket.url, '_blank', 'noopener');
     } catch {
       // The alert carries the refusal.
     }
@@ -326,23 +381,26 @@ export function DocumentsPanel({
                 value={typeCode}
                 onChange={(e) => setTypeCode(e.target.value)}
                 placeholder={t('common.none')}
-                options={offeredTypes.map((code) => ({ value: code, label: code }))}
+                options={offeredTypes.map((code) => ({ value: code, label: code === 'SIGNED_PROVISION' ? t('provision.signedDocumentType') : code }))}
               />
             ) : (
-              <Input
+              <div className="flex items-center gap-2"><Input
                 name="documentTypeCode"
                 value={typeCode}
                 onChange={(e) => setTypeCode(e.target.value.toUpperCase())}
                 className="font-mono"
                 autoComplete="off"
                 spellCheck={false}
-              />
+              />{additionalTypes?.includes('SIGNED_PROVISION') ? <Button type="button" size="sm" variant="secondary" onClick={() => setTypeCode('SIGNED_PROVISION')}>
+                {t('provision.signedDocumentType')}
+              </Button> : null}</div>
             )}
           </FormField>
           <FormField label={t('documents.classification')}>
             <Select
               name="classification"
-              value={classification}
+              value={typeCode === 'SIGNED_PROVISION' ? 'HEALTH' : classification}
+              disabled={uploadClassification === 'HEALTH' || typeCode === 'SIGNED_PROVISION'}
               onChange={(e) => setClassification(e.target.value as DocumentClassification)}
               options={CLASSIFICATIONS.map((c) => ({
                 value: c,

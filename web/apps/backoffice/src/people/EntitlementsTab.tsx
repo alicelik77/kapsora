@@ -79,7 +79,7 @@ export function EntitlementsTab({ personId }: { personId: string }) {
   const rows = accounts.data ?? [];
 
   return (
-    <Card>
+    <Card data-tour="entitlement-panel">
       <div className="flex flex-wrap items-end justify-between gap-3">
         {/* The mark sits beside the heading, not inside it: it is not part of the name. */}
         <div className="flex items-baseline gap-1.5">
@@ -106,85 +106,150 @@ export function EntitlementsTab({ personId }: { personId: string }) {
         <div className="text-fg-muted mt-4 flex items-center gap-2 text-sm" aria-busy="true">
           <Spinner /> {t('common.loading')}
         </div>
-      ) : rows.length === 0 ? (
-        <div className="mt-4">
+      ) : accounts.isError ? null : rows.length === 0 ? (
+        <div className="mt-4" data-tour="entitlement-loaded">
           <EmptyState title={t('entitlements.empty')} />
         </div>
       ) : (
         <div className="mt-4 grid gap-3">
-          <Table data-testid="entitlement-table">
-            <THead>
-              <TR>
-                <TH>{t('entitlements.columns.definition')}</TH>
-                <TH>{t('entitlements.columns.period')}</TH>
-                <TH>{t('entitlements.columns.available')}</TH>
-                <TH>
-                  <span className="inline-flex items-center gap-1.5">
-                    {t('entitlements.columns.reserved')}
-                    <HelpHint
-                      title="Bloke"
-                      body="Ön onay ya da rezervasyonla ayrılmış, henüz kullanılmamış miktardır. Kullanılabilir bakiyeden düşülmüştür: işlem gerçekleşince kullanılana geçer, iptal edilirse bakiyeye döner."
-                    />
-                  </span>
-                </TH>
-                <TH>{t('entitlements.columns.consumed')}</TH>
-                <TH>{t('entitlements.columns.status')}</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {rows.map((account) => (
-                <TR key={account.id}>
-                  <TD>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium">{account.definition.name}</span>
-                      <code className="text-fg-muted font-mono text-xs">
-                        {account.definition.code}
-                      </code>
-                      {account.shared ? (
-                        <Badge tone="info" title={t('entitlements.sharedHint')}>
-                          {t('entitlements.shared')}
-                        </Badge>
-                      ) : null}
-                    </div>
-                  </TD>
-                  <TD>
-                    {formatDate(account.benefitPeriodFrom)}
-                    {account.benefitPeriodTo ? ` – ${formatDate(account.benefitPeriodTo)}` : ''}
-                  </TD>
-                  <TD className="font-mono">
-                    {quantity(
-                      account.available,
-                      account.definition.unitType,
-                      account.definition.currencyCode,
-                    )}
-                  </TD>
-                  <TD className="font-mono">
-                    {quantity(account.reserved, account.definition.unitType)}
-                  </TD>
-                  <TD className="font-mono">
-                    {quantity(account.consumed, account.definition.unitType)}
-                  </TD>
-                  <TD>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge
-                        tone={statusTone(account.status === 'OPEN' ? 'ACTIVE' : account.status)}
-                      >
-                        {t(`entitlements.statuses.${account.status}`)}
-                      </Badge>
-                      <Button size="sm" variant="ghost" onClick={() => setLedgerFor(account)}>
-                        {t('entitlements.ledger.title')}
-                      </Button>
-                      {canAdjust ? (
-                        <Button size="sm" variant="ghost" onClick={() => setAdjusting(account)}>
-                          {t('entitlements.adjustments.new')}
-                        </Button>
-                      ) : null}
-                    </div>
-                  </TD>
+          <ul className="grid gap-2 sm:hidden">
+            {rows.map((account, index) => (
+              <li
+                key={account.id}
+                data-tour={index === 0 ? 'entitlement-loaded' : undefined}
+                className="bg-surface-raised border-line rounded-md border p-3 text-sm"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{account.definition.name}</span>
+                  <code className="text-fg-muted font-mono text-xs">{account.definition.code}</code>
+                  {account.shared ? (
+                    <Badge tone="info" title={t('entitlements.sharedHint')}>
+                      {t('entitlements.shared')}
+                    </Badge>
+                  ) : null}
+                </div>
+                <dl className="mt-2 grid grid-cols-2 gap-2">
+                  <div>
+                    <dt className="text-fg-muted">{t('entitlements.columns.available')}</dt>
+                    <dd className="font-mono">
+                      {quantity(
+                        account.available,
+                        account.definition.unitType,
+                        account.definition.currencyCode,
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-fg-muted">{t('entitlements.columns.reserved')}</dt>
+                    <dd className="font-mono">
+                      {quantity(account.reserved, account.definition.unitType)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-fg-muted">{t('entitlements.columns.consumed')}</dt>
+                    <dd className="font-mono">
+                      {quantity(account.consumed, account.definition.unitType)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-fg-muted">{t('entitlements.columns.period')}</dt>
+                    <dd>
+                      {formatDate(account.benefitPeriodFrom)}
+                      {account.benefitPeriodTo ? ` – ${formatDate(account.benefitPeriodTo)}` : ''}
+                    </dd>
+                  </div>
+                </dl>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Badge tone={statusTone(account.status === 'OPEN' ? 'ACTIVE' : account.status)}>
+                    {t(`entitlements.statuses.${account.status}`)}
+                  </Badge>
+                  <Button size="sm" variant="ghost" onClick={() => setLedgerFor(account)}>
+                    {t('entitlements.ledger.title')}
+                  </Button>
+                  {canAdjust ? (
+                    <Button size="sm" variant="ghost" onClick={() => setAdjusting(account)}>
+                      {t('entitlements.adjustments.new')}
+                    </Button>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden sm:block">
+            <Table data-testid="entitlement-table">
+              <THead>
+                <TR>
+                  <TH>{t('entitlements.columns.definition')}</TH>
+                  <TH>{t('entitlements.columns.period')}</TH>
+                  <TH>{t('entitlements.columns.available')}</TH>
+                  <TH>
+                    <span className="inline-flex items-center gap-1.5">
+                      {t('entitlements.columns.reserved')}
+                      <HelpHint
+                        title="Bloke"
+                        body="Ön onay ya da rezervasyonla ayrılmış, henüz kullanılmamış miktardır. Kullanılabilir bakiyeden düşülmüştür: işlem gerçekleşince kullanılana geçer, iptal edilirse bakiyeye döner."
+                      />
+                    </span>
+                  </TH>
+                  <TH>{t('entitlements.columns.consumed')}</TH>
+                  <TH>{t('entitlements.columns.status')}</TH>
                 </TR>
-              ))}
-            </TBody>
-          </Table>
+              </THead>
+              <TBody>
+                {rows.map((account, index) => (
+                  <TR key={account.id} data-tour={index === 0 ? 'entitlement-loaded' : undefined}>
+                    <TD>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{account.definition.name}</span>
+                        <code className="text-fg-muted font-mono text-xs">
+                          {account.definition.code}
+                        </code>
+                        {account.shared ? (
+                          <Badge tone="info" title={t('entitlements.sharedHint')}>
+                            {t('entitlements.shared')}
+                          </Badge>
+                        ) : null}
+                      </div>
+                    </TD>
+                    <TD>
+                      {formatDate(account.benefitPeriodFrom)}
+                      {account.benefitPeriodTo ? ` – ${formatDate(account.benefitPeriodTo)}` : ''}
+                    </TD>
+                    <TD className="font-mono">
+                      {quantity(
+                        account.available,
+                        account.definition.unitType,
+                        account.definition.currencyCode,
+                      )}
+                    </TD>
+                    <TD className="font-mono">
+                      {quantity(account.reserved, account.definition.unitType)}
+                    </TD>
+                    <TD className="font-mono">
+                      {quantity(account.consumed, account.definition.unitType)}
+                    </TD>
+                    <TD>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge
+                          tone={statusTone(account.status === 'OPEN' ? 'ACTIVE' : account.status)}
+                        >
+                          {t(`entitlements.statuses.${account.status}`)}
+                        </Badge>
+                        <Button size="sm" variant="ghost" onClick={() => setLedgerFor(account)}>
+                          {t('entitlements.ledger.title')}
+                        </Button>
+                        {canAdjust ? (
+                          <Button size="sm" variant="ghost" onClick={() => setAdjusting(account)}>
+                            {t('entitlements.adjustments.new')}
+                          </Button>
+                        ) : null}
+                      </div>
+                    </TD>
+                  </TR>
+                ))}
+              </TBody>
+            </Table>
+          </div>
           {rows.some((account) => account.status === 'FROZEN') ? (
             <p role="status" className="text-warning text-sm">
               {t('entitlements.frozen')}

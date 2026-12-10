@@ -104,7 +104,9 @@ it('shows a settings-only reader the management entry without editable controls'
     ],
   });
   const { user } = await fixture('settings.reader', '/admin');
-  expect(await screen.findByRole('heading', { name: 'Yönetim' })).toBeInTheDocument();
+  expect(
+    await within(screen.getByRole('main')).findByRole('heading', { name: 'Yönetim', level: 1 }),
+  ).toBeInTheDocument();
   expect(screen.queryByTestId('admin-users-page')).not.toBeInTheDocument();
   await user.click(within(screen.getByRole('main')).getByRole('link', { name: 'Kurum ayarları' }));
   await screen.findByTestId('tenant-settings-page');

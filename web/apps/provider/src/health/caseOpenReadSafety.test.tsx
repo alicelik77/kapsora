@@ -1,7 +1,7 @@
 import { createMockServer } from '@kapsora/api-client/mocks/node';
 import { initI18n } from '@kapsora/i18n';
 import { createMemoryHistory } from '@tanstack/react-router';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 
@@ -34,6 +34,27 @@ async function mount(path: string, services = createServices({ baseUrl: 'http://
   await user.type(screen.getByLabelText(/^Parola/), 'demo parola 2026 kapsora');
   await user.click(screen.getByRole('button', { name: 'Giriş yap' }));
   return { history, services, user };
+}
+
+async function chooseStandaloneService(user: ReturnType<typeof userEvent.setup>) {
+  const tenant = api.world.tenants.find((t) => t.code === 'DEMO_A')!;
+  const person = api.world.people.find(
+    (p) =>
+      p.tenantId === tenant.id &&
+      p.status === 'ACTIVE' &&
+      api.world.enrollments.filter((e) => e.personId === p.id && e.status === 'ACTIVE').length ===
+        1,
+  )!;
+  const name = [person.firstName, person.middleName, person.lastName].filter(Boolean).join(' ');
+  await user.type(screen.getByLabelText('Ada göre ara'), name.slice(0, 3));
+  await user.click(await screen.findByRole('button', { name }));
+  const service = screen.getByRole('combobox', { name: /^İlgili hizmet/ });
+  await waitFor(() => expect(within(service).getAllByRole('option').length).toBeGreaterThan(1));
+  await user.selectOptions(
+    service,
+    (within(service).getAllByRole('option')[1] as HTMLOptionElement).value,
+  );
+  return person;
 }
 
 it('keeps a failed linked request in linked mode until retry and creates with its source fields', async () => {
@@ -163,6 +184,8 @@ it('requires a settled successful standalone eligibility read even when cached d
     (service.querySelectorAll('option')[1] as HTMLOptionElement).value,
   );
   await screen.findByRole('button', { name: 'Vakayı aç' });
+  const pane = screen.getByTestId('eligibility-pane');
+  expect(pane).toHaveTextContent(/Uygun|İnceleme gerekli/);
   const check = services.ops.eligibility.check.bind(services.ops.eligibility);
   let failing = true;
   vi.spyOn(services.ops.eligibility, 'check').mockImplementation((...args) =>
@@ -173,6 +196,7 @@ it('requires a settled successful standalone eligibility read even when cached d
     await services.queryClient.refetchQueries({ queryKey: ['provider', tenantId, 'eligibility'] });
   });
   await screen.findByRole('alert');
+  expect(pane).not.toHaveTextContent(/Kullanılabilir:|İnceleme gerekli|Uygun değil/);
   expect(screen.queryByRole('button', { name: 'Vakayı aç' })).toBeNull();
   failing = false;
   await user.click(screen.getByRole('button', { name: 'Yeniden dene' }));
@@ -185,4 +209,115 @@ it('requires a settled successful standalone eligibility read even when cached d
     enrollmentId: enrollment.id,
   });
   expect(create.mock.calls[0]?.[1]).not.toHaveProperty('serviceRequestId');
+}, 20_000);
+
+it('shows a review result and zero available quantity while keeping a resolved case openable', async () => {
+  const services = createServices({ baseUrl: 'http://mock.test' });
+  const original = services.ops.eligibility.check.bind(services.ops.eligibility);
+  vi.spyOn(services.ops.eligibility, 'check').mockImplementation(async (...args) => {
+    const result = await original(...args);
+    return {
+      ...result,
+      eligible: false,
+      outcome: 'REVIEW_REQUIRED',
+      explanations: [
+        { code: 'REVIEW_REQUIRED', message: 'Staff review needed', severity: 'WARNING' },
+      ],
+      items: [
+        {
+          index: 0,
+          outcome: 'REVIEW_REQUIRED',
+          entitlementCode: 'CARE',
+          availableQuantity: '0',
+          explanations: [],
+        },
+      ],
+    };
+  });
+  const { user } = await mount('/cases/new', services);
+  await chooseStandaloneService(user);
+  const pane = screen.getByTestId('eligibility-pane');
+  await waitFor(() => expect(pane).toHaveTextContent('Staff review needed'));
+  expect(pane).toHaveTextContent('İnceleme gerekli');
+  expect(pane).toHaveTextContent('Kullanılabilir: 0');
+  expect(screen.getByRole('button', { name: 'Vakayı aç' })).toBeInTheDocument();
+}, 20_000);
+
+it('keeps the ambiguous discovery verdict visible and clears its plan choice on date change', async () => {
+  const services = createServices({ baseUrl: 'http://mock.test' });
+  const original = services.ops.eligibility.check.bind(services.ops.eligibility);
+  const choices = [
+    {
+      enrollmentId: '11111111-1111-4111-8111-111111111111',
+      planCode: 'A',
+      planName: 'Plan A',
+      validFrom: '2026-01-01',
+    },
+    {
+      enrollmentId: '22222222-2222-4222-8222-222222222222',
+      planCode: 'B',
+      planName: 'Plan B',
+      validFrom: '2026-01-01',
+    },
+  ];
+  vi.spyOn(services.ops.eligibility, 'check').mockImplementation(async (...args) => {
+    const result = await original(...args);
+    return args[1].enrollmentId
+      ? {
+          ...result,
+          enrollmentId: args[1].enrollmentId,
+          eligible: true,
+          outcome: 'ELIGIBLE',
+          explanations: [],
+        }
+      : {
+          ...result,
+          enrollmentId: null,
+          eligible: false,
+          outcome: 'REVIEW_REQUIRED',
+          enrollmentCandidates: choices,
+          explanations: [
+            { code: 'ENROLLMENT_MULTIPLE', message: 'Choose a plan', severity: 'WARNING' },
+          ],
+        };
+  });
+  const { user } = await mount('/cases/new', services);
+  await chooseStandaloneService(user);
+  const pane = screen.getByTestId('eligibility-pane');
+  await waitFor(() => expect(pane).toHaveTextContent('Choose a plan'));
+  expect(pane).toHaveTextContent('İnceleme gerekli');
+  expect(screen.queryByRole('button', { name: 'Vakayı aç' })).toBeNull();
+  const plans = screen.getByRole('combobox', { name: /^Plan kaydı/ });
+  await user.selectOptions(plans, choices[0]!.enrollmentId);
+  await screen.findByRole('button', { name: 'Vakayı aç' });
+  const date = screen.getByLabelText(/^Açılış tarihi/);
+  const changedDate =
+    (date as HTMLInputElement).value === '2026-10-14' ? '2026-10-15' : '2026-10-14';
+  fireEvent.change(date, { target: { value: changedDate } });
+  await waitFor(() =>
+    expect(screen.getByRole('combobox', { name: /^Plan kaydı/ })).toHaveValue(''),
+  );
+  expect(screen.queryByRole('button', { name: 'Vakayı aç' })).toBeNull();
+  await waitFor(() => expect(pane).toHaveTextContent('Choose a plan'));
+}, 20_000);
+
+it('reports a service catalog failure and retries before a service can be selected', async () => {
+  const services = createServices({ baseUrl: 'http://mock.test' });
+  const original = services.ops.catalog.listDefinitions.bind(services.ops.catalog);
+  let failing = true;
+  vi.spyOn(services.ops.catalog, 'listDefinitions').mockImplementation((...args) =>
+    failing ? Promise.reject(new Error('catalog unavailable')) : original(...args),
+  );
+  const { user } = await mount('/cases/new', services);
+  const tenant = api.world.tenants.find((t) => t.code === 'DEMO_A')!;
+  const person = api.world.people.find((p) => p.tenantId === tenant.id && p.status === 'ACTIVE')!;
+  const name = [person.firstName, person.middleName, person.lastName].filter(Boolean).join(' ');
+  await user.type(screen.getByLabelText('Ada göre ara'), name.slice(0, 3));
+  await user.click(await screen.findByRole('button', { name }));
+  await screen.findByRole('alert');
+  expect(screen.queryByRole('button', { name: 'Vakayı aç' })).toBeNull();
+  failing = false;
+  await user.click(screen.getByRole('button', { name: 'Yeniden dene' }));
+  const service = screen.getByRole('combobox', { name: /^İlgili hizmet/ });
+  await waitFor(() => expect(within(service).getAllByRole('option').length).toBeGreaterThan(1));
 }, 20_000);

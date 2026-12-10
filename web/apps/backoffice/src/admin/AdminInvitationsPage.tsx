@@ -173,6 +173,12 @@ export function AdminInvitationsPage() {
         ← {t('adminInvitations.back')}
       </Link>
       <PageHeader title={t('adminInvitations.title')} description={t('adminInvitations.intro')} />
+      <Link
+        to="/admin/member-invitations"
+        className="text-primary mb-4 inline-block text-sm font-medium underline"
+      >
+        Member invitations and review queue →
+      </Link>
       {canManage && (
         <Card className="mb-6 max-w-2xl">
           <h2 className="text-lg font-semibold">{t('adminInvitations.createTitle')}</h2>

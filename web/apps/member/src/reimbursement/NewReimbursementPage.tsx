@@ -188,6 +188,7 @@ export function NewReimbursementPage() {
     lines.push({
       label: t('billing.member.receipt'),
       value: scan ? t(`documents.scan.${scan}`) : '…',
+      tour: 'receipt-scan',
     });
   }
 
@@ -198,7 +199,7 @@ export function NewReimbursementPage() {
     <div
       className={wide ? 'grid grid-cols-[1fr_22rem] items-start gap-6 p-6' : 'grid gap-4 p-4 pb-4'}
     >
-      <div className={wide ? 'grid gap-4' : 'grid gap-4 pb-64'}>
+      <div className="grid gap-4">
         <Link
           to="/reimbursements"
           className="text-primary text-sm underline-offset-4 hover:underline"
@@ -248,6 +249,7 @@ export function NewReimbursementPage() {
               ) : (
                 <Select
                   name="serviceDefinitionId"
+                  data-tour="reimbursement-service"
                   value={serviceDefinitionId}
                   onChange={(e) => setService(e.target.value)}
                   options={(definitions.data?.items ?? []).map((d) => ({
@@ -267,6 +269,7 @@ export function NewReimbursementPage() {
               <Input
                 type="date"
                 name="serviceDate"
+                data-tour="reimbursement-date"
                 value={serviceDate}
                 max={new Date().toISOString().slice(0, 10)}
                 onChange={(e) => setDate(e.target.value)}
@@ -281,6 +284,7 @@ export function NewReimbursementPage() {
             >
               <Select
                 name="providerOrganizationId"
+                data-tour="reimbursement-provider"
                 value={providerOrganizationId}
                 onChange={(e) => setProvider(e.target.value)}
                 options={(providers.data?.items ?? []).map((p) => ({
@@ -298,6 +302,7 @@ export function NewReimbursementPage() {
             >
               <Input
                 name="amount"
+                data-tour="reimbursement-amount"
                 inputMode="decimal"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
@@ -319,6 +324,7 @@ export function NewReimbursementPage() {
                   amount.trim() === ''
                 }
                 data-testid="create-request"
+                data-tour="create-request"
               >
                 {t('common.continue')}
               </Button>
@@ -340,8 +346,17 @@ export function NewReimbursementPage() {
                   onChange={(e) => onFile(e.target.files?.[0] ?? null)}
                   disabled={upload.isPending}
                   data-testid="receipt-file"
-                  className="text-sm"
+                  className="sr-only"
                 />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  data-tour="receipt-upload"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={upload.isPending}
+                >
+                  {t('documents.choose')}
+                </Button>
                 {upload.isPending ? (
                   <p className="text-fg-muted flex items-center gap-2 text-sm" aria-busy="true">
                     <Spinner /> {t('documents.uploading')}
@@ -360,7 +375,9 @@ export function NewReimbursementPage() {
                     <Spinner /> {t('billing.member.receiptScanning')}
                   </>
                 ) : scan === 'CLEAN' ? (
-                  <Badge tone="success">{t('billing.member.receiptClean')}</Badge>
+                  <Badge tone="success" data-tour="receipt-clean">
+                    {t('billing.member.receiptClean')}
+                  </Badge>
                 ) : scan ? (
                   <>
                     <Badge tone="danger">{t(`documents.scan.${scan}`)}</Badge>
@@ -382,6 +399,7 @@ export function NewReimbursementPage() {
                   onClick={submitServiceRequest}
                   loading={submitRequestGate.isPending}
                   data-testid="submit-request"
+                  data-tour="submit-request"
                 >
                   {t('billing.member.gateCheck')}
                 </Button>
@@ -391,6 +409,7 @@ export function NewReimbursementPage() {
               <div
                 role="status"
                 data-testid="request-gate-status"
+                data-tour="request-gate-status"
                 className="mt-3 grid gap-2 text-sm"
               >
                 <p>{t(`requests.status.${gateStatus}`)}</p>
@@ -427,6 +446,7 @@ export function NewReimbursementPage() {
               >
                 <Input
                   name="bankAccount"
+                  data-tour="reimbursement-account"
                   autoComplete="off"
                   value={account}
                   onChange={(e) => setAccount(e.target.value)}
@@ -442,6 +462,7 @@ export function NewReimbursementPage() {
                 loading={createReimbursement.isPending}
                 disabled={normalizeAccount(account).length < 15 || !enrollmentId}
                 data-testid="create-reimbursement"
+                data-tour="create-reimbursement"
               >
                 {t('billing.member.create')}
               </Button>
@@ -459,8 +480,7 @@ export function NewReimbursementPage() {
             : undefined
         }
         arrivalKey={`${lines.length}`}
-        pinned={!wide}
-        {...(wide ? { className: 'sticky top-4' } : {})}
+        {...(wide ? { className: 'sticky top-24 self-start' } : {})}
       />
     </div>
   );

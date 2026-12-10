@@ -36,6 +36,7 @@ export interface SessionActions {
   switchTenant(tenantId: string): Promise<TenantContext>;
   /** Re-enters the password for a sensitive action and refreshes the session. */
   stepUp(password: string): Promise<void>;
+  changePassword(currentPassword: string, newPassword: string): Promise<SessionState>;
   /** Drops to anonymous without calling the server (e.g. after a 401 elsewhere). */
   invalidate(): void;
   /**
@@ -75,6 +76,9 @@ function stepUpContext(state: SessionState): string {
     state.activeTenant?.canManageTenantRoles,
     state.activeTenant?.canReadTenantSettings,
     state.activeTenant?.canManageTenantSettings,
+    state.activeTenant?.canReadHealthFinancePolicy,
+    state.activeTenant?.canDraftHealthFinancePolicy,
+    state.activeTenant?.canPublishHealthFinancePolicy,
     state.activeTenant?.permissions,
     state.activeTenant?.scopes,
   ]);
@@ -185,6 +189,16 @@ export function createSessionStore(ops: Operations): SessionStore {
       } finally {
         store.setState({ ...initial, status: 'anonymous' });
       }
+    },
+    async changePassword(currentPassword, newPassword) {
+      const before = store.getState();
+      if (before.status !== 'authenticated' || !before.session) {
+        throw new Error('Session ended before password change');
+      }
+      await ops.session.changePassword(currentPassword, newPassword);
+      // Server keeps this session and revokes the other sessions. Read back the
+      // must-change flag and fresh CSRF rather than changing local state by guess.
+      return actions.refresh();
     },
     async stepUp(password) {
       const before = store.getState();

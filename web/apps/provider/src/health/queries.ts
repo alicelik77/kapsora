@@ -1,5 +1,6 @@
 import type {
   CodeValue,
+  AccessContext,
   CreateEncounter,
   EndEncounter,
   CreateHealthCase,
@@ -26,6 +27,21 @@ import { useOps } from '../services';
  */
 
 const ICD10 = 'ICD10';
+
+export function useReportDetailSchemas(reportType: string, reportSubtype: string) {
+  const ops = useOps();
+  const tenantId = useTenantId();
+  return useQuery({
+    queryKey: ['provider', tenantId, 'report-detail-schemas', reportType, reportSubtype],
+    queryFn: () =>
+      ops.reportDetailSchemas.list(tenantId, {
+        reportType,
+        ...(reportSubtype ? { reportSubtype } : {}),
+      }),
+    enabled: reportType !== '',
+    retry: false,
+  });
+}
 
 export function useCases(status: string) {
   const ops = useOps();
@@ -177,12 +193,13 @@ export function useReportsOfCase(caseId: string) {
   });
 }
 
-export function useReport(reportId: string) {
+export function useReport(reportId: string, access?: AccessContext) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
-    queryKey: ['provider', tenantId, 'report', reportId],
-    queryFn: () => ops.reports.get(tenantId, reportId),
+    queryKey: ['provider', tenantId, 'report', reportId, access],
+    queryFn: () => ops.reports.get(tenantId, reportId, access),
+    retry: false,
   });
 }
 
@@ -261,21 +278,26 @@ export function useStaysOfCase(caseId: string) {
   });
 }
 
-export function useStay(stayId: string) {
+export function useStay(stayId: string, access?: AccessContext) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
-    queryKey: ['provider', tenantId, 'stay', stayId],
-    queryFn: () => ops.stays.get(tenantId, stayId),
+    queryKey: access
+      ? ['provider', tenantId, 'stay', stayId, access]
+      : ['provider', tenantId, 'stay', stayId],
+    queryFn: () => ops.stays.get(tenantId, stayId, access),
+    retry: false,
   });
 }
 
-export function useReconciliation(stayId: string, discharged: boolean) {
+export function useReconciliation(stayId: string, discharged: boolean, access?: AccessContext) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
-    queryKey: ['provider', tenantId, 'stay', stayId, 'reconciliation'],
-    queryFn: () => ops.stays.reconciliation(tenantId, stayId),
+    queryKey: access
+      ? ['provider', tenantId, 'stay', stayId, 'reconciliation', access]
+      : ['provider', tenantId, 'stay', stayId, 'reconciliation'],
+    queryFn: () => ops.stays.reconciliation(tenantId, stayId, access),
     enabled: discharged,
   });
 }
@@ -302,7 +324,7 @@ export function useAdmit() {
   });
 }
 
-export function useStayCommands(stayId: string) {
+export function useStayCommands(stayId: string, access?: AccessContext) {
   const ops = useOps();
   const tenantId = useTenantId();
   const invalidate = useInvalidateStays();
@@ -310,24 +332,45 @@ export function useStayCommands(stayId: string) {
   return {
     extend: useMutation({
       mutationFn: (input: { rowVersion: number; body: ExtendInpatientStay }) =>
-        ops.stays.extend(tenantId, stayId, etagOf(input.rowVersion), input.body),
+        ops.stays.extend(tenantId, stayId, etagOf(input.rowVersion), input.body, undefined, access),
       onSuccess: done,
     }),
     putSegments: useMutation({
       mutationFn: (input: { rowVersion: number; body: PutStaySegments }) =>
-        ops.stays.putSegments(tenantId, stayId, etagOf(input.rowVersion), input.body),
+        ops.stays.putSegments(
+          tenantId,
+          stayId,
+          etagOf(input.rowVersion),
+          input.body,
+          undefined,
+          access,
+        ),
       onSuccess: done,
     }),
     discharge: useMutation({
       mutationFn: (input: { rowVersion: number; body: DischargeInpatientStay }) =>
-        ops.stays.discharge(tenantId, stayId, etagOf(input.rowVersion), input.body),
+        ops.stays.discharge(
+          tenantId,
+          stayId,
+          etagOf(input.rowVersion),
+          input.body,
+          undefined,
+          access,
+        ),
       onSuccess: done,
     }),
     cancel: useMutation({
       mutationFn: (input: { rowVersion: number; reasonCode: string }) =>
-        ops.stays.cancel(tenantId, stayId, etagOf(input.rowVersion), {
-          reasonCode: input.reasonCode,
-        }),
+        ops.stays.cancel(
+          tenantId,
+          stayId,
+          etagOf(input.rowVersion),
+          {
+            reasonCode: input.reasonCode,
+          },
+          undefined,
+          access,
+        ),
       onSuccess: done,
     }),
   };

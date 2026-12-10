@@ -16,6 +16,15 @@ export type ReassignWorkItem = components['schemas']['ReassignWorkItem'];
 export type ReleaseWorkItem = components['schemas']['ReleaseWorkItem'];
 export type CompleteWorkItem = components['schemas']['CompleteWorkItem'];
 export type AddWorkItemComment = components['schemas']['AddWorkItemComment'];
+export interface RecoverWorkItem {
+  assigneeActorId: string;
+  reasonCode: string;
+  reasonText?: string;
+}
+export interface AcknowledgeReconciliationWorkItem {
+  reasonCode: string;
+  reasonText: string;
+}
 
 export interface WorkItemListQuery {
   cursor?: string;
@@ -164,6 +173,38 @@ export function workflowOperations(client: KapsoraClient) {
     ): Promise<Versioned<WorkItem>> {
       const r = await unwrap(
         client.POST('/api/v1/work-items/{workItemId}/reassign', {
+          params: { header: command(tenantId, etag, idempotencyKey), path: { workItemId } },
+          body,
+        }),
+      );
+      return versioned(r.data, r.response);
+    },
+
+    async recoverItem(
+      tenantId: string,
+      workItemId: string,
+      etag: string,
+      body: RecoverWorkItem,
+      idempotencyKey: string = randomId(),
+    ): Promise<Versioned<WorkItem>> {
+      const r = await unwrap(
+        client.POST('/api/v1/work-items/{workItemId}/recover', {
+          params: { header: command(tenantId, etag, idempotencyKey), path: { workItemId } },
+          body,
+        }),
+      );
+      return versioned(r.data, r.response);
+    },
+
+    async acknowledgeReconciliationItem(
+      tenantId: string,
+      workItemId: string,
+      etag: string,
+      body: AcknowledgeReconciliationWorkItem,
+      idempotencyKey: string = randomId(),
+    ): Promise<Versioned<WorkItem>> {
+      const r = await unwrap(
+        client.POST('/api/v1/work-items/{workItemId}/acknowledge-reconciliation', {
           params: { header: command(tenantId, etag, idempotencyKey), path: { workItemId } },
           body,
         }),

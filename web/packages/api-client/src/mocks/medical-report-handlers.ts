@@ -35,16 +35,18 @@ import {
   encodeCursor,
   etagOf,
   guardTenant,
-  organizationScope,
+  appOfGrant,
   parseIfMatch,
   parseLimit,
   pathParam,
+  personScope,
   problem,
   readJson,
   requireIdempotencyKey,
   validationFailed,
   wait,
   withinScope,
+  withinPeriod,
   type FieldError,
   type Schemas,
   ownFile,
@@ -58,10 +60,87 @@ import {
   type AccessRequest,
   type Projection,
 } from './health-handlers';
+import { reportDisclosure } from './report-document-authority';
 
 const PERMISSION_CASE_READ = 'health.case.read';
 const PERMISSION_REPORT_MANAGE = 'health.medical_report.manage';
 const PERMISSION_REPORT_REVIEW = 'health.medical_report.review';
+const PERMISSION_CLINICAL_READ = 'health.clinical.read';
+const PERMISSION_SENSITIVE_READ = 'health.sensitive.read';
+type ReportPermission =
+  | typeof PERMISSION_CASE_READ
+  | typeof PERMISSION_REPORT_MANAGE
+  | typeof PERMISSION_REPORT_REVIEW
+  | typeof PERMISSION_CLINICAL_READ
+  | typeof PERMISSION_SENSITIVE_READ;
+const GRANT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
+/** Only the grant for this operation can authorize its provider. */
+function reportPermissionScope(
+  api: MockApi,
+  session: MockSession,
+  tenantId: string,
+  permission: ReportPermission,
+): string[] | null {
+  const tenant = api.world.tenants.find((row) => row.id === tenantId);
+  if (!tenant) return [];
+  const now = new Date().toISOString();
+  const organizations = new Set<string>();
+  for (const grant of session.account.memberships) {
+    if (
+      grant.tenantCode !== tenant.code ||
+      grant.membershipOnly ||
+      grant.validityEmpty ||
+      !withinPeriod(now, grant.validFrom ?? null, grant.validTo ?? null) ||
+      (session.app !== null && appOfGrant(grant.scopes) !== session.app) ||
+      !grant.permissions.includes(permission)
+    )
+      continue;
+    if (!grant.scopes?.length) return null;
+    if (grant.scopes.some((scope) => scope.type === 'TENANT') && grant.scopes.length !== 1)
+      continue;
+    for (const scope of grant.scopes) {
+      if (scope.type === 'TENANT' && scope.id === null) return null;
+      if (
+        scope.type === 'ORGANIZATION' &&
+        scope.id !== null &&
+        GRANT_UUID.test(scope.id) &&
+        scope.id.toLowerCase() !== NIL_UUID
+      )
+        organizations.add(scope.id);
+    }
+  }
+  return [...organizations];
+}
+
+/** Clinical PERSON grants bind to the report's person, never its provider. */
+function reportClinicalAllowed(
+  api: MockApi,
+  session: MockSession,
+  tenantId: string,
+  permission: typeof PERMISSION_CLINICAL_READ | typeof PERMISSION_SENSITIVE_READ,
+  providerId: string | null,
+  personId: string,
+): boolean {
+  if (withinScope(reportPermissionScope(api, session, tenantId, permission), providerId))
+    return true;
+  const tenant = api.world.tenants.find((row) => row.id === tenantId);
+  if (!tenant) return false;
+  if (personScope(api, session, tenantId) !== personId) return false;
+  const now = new Date().toISOString();
+  return session.account.memberships.some(
+    (grant) =>
+      grant.tenantCode === tenant.code &&
+      !grant.membershipOnly &&
+      !grant.validityEmpty &&
+      withinPeriod(now, grant.validFrom ?? null, grant.validTo ?? null) &&
+      (session.app === null || appOfGrant(grant.scopes) === session.app) &&
+      grant.permissions.includes(permission) &&
+      !grant.scopes?.some((scope) => scope.type === 'TENANT') &&
+      grant.scopes?.some((scope) => scope.type === 'PERSON' && scope.id === personId),
+  );
+}
 
 /** health.medical_report.status, as migration 000032 writes it. */
 const REPORT_STATUSES = new Set<string>([
@@ -139,7 +218,37 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
     tenantId: string,
     row: StoredMedicalReport,
     req: AccessRequest,
-  ) => decideProjection(api, session, tenantId, sensitivityOf(row), req);
+  ) => {
+    const provider = row.issuingProviderOrganizationId;
+    const clinical = reportClinicalAllowed(
+      api,
+      session,
+      tenantId,
+      PERMISSION_CLINICAL_READ,
+      provider,
+      row.personId,
+    );
+    const sensitivity = sensitivityOf(row);
+    const sensitive = reportClinicalAllowed(
+      api,
+      session,
+      tenantId,
+      PERMISSION_SENSITIVE_READ,
+      provider,
+      row.personId,
+    );
+    if (sensitivity === 'SENSITIVE' && clinical && !sensitive && !req.financialOnly) {
+      return { projection: 'FINANCIAL' as const, refusedSensitive: true, purposeMissing: false };
+    }
+    const decision = decideProjection(
+      api,
+      session,
+      tenantId,
+      sensitivity,
+      clinical ? req : { ...req, financialOnly: true },
+    );
+    return decision;
+  };
 
   const servicesOf = (reportId: string): StoredMedicalReportService[] =>
     world()
@@ -153,14 +262,19 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
     world().serviceDefinitions.find((d) => d.id === serviceDefinitionId)?.name ?? '';
 
   /** The report's attachments, joined with what the object store knows about each file. */
-  const documentsOf = (reportId: string): Schemas['MedicalReportDocument'][] =>
+  const documentsOf = (
+    reportId: string,
+    session: MockSession,
+    tenantId: string,
+    req: AccessRequest,
+  ): Schemas['MedicalReportDocument'][] =>
     world()
       .documentLinks.filter(
         (link) => link.aggregateType === 'MEDICAL_REPORT' && link.aggregateId === reportId,
       )
       .flatMap((link) => {
         const doc = world().documents.find((d) => d.id === link.documentId);
-        if (!doc) return [];
+        if (!doc || reportDisclosure(api, session, tenantId, doc, req) !== 'allowed') return [];
         return [
           {
             id: link.id,
@@ -185,6 +299,9 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
   const projectReport = (
     row: StoredMedicalReport,
     projection: Projection,
+    session: MockSession,
+    tenantId: string,
+    req: AccessRequest,
   ): Schemas['MedicalReport'] => {
     const clinical = projection === 'CLINICAL';
     return {
@@ -231,7 +348,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
         ...(clinical ? { notes: line.notes } : {}),
       })),
       // Empty rather than shortened: a count of documents is a fact about the patient too.
-      documents: clinical ? documentsOf(row.id) : [],
+      documents: clinical ? documentsOf(row.id, session, tenantId, req) : [],
       createdAt: row.createdAt,
       rowVersion: row.rowVersion,
     };
@@ -262,8 +379,13 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
     });
   };
 
-  const visible = (session: MockSession, tenantId: string, row: StoredMedicalReport): boolean => {
-    const scope = organizationScope(api, session, tenantId);
+  const visible = (
+    session: MockSession,
+    tenantId: string,
+    row: StoredMedicalReport,
+    permission: ReportPermission,
+  ): boolean => {
+    const scope = reportPermissionScope(api, session, tenantId, permission);
     return scope === null ? true : withinScope(scope, row.issuingProviderOrganizationId);
   };
 
@@ -271,10 +393,11 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
     session: MockSession,
     tenantId: string,
     id: string,
+    permission: ReportPermission,
   ): StoredMedicalReport | undefined => {
     const row = world().medicalReports.find((r) => r.id === id && r.tenantId === tenantId);
     if (!row) return undefined;
-    return visible(session, tenantId, row) ? row : undefined;
+    return visible(session, tenantId, row, permission) ? row : undefined;
   };
 
   /** The header a create or a patch sends, validated the way the Go domain validates it. */
@@ -404,8 +527,9 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
     tenantId: string,
     id: string,
     command: string | null,
+    permission: typeof PERMISSION_REPORT_MANAGE | typeof PERMISSION_REPORT_REVIEW,
   ): { row: StoredMedicalReport; to: Schemas['MedicalReportStatus'] } | { error: Response } => {
-    const row = findReport(session, tenantId, id);
+    const row = findReport(session, tenantId, id, permission);
     if (!row) return { error: reportNotFound(api) };
     const expected = parseIfMatch(request.headers.get('If-Match'));
     if (expected === null || expected < 1) {
@@ -452,11 +576,174 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
           financialOnly: false,
           projectionInvalid: false,
         }).projection,
+        session,
+        tenantId,
+        { purposeCode: '', reasonText: '', financialOnly: false, projectionInvalid: false },
       ),
       { status, headers: { ...NO_STORE, ETag: etagOf(row.rowVersion) } },
     );
 
   return [
+    http.get(`${ANY}/api/v1/medical-report-requirements`, async ({ request }) => {
+      await wait(api);
+      const g = guardTenant(api, request, 'program.manage', false);
+      if ('error' in g) return g.error;
+      const url = new URL(request.url);
+      return HttpResponse.json(
+        {
+          items: world()
+            .medicalReportRequirements.filter(
+              (row) =>
+                row.status === 'ACTIVE' || url.searchParams.get('includeInactive') === 'true',
+            )
+            .filter(
+              (row) =>
+                !url.searchParams.get('programId') ||
+                row.programId === url.searchParams.get('programId'),
+            )
+            .filter(
+              (row) =>
+                !url.searchParams.get('serviceDefinitionId') ||
+                row.serviceDefinitionId === url.searchParams.get('serviceDefinitionId'),
+            ),
+        },
+        { headers: NO_STORE },
+      );
+    }),
+    http.post(`${ANY}/api/v1/medical-report-requirements`, async ({ request }) => {
+      await wait(api);
+      const g = guardTenant(api, request, 'program.manage', true);
+      if ('error' in g) return g.error;
+      const body = await readJson<Schemas['CreateMedicalReportRequirement']>(request);
+      if (!body)
+        return validationFailed(api, [
+          { field: 'body', code: 'REQUIRED', message: 'Gövde gerekli' },
+        ]);
+      const now = new Date().toISOString();
+      const row: Schemas['MedicalReportRequirement'] = {
+        programId: body.programId!,
+        serviceDefinitionId: body.serviceDefinitionId!,
+        schemaVersion: body.schemaVersion!,
+        required: body.required!,
+        reportType: body.reportType!,
+        effectiveFrom: body.effectiveFrom!,
+        sourceRef: body.sourceRef!,
+        ...(body.reportSubtype !== undefined ? { reportSubtype: body.reportSubtype } : {}),
+        ...(body.effectiveTo !== undefined ? { effectiveTo: body.effectiveTo } : {}),
+        ...(body.supersedesRequirementId !== undefined
+          ? { supersedesRequirementId: body.supersedesRequirementId }
+          : {}),
+        id: world().nextId(),
+        status: 'DRAFT',
+        createdAt: now,
+        activatedAt: null,
+        rowVersion: 1,
+      };
+      world().medicalReportRequirements.push(row);
+      return HttpResponse.json(row, { status: 201, headers: { ...NO_STORE, ETag: etagOf(1) } });
+    }),
+    http.post(
+      `${ANY}/api/v1/medical-report-requirements/:id/activate`,
+      async ({ request, params }) => {
+        await wait(api);
+        const g = guardTenant(api, request, 'program.manage', true);
+        if ('error' in g) return g.error;
+        const row = world().medicalReportRequirements.find((item) => item.id === params.id);
+        if (
+          !row ||
+          row.status !== 'DRAFT' ||
+          request.headers.get('If-Match') !== etagOf(row.rowVersion)
+        )
+          return problem(api, 412, 'ETAG_MISMATCH', 'Gereklilik değişti');
+        row.status = 'ACTIVE';
+        row.activatedAt = new Date().toISOString();
+        row.rowVersion++;
+        return HttpResponse.json(row, { headers: { ...NO_STORE, ETag: etagOf(row.rowVersion) } });
+      },
+    ),
+    http.get(`${ANY}/api/v1/medical-report-detail-schemas`, async ({ request }) => {
+      await wait(api);
+      const manage = guardTenant(api, request, PERMISSION_REPORT_MANAGE, false);
+      if (!('error' in manage)) return HttpResponse.json({ items: [] }, { headers: NO_STORE });
+      const review = guardTenant(api, request, PERMISSION_REPORT_REVIEW, false);
+      if (!('error' in review)) return HttpResponse.json({ items: [] }, { headers: NO_STORE });
+      return manage.error;
+    }),
+    http.get(`${ANY}/api/v1/medical-reports/creators`, async ({ request }) => {
+      await wait(api);
+      const g = guardTenant(api, request, PERMISSION_CASE_READ, false);
+      if ('error' in g) return g.error;
+      const ids = new Set(
+        world()
+          .medicalReports.filter(
+            (r) =>
+              r.tenantId === g.tenantId && visible(g.session, g.tenantId, r, PERMISSION_CASE_READ),
+          )
+          .map((r) => r.createdBy)
+          .filter((id): id is string => !!id),
+      );
+      return HttpResponse.json(
+        {
+          items: world()
+            .accounts.filter((account) => ids.has(account.actorId))
+            .map((account) => ({ id: account.actorId, displayName: account.displayName }))
+            .sort((a, b) => a.displayName.localeCompare(b.displayName)),
+        },
+        { headers: NO_STORE },
+      );
+    }),
+    http.get(`${ANY}/api/v1/medical-reports/candidates`, async ({ request }) => {
+      await wait(api);
+      const g = guardTenant(api, request, PERMISSION_CASE_READ, false);
+      if ('error' in g) return g.error;
+      const req = accessRequest(request);
+      const badAccess = accessHeaderProblem(api, req);
+      if (badAccess) return badAccess;
+      if (req.financialOnly) return problem(api, 403, 'PERMISSION_DENIED', 'Klinik erişim gerekli');
+      const q = new URL(request.url).searchParams;
+      const requirement = world().medicalReportRequirements.find(
+        (row) =>
+          row.status === 'ACTIVE' &&
+          row.required &&
+          row.programId === q.get('programId') &&
+          row.serviceDefinitionId === q.get('serviceDefinitionId') &&
+          row.effectiveFrom <= (q.get('serviceDate') ?? '') &&
+          (!row.effectiveTo || row.effectiveTo >= (q.get('serviceDate') ?? '')),
+      );
+      if (!requirement) return HttpResponse.json({ items: [] }, { headers: NO_STORE });
+      const items: Schemas['RequiredMedicalReportCandidate'][] = [];
+      for (const row of world().medicalReports) {
+        if (
+          row.tenantId !== g.tenantId ||
+          !visible(g.session, g.tenantId, row, PERMISSION_CASE_READ) ||
+          row.status !== 'APPROVED' ||
+          row.personId !== q.get('personId') ||
+          row.caseId !== q.get('caseId') ||
+          row.issuingProviderOrganizationId !== q.get('providerOrganizationId') ||
+          row.reportType !== requirement.reportType ||
+          (requirement.reportSubtype && row.reportSubtype !== requirement.reportSubtype) ||
+          row.validFrom > (q.get('serviceDate') ?? '') ||
+          row.validTo < (q.get('serviceDate') ?? '') ||
+          !world().medicalReportServices.some(
+            (line) =>
+              line.reportId === row.id && line.serviceDefinitionId === q.get('serviceDefinitionId'),
+          )
+        )
+          continue;
+        const d = decide(g.session, g.tenantId, row, req);
+        if (d.purposeMissing) return accessPurposeRequired(api);
+        if (d.projection !== 'CLINICAL') continue;
+        recordAccess(g.session, g.tenantId, row, 'SEARCH', req, 'SUCCESS');
+        items.push({
+          id: row.id,
+          reference: row.reference,
+          versionNo: row.versionNo,
+          validFrom: row.validFrom,
+          validTo: row.validTo,
+        });
+      }
+      return HttpResponse.json({ items }, { headers: NO_STORE });
+    }),
     http.get(`${ANY}/api/v1/medical-reports`, async ({ request }) => {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_CASE_READ, false);
@@ -484,22 +771,48 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
       const caseId = url.searchParams.get('caseId');
       const rootReportId = url.searchParams.get('rootReportId');
       const providerOrganizationId = url.searchParams.get('providerOrganizationId');
-      const reportType = url.searchParams.get('reportType');
+      // An empty filter is an ordinary list. A nonempty clinical type may select only
+      // reports whose type this request is already allowed to receive in its body.
+      const reportType = (url.searchParams.get('reportType') ?? '').trim();
       const validOn = url.searchParams.get('validOn');
+      const createdFrom = url.searchParams.get('createdFrom');
+      const createdTo = url.searchParams.get('createdTo');
+      const creatorId = url.searchParams.get('creatorId');
+      if (createdFrom && createdTo && createdFrom > createdTo)
+        return validationFailed(api, [
+          { field: 'createdTo', code: 'RANGE', message: 'bitiş başlangıçtan önce olamaz' },
+        ]);
 
       const rows = world()
         .medicalReports.filter(
           (r) =>
             r.tenantId === g.tenantId &&
-            visible(g.session, g.tenantId, r) &&
+            visible(g.session, g.tenantId, r, PERMISSION_CASE_READ) &&
             (personId === null || r.personId === personId) &&
             (caseId === null || r.caseId === caseId) &&
             (rootReportId === null || r.rootReportId === rootReportId) &&
             (providerOrganizationId === null ||
               r.issuingProviderOrganizationId === providerOrganizationId) &&
             (status === null || r.status === status) &&
-            (reportType === null || r.reportType === reportType) &&
-            (validOn === null || (validOn >= r.validFrom && validOn <= r.validTo)),
+            (reportType === '' ||
+              (r.reportType === reportType &&
+                decide(g.session, g.tenantId, r, req).projection === 'CLINICAL')) &&
+            (validOn === null || (validOn >= r.validFrom && validOn <= r.validTo)) &&
+            (createdFrom === null ||
+              new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Europe/Istanbul',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+              }).format(new Date(r.createdAt)) >= createdFrom) &&
+            (createdTo === null ||
+              new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Europe/Istanbul',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+              }).format(new Date(r.createdAt)) <= createdTo) &&
+            (creatorId === null || r.createdBy === creatorId),
         )
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
 
@@ -511,7 +824,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
         if (d.projection === 'CLINICAL') {
           recordAccess(g.session, g.tenantId, row, 'SEARCH', req, 'SUCCESS');
         }
-        return projectReport(row, d.projection);
+        return projectReport(row, d.projection, g.session, g.tenantId, req);
       });
       const body: Schemas['MedicalReportPage'] = {
         items,
@@ -520,6 +833,36 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
       return HttpResponse.json(body, { headers: NO_STORE });
     }),
 
+    http.get(`${ANY}/api/v1/medical-reports/:reportId/print`, async ({ request, params }) => {
+      await wait(api);
+      const g = guardTenant(api, request, PERMISSION_CASE_READ, false);
+      if ('error' in g) return g.error;
+      const req = accessRequest(request);
+      const badAccess = accessHeaderProblem(api, req);
+      if (badAccess) return badAccess;
+      const row = findReport(
+        g.session,
+        g.tenantId,
+        pathParam(params, 'reportId'),
+        PERMISSION_CASE_READ,
+      );
+      if (!row) return reportNotFound(api);
+      const d = decide(g.session, g.tenantId, row, req);
+      if (d.purposeMissing) {
+        recordAccess(g.session, g.tenantId, row, 'PRINT', req, 'DENIED');
+        return accessPurposeRequired(api);
+      }
+      if (d.projection !== 'CLINICAL')
+        return problem(api, 403, 'CLINICAL_ACCESS_REQUIRED', 'Klinik erişim gerekli');
+      recordAccess(g.session, g.tenantId, row, 'PRINT', req, 'SUCCESS');
+      return new HttpResponse('%PDF-1.4\n%%EOF', {
+        headers: {
+          ...NO_STORE,
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': `attachment; filename="${row.reference}-v${row.versionNo}.pdf"`,
+        },
+      });
+    }),
     http.get(`${ANY}/api/v1/medical-reports/:reportId`, async ({ request, params }) => {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_CASE_READ, false);
@@ -527,7 +870,12 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
       const req = accessRequest(request);
       const badAccess = accessHeaderProblem(api, req);
       if (badAccess) return badAccess;
-      const row = findReport(g.session, g.tenantId, pathParam(params, 'reportId'));
+      const row = findReport(
+        g.session,
+        g.tenantId,
+        pathParam(params, 'reportId'),
+        PERMISSION_CASE_READ,
+      );
       if (!row) return reportNotFound(api);
 
       const d = decide(g.session, g.tenantId, row, req);
@@ -540,7 +888,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
       } else if (d.refusedSensitive) {
         recordAccess(g.session, g.tenantId, row, 'VIEW', req, 'DENIED');
       }
-      return HttpResponse.json(projectReport(row, d.projection), {
+      return HttpResponse.json(projectReport(row, d.projection, g.session, g.tenantId, req), {
         headers: { ...NO_STORE, ETag: etagOf(row.rowVersion) },
       });
     }),
@@ -558,7 +906,12 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
 
       let previous: StoredMedicalReport | undefined;
       if (body.supersedesReportId) {
-        previous = findReport(g.session, g.tenantId, body.supersedesReportId);
+        previous = findReport(
+          g.session,
+          g.tenantId,
+          body.supersedesReportId,
+          PERMISSION_REPORT_MANAGE,
+        );
         if (
           !previous ||
           !decided(previous.status) ||
@@ -607,7 +960,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
       }
       const providerOrganizationId =
         body.issuingProviderOrganizationId ?? previous?.issuingProviderOrganizationId ?? null;
-      const scope = organizationScope(api, g.session, g.tenantId);
+      const scope = reportPermissionScope(api, g.session, g.tenantId, PERMISSION_REPORT_MANAGE);
       if (scope !== null && !withinScope(scope, providerOrganizationId)) {
         return problem(
           api,
@@ -646,6 +999,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
         reviewedAt: null,
         submittedAt: null,
         submittedBy: null,
+        createdBy: g.session.account.actorId,
         createdAt: now,
         rowVersion: 1,
       };
@@ -664,10 +1018,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
       }
       // A command records no access event: the access log answers who *looked* at a member's
       // clinical data, and the author of a record is not a reader of it.
-      return HttpResponse.json(projectReport(row, 'CLINICAL'), {
-        status: 201,
-        headers: { ...NO_STORE, ETag: etagOf(row.rowVersion) },
-      });
+      return answer(g.session, g.tenantId, row, 201);
     }),
 
     http.patch(`${ANY}/api/v1/medical-reports/:reportId`, async ({ request, params }) => {
@@ -676,7 +1027,14 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
       if ('error' in g) return g.error;
       const replay = requireIdempotencyKey(api, request);
       if (replay) return replay;
-      const guard = forCommand(request, g.session, g.tenantId, pathParam(params, 'reportId'), null);
+      const guard = forCommand(
+        request,
+        g.session,
+        g.tenantId,
+        pathParam(params, 'reportId'),
+        null,
+        PERMISSION_REPORT_MANAGE,
+      );
       if ('error' in guard) return guard.error;
       const body = await readJson<Schemas['PatchMedicalReportDraft']>(request);
       if (!body) {
@@ -686,11 +1044,21 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
       if (errors.length > 0) return validationFailed(api, errors);
 
       const row = guard.row;
+      const providerOrganizationId = body.issuingProviderOrganizationId ?? null;
+      const scope = reportPermissionScope(api, g.session, g.tenantId, PERMISSION_REPORT_MANAGE);
+      if (!withinScope(scope, providerOrganizationId)) {
+        return problem(
+          api,
+          403,
+          'HEALTH_CASE_PROVIDER_SCOPE',
+          'Bu sağlayıcı adına işlem yapamazsınız',
+        );
+      }
       row.caseId = body.caseId ?? null;
       row.reportType = body.reportType;
       row.reportSubtype = body.reportSubtype ?? null;
       row.issuingPractitionerId = body.issuingPractitionerId ?? null;
-      row.issuingProviderOrganizationId = body.issuingProviderOrganizationId ?? null;
+      row.issuingProviderOrganizationId = providerOrganizationId;
       row.issuedAt = body.issuedAt;
       row.validFrom = body.validFrom;
       row.validTo = body.validTo;
@@ -705,7 +1073,14 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
       if ('error' in g) return g.error;
       const replay = requireIdempotencyKey(api, request);
       if (replay) return replay;
-      const guard = forCommand(request, g.session, g.tenantId, pathParam(params, 'reportId'), null);
+      const guard = forCommand(
+        request,
+        g.session,
+        g.tenantId,
+        pathParam(params, 'reportId'),
+        null,
+        PERMISSION_REPORT_MANAGE,
+      );
       if ('error' in guard) return guard.error;
       const body = await readJson<Schemas['PutMedicalReportServices']>(request);
       if (!body) {
@@ -763,6 +1138,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
         g.tenantId,
         pathParam(params, 'reportId'),
         'submit',
+        PERMISSION_REPORT_MANAGE,
       );
       if ('error' in guard) return guard.error;
       const row = guard.row;
@@ -846,6 +1222,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
           g.tenantId,
           pathParam(params, 'reportId'),
           'start-review',
+          PERMISSION_REPORT_REVIEW,
         );
         if ('error' in guard) return guard.error;
         const own = ownFile(api, g.session, g.tenantId, guard.row.personId);
@@ -868,6 +1245,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
         g.tenantId,
         pathParam(params, 'reportId'),
         'approve',
+        PERMISSION_REPORT_REVIEW,
       );
       if ('error' in guard) return guard.error;
       const own = ownFile(api, g.session, g.tenantId, guard.row.personId);
@@ -908,6 +1286,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
         g.tenantId,
         pathParam(params, 'reportId'),
         'reject',
+        PERMISSION_REPORT_REVIEW,
       );
       if ('error' in guard) return guard.error;
       const own = ownFile(api, g.session, g.tenantId, guard.row.personId);
@@ -947,6 +1326,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
         g.tenantId,
         pathParam(params, 'reportId'),
         'cancel',
+        PERMISSION_REPORT_MANAGE,
       );
       if ('error' in guard) return guard.error;
       guard.row.status = guard.to;
@@ -958,7 +1338,12 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_CASE_READ, false);
       if ('error' in g) return g.error;
-      const row = findReport(g.session, g.tenantId, pathParam(params, 'reportId'));
+      const row = findReport(
+        g.session,
+        g.tenantId,
+        pathParam(params, 'reportId'),
+        PERMISSION_CASE_READ,
+      );
       if (!row) return reportNotFound(api);
       const url = new URL(request.url);
       const limit = parseLimit(url);

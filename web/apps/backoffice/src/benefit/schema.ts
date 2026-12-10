@@ -3,14 +3,6 @@ import { z } from 'zod';
 /** Program and plan codes are the tenant's own stable identifiers, so they are strict. */
 const CODE = /^[A-Z][A-Z0-9_-]{1,39}$/;
 
-export const PROGRAM_TYPES = [
-  'EMPLOYEE_BENEFIT',
-  'INSURANCE',
-  'MEMBERSHIP',
-  'SOCIAL_AID',
-  'OTHER',
-] as const;
-
 /** Transitions the server accepts, mirrored so the form offers nothing it will refuse. */
 export const PROGRAM_TRANSITIONS: Record<string, readonly string[]> = {
   DRAFT: ['ACTIVE'],
@@ -65,7 +57,7 @@ export type ProgramFormValues = z.infer<typeof programFormSchema>;
 export const emptyProgramForm: ProgramFormValues = {
   code: '',
   name: '',
-  programType: 'EMPLOYEE_BENEFIT',
+  programType: '',
   sponsorOrganizationId: '',
   payerOrganizationId: '',
   validFrom: '',

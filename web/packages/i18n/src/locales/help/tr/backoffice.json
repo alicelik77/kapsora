@@ -53,7 +53,6 @@
       }
     ]
   },
-
   "home": {
     "title": "Ana Sayfa",
     "purpose": "Günün durumu ve bölümlere giriş. Üstte bekleyen işi sayan operasyon panosu, altında yetkinizin açtığı bölümlerin listesi durur.",
@@ -80,7 +79,6 @@
       }
     ]
   },
-
   "requests": {
     "title": "Talepler",
     "purpose": "Hizmet talepleri ve ön onaylar. Her satır bir talebi, kimin adına açıldığını ve hangi aşamada olduğunu gösterir.",
@@ -167,7 +165,6 @@
       }
     ]
   },
-
   "requestNew": {
     "title": "Yeni talep",
     "purpose": "Bir talebin taslağını açar: kimin adına, hangi plan kaydına dayanarak, hangi hizmet için. Kaydedildiğinde talep taslak olarak oluşur ve ayrıntı sayfası açılır; gönderim orada yapılır.",
@@ -208,10 +205,9 @@
       }
     ]
   },
-
   "request": {
     "title": "Talep ayrıntısı",
-    "purpose": "Bir talebin tamamı, onu bugünkü haline getiren sıra ile: ne istendi, sistem ne dedi, kim ne karar verdi, hâlâ ne eksik. Durumun izin vermediği komut ekranda hiç yoktur.",
+    "purpose": "Bir hizmet talebinde ne istendiğini, değerlendirme sonucunu, verilen kararı ve eksik belgeleri görürsünüz. Yapabileceğiniz işlemler talebin durumuna göre gösterilir.",
     "sections": [
       {
         "label": "Bu talep düzeltilmek üzere iade edildi",
@@ -323,7 +319,6 @@
       }
     ]
   },
-
   "worklist": {
     "title": "İş listem",
     "purpose": "Bekleyen iş kalemleri: hangisi sizde, hangisi sahipsiz, hangisi gecikti. Bir kalemin başlığı, bağlı olduğu talebin, claim'in ya da raporun kendi sayfasını açar.",
@@ -402,10 +397,19 @@
       }
     ]
   },
-
   "claims": {
-    "title": "Claim'ler",
-    "purpose": "Sağlayıcının teslim ettiği hizmetlerin beyanı ve ödeyenin satır satır cevabı. Referansa basmak claim'in kendi sayfasını açar.",
+    "title": "Başvuru kayıtları",
+    "purpose": "İncelemek istediğiniz başvuruyu bulun ve hizmetler için verilen kararları kontrol edin.",
+    "guideSteps": [
+      {
+        "label": "İnceleme bekleyenleri bulun",
+        "body": "Durum alanından Tıbbi incelemede veya Mali incelemede seçin. Bütün başvurulara dönmek için Tümü seçeneğini kullanın."
+      },
+      {
+        "label": "Başvuruyu açın",
+        "body": "Hizmet tarihini kontrol edin ve referans numarasını seçin. Ayrıntılarda her hizmetin kararını ayrı görebilirsiniz."
+      }
+    ],
     "sections": [
       {
         "label": "Durum",
@@ -413,11 +417,11 @@
       },
       {
         "label": "Referans",
-        "body": "Claim'in kalıcı numarası ve tek kimliği. Monospace yazılır, çünkü okunan şey addır değil numaradır."
+        "body": "Başvurunun kalıcı ve benzersiz numarası. Seçerek ayrıntılarını açın."
       },
       {
         "label": "Hak sahibi",
-        "body": "Claim'in kimin adına açıldığı. Adı getirilen hücre '…', karşılığı olmayan ya da yetkinizin açmadığı ad '—' gösterir."
+        "body": "Başvurunun adına açıldığı kişi. Adı yüklenirken '…', ad bulunamadığında veya görme yetkiniz olmadığında '—' gösterilir."
       },
       {
         "label": "Sağlayıcı",
@@ -425,17 +429,17 @@
       },
       {
         "label": "Satır",
-        "body": "Claim'in taşıdığı satır adedi. Kararlar tek tek satırlara verilir, claim'in tamamına değil."
+        "body": "Başvurudaki hizmet satırı sayısı. Kararlar her satır için ayrı verilir."
       }
     ],
     "statuses": [
       {
         "label": "Taslak",
-        "body": "Claim açıldı ama gönderilmedi. Satırları değiştirilebilir."
+        "body": "Sağlayıcı başvuruyu hazırlıyor ve hizmet satırlarını değiştirebilir."
       },
       {
         "label": "Gönderildi",
-        "body": "Claim ödeyene ulaştı ve sistemin değerlendirmesini bekliyor."
+        "body": "Başvuru ödeyen kuruma ulaştı ve değerlendirme bekliyor."
       },
       {
         "label": "Otomatik değerlendirildi",
@@ -451,7 +455,7 @@
       },
       {
         "label": "İade edildi",
-        "body": "Claim düzeltilmek üzere sağlayıcıya geri gönderildi. Karara bağlanan sürüm olduğu gibi durur; düzeltmeyi yeni sürüm taşır."
+        "body": "Sağlayıcıdan düzeltme istendi. Düzeltmeler yeni sürümde görünür."
       },
       {
         "label": "Kısmen onaylandı",
@@ -459,38 +463,63 @@
       },
       {
         "label": "Onaylandı",
-        "body": "Bütün satırlar onaylandı. Claim faturalanmaya hazırlanır."
+        "body": "Hizmet satırları onaylandı. Başvuru faturaya alınabilir."
       },
       {
         "label": "Reddedildi",
-        "body": "Claim'in tamamı reddedildi; karşılığında ödeme doğmaz."
+        "body": "Başvurunun tamamı reddedildi. Bu başvuru için ödeme yapılmaz."
       },
       {
         "label": "Faturalandı",
-        "body": "Claim bir sağlayıcı faturasına dağıtıldı; fatura henüz icmale girmemiş olabilir."
+        "body": "Başvuru sağlayıcının faturasına eklendi. Fatura henüz icmale alınmamış olabilir."
       },
       {
-        "label": "Partiye alındı",
-        "body": "Claim'in faturası bir icmale girdi ve icmalin kararını bekliyor."
+        "label": "İcmale alındı",
+        "body": "Başvurunun faturası icmale eklendi ve inceleme sonucunu bekliyor."
       },
       {
         "label": "Ödendi",
-        "body": "Claim'in payı bir ödeme mutabakatı üzerinden ödendi."
+        "body": "Başvuruya düşen tutar ödeme mutabakatı üzerinden ödendi."
       },
       {
         "label": "İptal edildi",
-        "body": "Claim iptal edildi; üzerinde başka işlem yapılmaz."
+        "body": "Başvuru iptal edildi ve işleme kapatıldı."
       },
       {
         "label": "Ödenmeden kapandı",
-        "body": "Claim kapandı ve karşılığında hiçbir ödeme doğmadı."
+        "body": "Başvuru ödeme yapılmadan kapatıldı."
       }
     ]
   },
-
   "claim": {
     "title": "Claim ayrıntısı",
-    "purpose": "Bir claim'in tamamı: neden bir kişinin önünde olduğu, satırları ve kararları, faturaya hazırlığı. Sayfanın sütunları sunucunun gönderdiği projeksiyona göre kurulur; klinik yarı tanı ve açıklamayı, mali yarı tutarları taşır.",
+    "purpose": "Bir hizmet beyanının inceleme nedenlerini, hizmet satırlarını, kararlarını ve faturaya hazırlık durumunu gösterir. Tıbbi incelemede tanı ve açıklamalar, mali incelemede tutarlar görünür.",
+    "guideSteps": [
+      {
+        "label": "Aşamayı okuyun",
+        "body": "Durum rozetini ve istisnaları kontrol edin. Tıbbi aşamada tanı ve açıklamalar, mali aşamada tutarlar görünür."
+      },
+      {
+        "label": "Satırları karara bağlayın",
+        "body": "Karar sırası sizdeyse her satırda uygun kararı seçin; ret için gerekçe kodu girin ve satır kararlarını kaydedin."
+      },
+      {
+        "label": "Sonucu kontrol edin",
+        "body": "Bütün satırlar karara bağlandıktan sonra uygun son komutu açın ve işlem sonrası durumu doğrulayın."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Yatış talebi",
+        "body": "Yatışa bağlı talepte hizmet günlerini, tanıları ve varsa önceki iade bilgilerini birlikte inceleyin."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Klinik erişim",
+        "body": "Korunan klinik bilgiler için inceleme amacınızı onaylamanız gerekebilir. Kendi dosyanızda veya size ait olmayan aşamada karar düğmeleri görünmez."
+      }
+    ],
     "sections": [
       {
         "label": "Neden inceleniyor",
@@ -634,7 +663,6 @@
       }
     ]
   },
-
   "wallets": {
     "title": "Hak Cüzdanları",
     "purpose": "Bu sayfa, kişinin hak cüzdanına giden yolu gösterir. Hesaplar kişi kaydında tutulur; tüm kuruma ait cüzdanları listeleyen bir ekran yoktur.",
@@ -755,7 +783,6 @@
       }
     ]
   },
-
   "medicalReport": {
     "title": "Tedavi raporu incelemesi",
     "purpose": "Bir tedavi raporunun klinik yarısı ve kararı: rapor bilgileri, klinik özet, kapsadığı hizmetler ve bağlı belgeler. Karar yalnızca evet ya da hayırdır; tutar bu ekranda yazılmaz.",
@@ -834,7 +861,6 @@
       }
     ]
   },
-
   "properties": {
     "title": "Tesisler",
     "purpose": "Sağlayıcıların açtığı konaklama tesisleri. Tesisin kimliği ve oda tipleri burada tutulur; kontenjan tesisin kendi masasından yazılır.",
@@ -877,7 +903,6 @@
       }
     ]
   },
-
   "property": {
     "title": "Tesis",
     "purpose": "Bir tesisin kimliği ve oda tipleri. Her oda tipinin bir gecesi, katalogdaki bir hizmet olarak fiyatlanır.",
@@ -916,7 +941,6 @@
       }
     ]
   },
-
   "bookings": {
     "title": "Rezervasyonlar",
     "purpose": "Konaklama rezervasyonları. Her kayıt ne arandığını, ne tutulduğunu, ne kararlaştırıldığını, kapıda ne olduğunu ve neye mal olduğunu taşır.",
@@ -973,7 +997,6 @@
       }
     ]
   },
-
   "booking": {
     "title": "Rezervasyon",
     "purpose": "Bir rezervasyon, onu bugünkü haline getiren sıra ile: arandı ve gösterildi, tutuldu, talep kararı, onaylandı, kapıda, maliyet.",
@@ -1056,7 +1079,6 @@
       }
     ]
   },
-
   "waitlist": {
     "title": "Bekleme listesi",
     "purpose": "Dolu tarihler için sıraya giren hak sahipleri. Sıra önce önceliğe, sonra kayıt zamanına göre kurulur; oda boşaldığında tarama, sıradaki kişi için gerçek bir tutma yapar.",
@@ -1101,7 +1123,6 @@
       }
     ]
   },
-
   "batches": {
     "title": "İcmal incelemesi",
     "purpose": "Sağlayıcıların gönderdiği icmaller, fatura fatura karar için. Bir icmal, tek sağlayıcının tek dönemdeki faturalarını tek para biriminde bir araya getirir.",
@@ -1154,10 +1175,9 @@
       }
     ]
   },
-
   "batch": {
     "title": "İcmal",
-    "purpose": "Bir icmalin tamamı: faturaları ve aldıkları kararlar, sunucunun toplamları ve icmali karara bağlayan adım.",
+    "purpose": "Bir icmaldeki faturaları, her faturanın kararını, toplamları ve icmali tamamlama adımını gösterir.",
     "sections": [
       {
         "label": "Faturalar",
@@ -1245,7 +1265,6 @@
       }
     ]
   },
-
   "settlements": {
     "title": "Ödeme mutabakatları",
     "purpose": "Karara bağlanan icmallerden açılan ödeme tutarları. Bir mutabakat, geldiği icmalin onaylı toplamını hiçbir zaman aşmaz.",
@@ -1310,7 +1329,6 @@
       }
     ]
   },
-
   "settlement": {
     "title": "Ödeme mutabakatı",
     "purpose": "Bir ödeme mutabakatının tamamı: geldiği icmal, onaylanan tutar, mahsup edilenler, ödenecek tutar, onayı ve kaydedilen ödemeler.",
@@ -1381,7 +1399,6 @@
       }
     ]
   },
-
   "reimbursements": {
     "title": "Geri ödeme incelemesi",
     "purpose": "Hak sahiplerinin kendi ödedikleri hizmetler için yaptığı başvurular. Onaylanan tutar hak cüzdanından düşer ve kişinin hesabına ödenir.",
@@ -1438,10 +1455,35 @@
       }
     ]
   },
-
   "reimbursement": {
     "title": "Geri ödeme başvurusu",
     "purpose": "Bir hak sahibinin geri ödeme başvurusu: kim, hangi hizmet, hangi tarih, makbuzu, hesabının son dört hanesi ve kararı.",
+    "guideSteps": [
+      {
+        "label": "Başvuruyu inceleyin",
+        "body": "Hizmet, tarih, talep tutarı, makbuz, maskeli hesap ve varsa mükerrer uyarısını kontrol edin."
+      },
+      {
+        "label": "Kararı kaydedin",
+        "body": "Gönderildi veya İncelemede durumunda tam onay, kısmi onay ya da ret seçin. Kısmi onayda tutar ve gerekçe, rette gerekçe girin."
+      },
+      {
+        "label": "Ödemeyi ayrı kaydedin",
+        "body": "Onaylı başvuruda gerçek transfer referansını girip ödemeyi kaydedin; ardından durumu ve işlem sırasını kontrol edin."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Mükerrer uyarısı",
+        "body": "Uyarı karar vermeyi durdurmaz; gösterilen önceki referansı inceleyerek aynı makbuz olup olmadığını değerlendirin."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Karar ve ödeme",
+        "body": "Karar onaylanan tutarı belirler. Ödemeyi kaydet düğmesi para transferi başlatmaz; yalnızca gerçekleşen transferin referansını yazar."
+      }
+    ],
     "sections": [
       {
         "label": "Mükerrer olabilir",
@@ -1517,7 +1559,6 @@
       }
     ]
   },
-
   "reconciliation": {
     "title": "Günlük mutabakat",
     "purpose": "KAPSORA'nın ödeme mutabakatları ile girilen ödeme kayıtlarının gün gün karşılaştırılması. Her satır bir koşudur; koşuya basmak o günün rakamlarını ve farklarını açar.",
@@ -1550,10 +1591,9 @@
       }
     ]
   },
-
   "reconciliationRun": {
     "title": "Mutabakat koşusu",
-    "purpose": "Bir günün mutabakat koşusu: sunucunun tuttuğu toplamlar ve tutmayan her kaydın referansıyla farkı.",
+    "purpose": "Seçilen günün ödeme toplamlarını ve eşleşmeyen her kaydın referansıyla tutar farkını gösterir.",
     "sections": [
       {
         "label": "Faturalanan",
@@ -1603,7 +1643,6 @@
       }
     ]
   },
-
   "exports": {
     "title": "Dışa aktarım",
     "purpose": "Rapor dosyalarının istendiği, hazırlandığı ve indirildiği yer. Dosya filigranla çıkar, geçerlilik süresi dolar ve her indirme denetim kaydına yazılır.",
@@ -1666,7 +1705,6 @@
       }
     ]
   },
-
   "notifications": {
     "title": "Bildirimler",
     "purpose": "Bildirim şablonları ve gönderi kaydı: hangi olayda hangi metnin gittiği ve neyin gitmediği.",
@@ -1737,10 +1775,125 @@
       }
     ]
   },
-
+  "adminInvitations": {
+    "title": "Yönetici davetleri",
+    "purpose": "Seçili kuruma personel daveti oluşturun ve önceki davetlerin teslim ve geçerlilik durumunu izleyin.",
+    "guideSteps": [
+      {
+        "label": "Erişimi kontrol edin",
+        "body": "Davet oluşturma formu yalnızca kurum kullanıcılarını yönetebilen kişilere görünür."
+      },
+      {
+        "label": "Alıcıyı girin",
+        "body": "Kuruma katılacak personelin e-posta adresini girip Davet oluştur düğmesini kullanın."
+      },
+      {
+        "label": "Durumu izleyin",
+        "body": "Durum filtresiyle daveti bulun; alıcı bağlantısından geçerliliğini ve teslim sonucunu açın."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Üye daveti ayrı işlemdir",
+        "body": "Bir hak sahibinin hesabını açmak için Üye davetleri ve inceleme kuyruğu bağlantısını kullanın."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Teslim",
+        "body": "Teslim kapalıysa yeni davet oluşturulamaz. Belirsiz sonuçta aynı isteği yeniden dene düğmesini kullanın."
+      }
+    ]
+  },
+  "adminInvitation": {
+    "title": "Yönetici daveti ayrıntısı",
+    "purpose": "Bir personel davetinin durumunu, son geçerliliğini ve teslim sonucunu okuyun; izin verilen işlemleri buradan yürütün.",
+    "guideSteps": [
+      {
+        "label": "Durumu okuyun",
+        "body": "Alıcıyı, geçerlilik zamanını ve teslim durumunu kontrol edin."
+      },
+      {
+        "label": "Uygun işlemi seçin",
+        "body": "Bekleyen davette kodu gösterme veya iptal düğmesi görünüyorsa alıcıyı doğruladıktan sonra gereken işlemi kullanın."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Listeye dönüş",
+        "body": "Davetler bağlantısı sizi durum filtresine geri götürür."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Geçerlilik",
+        "body": "Süresi dolmuş veya iptal edilmiş davet kabul edilemez; yeni davet gerekebilir."
+      }
+    ]
+  },
+  "memberInvitations": {
+    "title": "Üye davetleri",
+    "purpose": "Doğrulanmış bir hak sahibi için elle teslim edilen daveti oluşturun ve başka bir yöneticinin incelemesini bekleyen davetleri görün.",
+    "guideSteps": [
+      {
+        "label": "Hak sahibini seçin",
+        "body": "Kişi aramasında doğru kaydı bulun ve seçin; hesabın göstereceği kişi bu kayıttır."
+      },
+      {
+        "label": "Alıcıyı doğrulayın",
+        "body": "Alıcı adresini, kullanılan doğrulama yöntemini ve kurum referansını girip kendi doğrulamanızı işaretleyin."
+      },
+      {
+        "label": "İnceleme kuyruğunu kullanın",
+        "body": "Onaya gönder düğmesiyle daveti oluşturun. Onay bekleyenler listesinden bağımsız inceleme gerektiren kaydı açın."
+      }
+    ],
+    "tips": [
+      {
+        "label": "İnceleme filtresi",
+        "body": "Kuyruk Onay bekliyor durumuyla açılır. Başka durumları da filtre alanından görebilirsiniz."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "İki ayrı görev",
+        "body": "Daveti oluşturan kişi kendi davetini onaylayamaz. Oluşturma veya onaylama e-posta göndermez; kod ayrıca elle teslim edilir."
+      }
+    ]
+  },
+  "memberInvitation": {
+    "title": "Üye daveti ayrıntısı",
+    "purpose": "Davetin bağlandığı hak sahibini, alıcıyı ve durumunu kontrol edin; uygun yetki ve durumda bağımsız onay ya da elle teslim işlemini yapın.",
+    "guideSteps": [
+      {
+        "label": "Tam hedefi kontrol edin",
+        "body": "Hak sahibini, alıcıyı ve son geçerliliği kendi kurum kayıtlarınızla karşılaştırın."
+      },
+      {
+        "label": "Bağımsız onay verin",
+        "body": "Onay alanları görünüyorsa kendi doğrulama yönteminizi ve referansınızı girip kutuyu işaretleyin; ardından Daveti onayla düğmesini kullanın."
+      },
+      {
+        "label": "Kodu teslim edin",
+        "body": "Teslim alanı görünüyorsa alıcıyı tekrar doğrulayın, yeni kodu gösterin ve onaylı güvenli kanalınızdan iletin."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Kodun görünürlüğü",
+        "body": "Kod gösterildiğinde aynı sayfada kopyalayın; sayfadan çıkınca veya bağlam değişince görünmez."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Yeni kod",
+        "body": "Yeni kod gösterme işlemi önceki kodu geçersiz kılar. Onay ve kod gösterme e-posta göndermez."
+      }
+    ]
+  },
   "profile": {
     "title": "Profilim ve Yetkilerim",
-    "purpose": "Bu oturumun kim olduğu ve hangi kurumda neleri yapabildiği. Bilgiler sunucudan gelir ve bu sayfada değiştirilemez.",
+    "purpose": "Hesabınızı, seçili kurumunuzu ve bu kurumda hangi işlemleri yapabildiğinizi gösterir. Bu bilgiler bu sayfada değiştirilemez.",
     "sections": [
       {
         "label": "Kullanıcı",
@@ -1757,6 +1910,154 @@
       {
         "label": "Kapsamlar",
         "body": "Yetkinizin daraltıldığı kayıt kümesi. 'Kapsam daraltması yok' yazıyorsa yetkiniz kurumdaki bütün kayıtlar için geçerlidir."
+      }
+    ]
+  },
+  "fiscalInbox": {
+    "title": "Mali belge gelen kutusu",
+    "purpose": "Taranmış temiz bir XML belgesini doğrulanmamış kanıt olarak içe aktarın; alanlarını ve ilişki durumunu inceleyin.",
+    "guideSteps": [
+      {
+        "label": "Kaynağı seçin",
+        "body": "Mevcut yüklemelerden taranmış temiz XML belgesini ve inceleyeceğiniz sağlayıcıyı seçin."
+      },
+      {
+        "label": "İnceleyin",
+        "body": "Okunan kaydı açıp numara, tarih, para birimi ve kesin ödenecek tutarı taslak manuel faturayla karşılaştırın."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Doğrulama",
+        "body": "XML okuma mali geçerliliği, imzayı veya XML içindeki sağlayıcı kimliğini doğrulamaz."
+      }
+    ]
+  },
+  "fiscalInboxItem": {
+    "title": "Mali belge incelemesi",
+    "purpose": "Güncel tutar eşleşmesi önerilerini inceleyin, numara ve tarihi karşılaştırın; ilişkiyi bilinçli olarak kaydedin veya kaldırın.",
+    "guideSteps": [
+      {
+        "label": "v2 örneğini yükleyin",
+        "body": "v2 örnek XML'ini indirin, normal belge akışından yükleyin, taramanın temiz sonuçlanmasını bekleyin ve mali inceleme kutusuna aktarın."
+      },
+      {
+        "label": "Önce imzayı, sonra CRL'yi kontrol edin",
+        "body": "İmza kanıtında İmza kontrol et düğmesini kullanın ve güncel v2 sonucunun başarılı olmasını bekleyin. Ardından sağlanan test CRL'sini seçip Sağlanan CRL'yi kontrol et düğmesini kullanın."
+      },
+      {
+        "label": "Test geçmişini inceleyin",
+        "body": "Kaydedilen GOOD veya REVOKED sonucunu tanımlı sabit test zamanıyla birlikte inceleyin. Bu yalnızca test kanıtıdır; mali güveni artırmaz veya ödemeyi değiştirmez."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Sentetik fatura yanıtı",
+        "body": "Yalnızca sentetik posta kutusundan kaydedilmiş ticari faturalar bu yerel yanıt provasına katılır. Hazırlayan sürümü kaydedip onaya sunar; ayrı onaylayan tam o sürümü onaylar. Sabit 192 saatlik çizelge posta kutusunun test zamanını kullanır, yasal takvim değildir. Onay ve yeniden deneme yalnızca simülatöre iletimi etkiler. Alındı gerçek mali yanıt göndermez; fatura kararlarını veya parayı değiştirmez."
+      },
+      {
+        "label": "İmza kanıtı",
+        "body": "Bu kaynak için kontrolü açıkça başlatın. Bütünlük ve test imzalayanı sonuçları geçmişte sabitlenmiş zamanlı sentetik ilkeye dayanır; sertifika iptali kontrol edilmez. Bir bileşenin geçmesi mali belgeyi doğrulamaz. İndirilen örnekler yalnızca normal yükleme ve içe aktarma sonrasında incelemeye girer."
+      },
+      {
+        "label": "XML yapısı",
+        "body": "Kaydedilmiş kaynağın şema kontrolünü çalıştırmak için XML yapısını kontrol et düğmesini kullanın. Şemaya uygun olsa bile iş kuralları ve imza kontrol edilmiş sayılmaz; mali belge doğrulanmış olmaz. Tamamlanmayan denemelerin yapı sonucu yoktur."
+      },
+      {
+        "label": "Öneriler",
+        "body": "Yalnızca okuma yetkinizdeki aynı sağlayıcı, para birimi ve kesin tutarlı faturalar önerilir. Numara veya tarih farkı ilişkilendirmeyi engeller. Sonuç sayfalar arasında değişebilir; çakışmada yeniden yükleyin."
+      },
+      {
+        "label": "İlişki",
+        "body": "İlişki bir operatör incelemesi kaydeder. Fatura oluşturmaz, imzayı doğrulamaz veya GİB’e gönderim yapmaz."
+      }
+    ]
+  },
+  "fiscalMockMailboxes": {
+    "title": "Sentetik posta kutuları",
+    "purpose": "Demo yeteneği etkinse sağlayıcı kapsamlı yerel simülatör posta kutusu oluşturun.",
+    "cautions": [
+      {
+        "label": "Kapsam",
+        "body": "Bu iç simülatör mali kuruma bağlanmaz veya fatura göndermez."
+      }
+    ]
+  },
+  "fiscalMatchCohorts": {
+    "title": "Sentetik eşleştirme provaları",
+    "purpose": "Etkin sağlayıcıyla sabit dört kaynaklı veya 1.000 kaynaklı senaryoyu seçin. Küçük senaryo tarayıcı akışını gösterir; tam küme ayrı kabul düzeneğinde değerlendirilir.",
+    "cautions": [
+      {
+        "label": "Sınır",
+        "body": "Hedefler yerel ve sentetiktir. Kohort oluşturmak eşleştirmeyi başlatmaz; gerçek fatura, claim veya ödemeyi değiştirmez."
+      }
+    ]
+  },
+  "fiscalMatchCohort": {
+    "title": "Sentetik eşleştirme kohortu",
+    "purpose": "Sabit XML'leri indirin, normal akışla yükleyip taratın, mali inceleme kutusuna aktarın ve tam kaynakları ekleyin. Tüm kaynaklar hazırken mühürleyin; açıkça çalıştırın veya sürdürün ve kapsamlı izleri inceleyin.",
+    "cautions": [
+      {
+        "label": "Kanıt",
+        "body": "Sonuç sayıları doğruluk kanıtı değildir. Ayrı doğruluk listesi ve yerel düzenek 1.000 kaynaklı kümeyi değerlendirir. Tekil sentetik eşleşme mali güveni doğrulamaz, mali fatura veya ödenecek tutar oluşturmaz."
+      }
+    ]
+  },
+  "fiscalMockMailbox": {
+    "title": "Sentetik posta kutusu işlemleri",
+    "purpose": "Katalog örneğini indirin, aynı baytları tarama için yükleyin, TEMİZ belgeyi ekleyin; ardından açıkça yoklayın veya yeniden deneyin ve sonuçları inceleyin.",
+    "cautions": [
+      {
+        "label": "Test zamanı",
+        "body": "Zamanı yalnızca ticari simülatör yanıtı için açın. Güncel UTC sistem zamanıdır; etkin zaman yalnızca bu posta kutusuna aittir. Sabit test hatırlatmasına veya son zamanına açıkça ilerletin. 192 saatlik ilke yasal takvim değil, provadır."
+      },
+      {
+        "label": "Güven",
+        "body": "Simülatör alınma zamanı yerel gözlem zamanından ayrıdır. İnceleme kayıtları doğrulanmamış kalır. Yinelenen ve çakışma yerel getirme sonuçlarıdır, kurum durumları değildir."
+      }
+    ]
+  },
+  "personAccessHistory": {
+    "title": "Kişinin klinik erişim geçmişi",
+    "purpose": "Bu kişinin klinik erişim geçmişini inceleyin. Başarılı okumalar, kimin ne zaman ve hangi amaçla eriştiğini gösterir; reddedilen denemeler klinik ayrıntının açıklandığı anlamına gelmez.",
+    "sections": [
+      {
+        "label": "Okumalar ve retler",
+        "body": "Bir okuma, klinik ayrıntıya erişildiğini kaydeder. Ret, erişim denemesinin reddedildiğini gösterir; klinik ayrıntının açıklandığı anlamına gelmez. Klinik ayrıntı döndürmeyen istekler klinik okuma olarak görünmez."
+      },
+      {
+        "label": "Amaç ve gerekçe",
+        "body": "Amaç, klinik veriyi açarken bildirilen nedeni belirtir. Gerekçe, eşlik eden açıklamayı gösterir. Bunları işlemi yapan kişi, kaynak, erişim türü, sonuç ve zamanla birlikte değerlendirin."
+      },
+      {
+        "label": "Daha eski kayıtlar",
+        "body": "Liste, daha eski kayıtlar dahil sayfa sayfa ilerler. Önceki olayları getirmek için Eski kayıtları yükle düğmesini seçin. Yükleme başarısız olursa Yeniden dene düğmesini seçin. Listenin sonuna ulaşınca bu sonuçta başka kayıt olmadığı anlaşılır."
+      },
+      {
+        "label": "Denetim yetkisi",
+        "body": "Bu görünüm, kurum genelindeki klinik denetim kayıtlarından bu kişiye ait olanları gösterir. Kurum geneli denetim yetkisi gerekir; kişiyi seçmek tek başına erişim yetkisi vermez."
+      }
+    ],
+    "guideSteps": [
+      {
+        "label": "Bir olayı okuyun",
+        "body": "Sonuç ve zamanı; işlemi yapan kişi, kaynak, erişim türü, amaç ve gerekçeyle karşılaştırın."
+      },
+      {
+        "label": "Geçmişte ilerleyin",
+        "body": "Önceki olayları getirmek için Eski kayıtları yükle düğmesini seçin. Yükleme başarısız olursa Yeniden dene düğmesini seçin."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Amaç ve gerekçe",
+        "body": "Amaç, bildirilen klinik erişim kategorisini; gerekçe ise kaydedilmişse eşlik eden açıklamayı belirtir."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Reddedilen erişim",
+        "body": "Reddedilen olay, başarısız erişim denemesini kaydeder; klinik ayrıntının açıklandığı anlamına gelmez."
       }
     ]
   }

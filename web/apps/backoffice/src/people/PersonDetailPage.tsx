@@ -89,7 +89,10 @@ export function PersonDetailPage() {
           />
         }
         actions={
-          <Badge tone={person.status === 'ACTIVE' ? 'success' : 'neutral'}>
+          <Badge
+            tone={person.status === 'ACTIVE' ? 'success' : 'neutral'}
+            data-tour="person-summary"
+          >
             {t(`people.statuses.${person.status}`)}
           </Badge>
         }

@@ -12,7 +12,7 @@ import {
   useServiceDefinitions,
   useSubmitReimbursement,
 } from './queries';
-import { reimbursementTone } from './words';
+import { receiptReadyForSubmission, reimbursementTone } from './words';
 
 /**
  * One reimbursement as a receipt: what was asked, what was agreed, the account's last four
@@ -42,14 +42,23 @@ export function ReimbursementPage() {
   }
   if (reimbursement.isError) {
     return (
-      <div className="p-4">
+      <div className="grid justify-items-start gap-2 p-4">
         <ProblemAlert problem={problemOf(reimbursement.error)} />
+        <Button variant="secondary" onClick={() => void reimbursement.refetch()}>
+          {t('billing.member.retryDetail')}
+        </Button>
       </div>
     );
   }
   if (!record) return null;
 
   const scan = receipt.data?.data.scanStatus ?? null;
+  const receiptVerified = receiptReadyForSubmission({
+    documentId: record.receiptDocumentId,
+    scanStatus: scan,
+    isSuccess: receipt.isSuccess,
+    isFetching: receipt.isFetching,
+  });
   const service = definitions.data?.items.find((d) => d.id === record.serviceDefinitionId)?.name;
   const lines: ReceiptLine[] = [
     { label: t('billing.member.service'), value: service ?? '…' },
@@ -73,12 +82,13 @@ export function ReimbursementPage() {
       }),
     });
   }
-  const total = record.approvedAmount
-    ? {
-        label: t('billing.member.approved'),
-        amount: money(record.approvedAmount, record.currencyCode),
-      }
-    : undefined;
+  const total =
+    record.approvedAmount != null
+      ? {
+          label: t('billing.member.approved'),
+          amount: money(record.approvedAmount, record.currencyCode),
+        }
+      : undefined;
 
   const receiptCard = (
     <Receipt
@@ -88,7 +98,23 @@ export function ReimbursementPage() {
       action={
         record.status === 'DRAFT' ? (
           <div className="grid gap-2">
-            {scan && scan !== 'CLEAN' ? (
+            {receipt.isError ? (
+              <div className="grid justify-items-start gap-2">
+                <ProblemAlert problem={problemOf(receipt.error)} />
+                <Button variant="secondary" onClick={() => void receipt.refetch()}>
+                  {t('billing.member.retryReceipt')}
+                </Button>
+              </div>
+            ) : !record.receiptDocumentId ||
+              (!receipt.isPending && !receipt.isFetching && !scan) ? (
+              <p className="text-fg-muted text-sm" role="status" data-testid="receipt-scan">
+                {t('billing.member.receiptUnavailable')}
+              </p>
+            ) : receipt.isPending || receipt.isFetching ? (
+              <p className="text-fg-muted text-sm" role="status" data-testid="receipt-scan">
+                {t('billing.member.receiptChecking')}
+              </p>
+            ) : scan !== 'CLEAN' ? (
               <p className="text-fg-muted text-sm" role="status" data-testid="receipt-scan">
                 {scan === 'PENDING' || scan === 'SCANNING'
                   ? t('billing.member.receiptScanning')
@@ -97,14 +123,17 @@ export function ReimbursementPage() {
             ) : null}
             <ProblemAlert problem={submit.isError ? problemOf(submit.error) : null} />
             <Button
-              onClick={() =>
+              onClick={() => {
+                if (!etag || !receiptVerified || reimbursement.isFetching || submit.isPending)
+                  return;
                 submit.mutate(etag, {
                   onSuccess: () =>
                     toast.notify({ tone: 'success', title: t('billing.member.submitted') }),
-                })
-              }
+                  onError: () => void reimbursement.refetch(),
+                });
+              }}
               loading={submit.isPending}
-              disabled={scan !== null && scan !== 'CLEAN'}
+              disabled={!etag || !receiptVerified || reimbursement.isFetching}
               data-testid="submit-reimbursement"
             >
               {t('billing.member.submit')}
@@ -116,7 +145,10 @@ export function ReimbursementPage() {
   );
 
   return (
-    <div className={wide ? 'grid grid-cols-[1fr_22rem] items-start gap-6 p-6' : 'grid gap-4 p-4'}>
+    <div
+      data-tour="reimbursement-detail"
+      className={wide ? 'grid grid-cols-[1fr_22rem] items-start gap-6 p-6' : 'grid gap-4 p-4'}
+    >
       <div className="grid gap-4">
         <Link
           to="/reimbursements"
@@ -140,29 +172,34 @@ export function ReimbursementPage() {
           </p>
         ) : null}
 
+        <Card>
+          <h2 className="text-base font-semibold">{t('billing.member.nextStep')}</h2>
+          <p className="text-fg-muted mt-1 text-sm">{t(`billing.member.next.${record.status}`)}</p>
+        </Card>
+
         {!wide ? receiptCard : null}
 
         <Card>
           <h2 className="text-base font-semibold">{t('billing.member.sequence')}</h2>
           <ol className="mt-2 grid gap-1 text-sm" data-testid="reimbursement-sequence">
-            <li className="flex justify-between gap-3">
+            <li className="flex flex-wrap justify-between gap-x-3 gap-y-1">
               <span>{t('billing.reimbursementStatus.DRAFT')}</span>
               <span className="text-fg-muted">{formatDateTime(record.createdAt)}</span>
             </li>
             {record.submittedAt ? (
-              <li className="flex justify-between gap-3">
+              <li className="flex flex-wrap justify-between gap-x-3 gap-y-1">
                 <span>{t('billing.reimbursementStatus.SUBMITTED')}</span>
                 <span className="text-fg-muted">{formatDateTime(record.submittedAt)}</span>
               </li>
             ) : null}
             {record.decidedAt ? (
-              <li className="flex justify-between gap-3">
+              <li className="flex flex-wrap justify-between gap-x-3 gap-y-1">
                 <span>{t('billing.member.decided')}</span>
                 <span className="text-fg-muted">{formatDateTime(record.decidedAt)}</span>
               </li>
             ) : null}
             {record.paidAt ? (
-              <li className="flex justify-between gap-3">
+              <li className="flex flex-wrap justify-between gap-x-3 gap-y-1">
                 <span>
                   {t('billing.member.paidTo')} ·{' '}
                   <span className="font-mono text-xs">{record.paymentReference}</span>

@@ -32,6 +32,7 @@ export function Tabs({ tabs, value, onValueChange, ariaLabel }: TabsProps) {
           <Radix.Trigger
             key={tab.value}
             value={tab.value}
+            data-tab={tab.value}
             className={cn(
               'text-fg-muted -mb-px border-b-2 border-transparent px-3 py-2 text-sm font-medium',
               'hover:text-fg data-[state=active]:border-primary data-[state=active]:text-primary-strong',

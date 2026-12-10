@@ -311,7 +311,7 @@ export function contractHandlers(api: MockApi): HttpHandler[] {
   const findList = (tenantId: string, id: string): StoredPriceList | undefined =>
     world().priceLists.find((l) => l.id === id && l.tenantId === tenantId);
 
-  /** A version the caller may see: a draft is invisible without `contract.manage`. */
+  /** Drafts need manage; a publisher may inspect a submitted proposal. */
   const visibleVersion = (
     session: MockSession,
     tenantId: string,
@@ -320,7 +320,13 @@ export function contractHandlers(api: MockApi): HttpHandler[] {
     const version = world().contractVersions.find((v) => v.id === id && v.tenantId === tenantId);
     if (!version) return undefined;
     const agreed = version.status === 'PUBLISHED' || version.status === 'RETIRED';
-    if (agreed || hasPermission(api, session, tenantId, 'contract.manage')) return version;
+    if (
+      agreed ||
+      hasPermission(api, session, tenantId, 'contract.manage') ||
+      (version.status === 'UNDER_REVIEW' &&
+        hasPermission(api, session, tenantId, 'contract.publish'))
+    )
+      return version;
     return undefined;
   };
 
@@ -560,10 +566,9 @@ export function contractHandlers(api: MockApi): HttpHandler[] {
       if ('error' in g) return g.error;
       const contract = findContract(g.tenantId, pathParam(params, 'contractId'));
       if (!contract) return notFound(api);
-      const maySeeDrafts = hasPermission(api, g.session, g.tenantId, 'contract.manage');
       const items = world()
         .contractVersions.filter((v) => v.contractId === contract.id)
-        .filter((v) => maySeeDrafts || v.status === 'PUBLISHED' || v.status === 'RETIRED')
+        .filter((v) => visibleVersion(g.session, g.tenantId, v.id))
         .sort((a, b) => b.versionNo - a.versionNo)
         .map(toContractVersionSummary);
       return HttpResponse.json({ items } satisfies Schemas['ContractVersionList']);

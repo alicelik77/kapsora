@@ -66,9 +66,14 @@ describe('login and guards', () => {
     const user = userEvent.setup();
     const rowB = screen.getAllByRole('listitem').find((li) => li.textContent?.includes('DEMO_B'))!;
     await user.click(within(rowB).getByRole('button', { name: 'Seç' }));
-    await screen.findByRole('heading', { name: 'Ana Sayfa' });
+    await user.click(await screen.findByRole('button', { name: 'Turu atla' }));
+    await within(screen.getByRole('main')).findByRole('heading', {
+      name: 'Bugün nereden başlamak istersiniz?',
+      level: 1,
+    });
+    expect(history.location.pathname).toBe('/');
     // The code lives in its own span so a narrow header can drop it; the badge still says both.
-    expect(within(screen.getByRole('banner')).getByText(/Demo Sigorta A\.Ş\./)).toHaveTextContent(
+    expect(screen.getByTitle('Aktif kurum: Demo Sigorta A.Ş. (DEMO_B)')).toHaveTextContent(
       'Demo Sigorta A.Ş. · DEMO_B',
     );
   });

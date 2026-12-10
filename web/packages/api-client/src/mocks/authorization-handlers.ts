@@ -9,8 +9,11 @@ import {
 import {
   ANY,
   guardTenant,
-  organizationScope,
-  withinScope,
+  parseLimit,
+  validationFailed,
+  decodeCursor,
+  encodeCursor,
+  hasPermission,
   readJson,
   requireIdempotencyKey,
   problem,
@@ -19,6 +22,7 @@ import {
   type MockApi,
   type Schemas,
 } from './handlers';
+import { requestAuthorityAllows, authorizationReadPermissions } from './request-authority';
 
 // Request-screen mock only. Claim fixtures keep their independent consumption stand-in;
 // real ledger, fulfilment, cancellation and expiry correctness is tested in Go/PostgreSQL.
@@ -36,11 +40,20 @@ export function authorizationHandlers(api: MockApi): HttpHandler[] {
   return [
     http.get(`${ANY}/api/v1/authorizations`, async ({ request }) => {
       await wait(api);
-      const g = guardTenant(api, request, 'service_request.read', false);
+      const permission =
+        authorizationReadPermissions.find(
+          (candidate) =>
+            api.session &&
+            hasPermission(api, api.session, api.session.activeTenantId ?? '', candidate),
+        ) ?? 'service_request.read';
+      const g = guardTenant(api, request, permission, false);
       if ('error' in g) return g.error;
-      const scope = organizationScope(api, g.session, g.tenantId);
       const url = new URL(request.url);
       const requestId = url.searchParams.get('requestId');
+      const limit = parseLimit(url);
+      if (limit === 'invalid') return validationFailed(api, [{ field: 'limit', code: 'FORMAT' }]);
+      const offset = decodeCursor(url.searchParams.get('cursor'));
+      if (offset === null) return problem(api, 400, 'CURSOR_INVALID', 'Sayfa imleci ge?ersiz');
       const items = rows()
         .filter((a) => a.tenantId === g.tenantId && (!requestId || a.requestId === requestId))
         .filter((a) =>
@@ -48,11 +61,22 @@ export function authorizationHandlers(api: MockApi): HttpHandler[] {
             (r) =>
               r.id === a.requestId &&
               r.tenantId === g.tenantId &&
-              withinScope(scope, r.providerOrganizationId ?? null),
+              requestAuthorityAllows(
+                api,
+                g.session,
+                g.tenantId,
+                authorizationReadPermissions,
+                r.personId,
+                r.providerOrganizationId,
+              ),
           ),
         )
         .map(({ tenantId: _tenantId, ...a }) => a);
-      return HttpResponse.json({ items, nextCursor: null });
+      items.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+      return HttpResponse.json({
+        items: items.slice(offset, offset + limit),
+        nextCursor: offset + limit < items.length ? encodeCursor(offset + limit) : null,
+      });
     }),
     http.post(`${ANY}/api/v1/authorizations`, async ({ request }) => {
       await wait(api);
@@ -63,17 +87,65 @@ export function authorizationHandlers(api: MockApi): HttpHandler[] {
       const body = await readJson<Schemas['CreateAuthorization']>(request);
       const key = `authorization:${g.tenantId}:${g.session.account.actorId}:${request.headers.get('Idempotency-Key')}`;
       const replay = api.replay(key);
-      if (replay)
-        return HttpResponse.json(replay.body as Schemas['Authorization'], {
+      if (replay) {
+        const saved = replay.body as {
+          fingerprint: string;
+          response: Schemas['Authorization'];
+          personId: string;
+          providerId: string | null;
+        };
+        const current = rows().find(
+          (row) => row.tenantId === g.tenantId && row.id === saved.response?.id,
+        );
+        const source = api.world.serviceRequests.find(
+          (row) => row.tenantId === g.tenantId && row.id === current?.requestId,
+        );
+        if (
+          !source ||
+          current?.requestId !== saved.response?.requestId ||
+          source.personId !== saved.personId ||
+          !requestAuthorityAllows(
+            api,
+            g.session,
+            g.tenantId,
+            ['authorization.manage'],
+            saved.personId,
+            saved.providerId,
+          ) ||
+          !requestAuthorityAllows(
+            api,
+            g.session,
+            g.tenantId,
+            ['authorization.manage'],
+            source.personId,
+            source.providerOrganizationId,
+          )
+        )
+          return problem(api, 404, 'REQUEST_NOT_FOUND', 'Talep bulunamad?');
+        if (saved.fingerprint !== JSON.stringify(body))
+          return problem(
+            api,
+            409,
+            'IDEMPOTENCY_KEY_REUSED',
+            'Ayn? i?lem anahtar? farkl? bir istekle kullan?ld?',
+          );
+        return HttpResponse.json(saved.response, {
           status: replay.status,
           headers: { ETag: replay.etag! },
         });
-      const scope = organizationScope(api, g.session, g.tenantId);
+      }
       const source = api.world.serviceRequests.find(
         (r) =>
           r.id === body?.requestId &&
           r.tenantId === g.tenantId &&
-          withinScope(scope, r.providerOrganizationId ?? null),
+          requestAuthorityAllows(
+            api,
+            g.session,
+            g.tenantId,
+            ['authorization.manage'],
+            r.personId,
+            r.providerOrganizationId,
+          ),
       );
       if (!source) return problem(api, 404, 'REQUEST_NOT_FOUND', 'Talep bulunamadı');
       if (source.status !== 'APPROVED' && source.status !== 'PARTIALLY_APPROVED')
@@ -196,7 +268,17 @@ export function authorizationHandlers(api: MockApi): HttpHandler[] {
         });
       }
       rows().push({ ...authorization, tenantId: g.tenantId });
-      api.rememberIdempotent(key, 201, authorization, etagOf(1));
+      api.rememberIdempotent(
+        key,
+        201,
+        {
+          fingerprint: JSON.stringify(body),
+          response: structuredClone(authorization),
+          personId: source.personId,
+          providerId: source.providerOrganizationId ?? null,
+        },
+        etagOf(1),
+      );
       return HttpResponse.json(authorization, { status: 201, headers: { ETag: etagOf(1) } });
     }),
   ];

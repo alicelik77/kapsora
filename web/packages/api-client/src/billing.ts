@@ -6,6 +6,7 @@ import { versioned, type Versioned } from './versioned';
 export type Invoice = components['schemas']['Invoice'];
 export type InvoiceSummary = components['schemas']['InvoiceSummary'];
 export type InvoicePage = components['schemas']['InvoicePage'];
+export type InvoicePayerOptionPage = components['schemas']['InvoicePayerOptionPage'];
 export type InvoiceChain = components['schemas']['InvoiceChain'];
 export type InvoiceStatus = components['schemas']['InvoiceStatus'];
 export type InvoiceAllocation = components['schemas']['InvoiceAllocation'];
@@ -15,9 +16,12 @@ export type PatchInvoiceDraft = components['schemas']['PatchInvoiceDraft'];
 export type PutInvoiceAllocations = components['schemas']['PutInvoiceAllocations'];
 export type Batch = components['schemas']['Batch'];
 export type BatchPage = components['schemas']['BatchPage'];
+export type BatchPayerOptionPage = components['schemas']['BatchPayerOptionPage'];
+export type BatchInvoiceCandidatePage = components['schemas']['BatchInvoiceCandidatePage'];
 export type BatchInvoice = components['schemas']['BatchInvoice'];
 export type BatchStatus = components['schemas']['BatchStatus'];
 export type BatchDecision = components['schemas']['BatchDecision'];
+export type RecordCreatorOptionPage = components['schemas']['RecordCreatorOptionPage'];
 export type BatchSummary = components['schemas']['BatchSummary'];
 export type BatchSummaryRow = components['schemas']['BatchSummaryRow'];
 export type CreateBatch = components['schemas']['CreateBatch'];
@@ -46,6 +50,9 @@ export type ClaimAdjustmentType = components['schemas']['ClaimAdjustmentType'];
 export type ClaimAdjustmentSource = components['schemas']['ClaimAdjustmentSource'];
 export type ClaimAdjustmentResult = components['schemas']['ClaimAdjustmentResult'];
 export type CreateClaimAdjustment = components['schemas']['CreateClaimAdjustment'];
+export type InvoiceElectronicNumber = components['schemas']['InvoiceElectronicNumber'];
+export type ProviderEInvoiceCapability = components['schemas']['ProviderEInvoiceCapability'];
+export type CreateProviderEInvoiceCapability = components['schemas']['CreateProviderEInvoiceCapability'];
 
 export interface InvoiceListQuery {
   cursor?: string;
@@ -56,6 +63,9 @@ export interface InvoiceListQuery {
   batchId?: string;
   from?: string;
   to?: string;
+  createdDateFrom?: string;
+  createdDateTo?: string;
+  creatorId?: string;
 }
 
 export interface BatchListQuery {
@@ -68,6 +78,14 @@ export interface BatchListQuery {
   currencyCode?: string;
   from?: string;
   to?: string;
+  createdDateFrom?: string;
+  createdDateTo?: string;
+  creatorId?: string;
+}
+
+export interface PayerOptionQuery {
+  cursor?: string;
+  limit?: number;
 }
 
 export interface SettlementListQuery {
@@ -120,6 +138,39 @@ export function billingOperations(client: KapsoraClient) {
   });
 
   return {
+    async getElectronicNumber(tenantId: string,invoiceId: string) {
+      return (await unwrap(client.GET('/api/v1/invoices/{invoiceId}/electronic-number',
+        {params:{header:read(tenantId),path:{invoiceId}}}))).data;
+    },
+    async setElectronicNumber(tenantId:string,invoiceId:string,etag:string,number:string,idempotencyKey:string=randomId()) {
+      const result=await unwrap(client.PUT('/api/v1/invoices/{invoiceId}/electronic-number',
+        {params:{header:command(tenantId,etag,idempotencyKey),path:{invoiceId}},body:{number}}));
+      return versioned(result.data,result.response);
+    },
+    async invoiceSummaryPDF(tenantId:string,invoiceId:string) {
+      const result=await unwrap(client.GET('/api/v1/invoices/{invoiceId}/summary.pdf',
+        {params:{header:read(tenantId),path:{invoiceId}},parseAs:'blob'}));
+      return result.data as Blob;
+    },
+    async batchSummaryPDF(tenantId:string,batchId:string) {
+      const result=await unwrap(client.GET('/api/v1/batches/{batchId}/summary.pdf',
+        {params:{header:read(tenantId),path:{batchId}},parseAs:'blob'}));
+      return result.data as Blob;
+    },
+    async listEInvoiceCapabilities(tenantId:string,providerId:string){
+      return (await unwrap(client.GET('/api/v1/providers/{providerId}/einvoice-capabilities',
+        {params:{header:read(tenantId),path:{providerId}}}))).data;
+    },
+    async createEInvoiceCapability(tenantId:string,providerId:string,body:CreateProviderEInvoiceCapability,idempotencyKey:string=randomId()){
+      const result=await unwrap(client.POST('/api/v1/providers/{providerId}/einvoice-capabilities',
+        {params:{header:create(tenantId,idempotencyKey),path:{providerId}},body}));
+      return versioned(result.data,result.response);
+    },
+    async activateEInvoiceCapability(tenantId:string,providerId:string,capabilityId:string,etag:string,idempotencyKey:string=randomId()){
+      const result=await unwrap(client.POST('/api/v1/providers/{providerId}/einvoice-capabilities/{capabilityId}/activate',
+        {params:{header:command(tenantId,etag,idempotencyKey),path:{providerId,capabilityId}}}));
+      return versioned(result.data,result.response);
+    },
     // --- Earnings and adjustments ---------------------------------------------------------
 
     async earnings(
@@ -168,6 +219,21 @@ export function billingOperations(client: KapsoraClient) {
 
     // --- Invoices ---------------------------------------------------------------------------
 
+    /** Provider-context payer references available under invoice.manage. */
+    async listInvoicePayerOptions(
+      tenantId: string,
+      providerOrganizationId: string,
+      query: PayerOptionQuery = {},
+    ): Promise<InvoicePayerOptionPage> {
+      return (
+        await unwrap(
+          client.GET('/api/v1/invoices/payer-options', {
+            params: { header: read(tenantId), query: { providerOrganizationId, ...query } },
+          }),
+        )
+      ).data;
+    },
+
     async listInvoices(tenantId: string, query: InvoiceListQuery = {}): Promise<InvoicePage> {
       const q: InvoiceListQuery = {};
       if (query.cursor) q.cursor = query.cursor;
@@ -178,11 +244,18 @@ export function billingOperations(client: KapsoraClient) {
       if (query.batchId) q.batchId = query.batchId;
       if (query.from) q.from = query.from;
       if (query.to) q.to = query.to;
+      if (query.createdDateFrom) q.createdDateFrom = query.createdDateFrom;
+      if (query.createdDateTo) q.createdDateTo = query.createdDateTo;
+      if (query.creatorId) q.creatorId = query.creatorId;
       return (
         await unwrap(
           client.GET('/api/v1/invoices', { params: { header: read(tenantId), query: q } }),
         )
       ).data;
+    },
+
+    async listInvoiceCreators(tenantId: string, query: {q?: string; cursor?: string; limit?: number} = {}): Promise<RecordCreatorOptionPage> {
+      return (await unwrap(client.GET('/api/v1/invoices/creators', {params: {header: read(tenantId), query}}))).data;
     },
 
     async createInvoice(
@@ -282,6 +355,24 @@ export function billingOperations(client: KapsoraClient) {
 
     // --- Batches ----------------------------------------------------------------------------
 
+    /** Provider-context payer references available under batch.create, not a tenant directory. */
+    async listBatchPayerOptions(
+      tenantId: string,
+      providerOrganizationId: string,
+      query: PayerOptionQuery = {},
+    ): Promise<BatchPayerOptionPage> {
+      return (
+        await unwrap(
+          client.GET('/api/v1/batches/payer-options', {
+            params: {
+              header: read(tenantId),
+              query: { providerOrganizationId, ...query },
+            },
+          }),
+        )
+      ).data;
+    },
+
     async listBatches(tenantId: string, query: BatchListQuery = {}): Promise<BatchPage> {
       const q: BatchListQuery = {};
       if (query.cursor) q.cursor = query.cursor;
@@ -293,11 +384,18 @@ export function billingOperations(client: KapsoraClient) {
       if (query.currencyCode) q.currencyCode = query.currencyCode;
       if (query.from) q.from = query.from;
       if (query.to) q.to = query.to;
+      if (query.createdDateFrom) q.createdDateFrom = query.createdDateFrom;
+      if (query.createdDateTo) q.createdDateTo = query.createdDateTo;
+      if (query.creatorId) q.creatorId = query.creatorId;
       return (
         await unwrap(
           client.GET('/api/v1/batches', { params: { header: read(tenantId), query: q } }),
         )
       ).data;
+    },
+
+    async listBatchCreators(tenantId: string, query: {q?: string; cursor?: string; limit?: number} = {}): Promise<RecordCreatorOptionPage> {
+      return (await unwrap(client.GET('/api/v1/batches/creators', {params: {header: read(tenantId), query}}))).data;
     },
 
     async createBatch(
@@ -321,6 +419,20 @@ export function billingOperations(client: KapsoraClient) {
         }),
       );
       return versioned(r.data, r.response);
+    },
+
+    async listBatchInvoiceCandidates(
+      tenantId: string,
+      batchId: string,
+      query: { cursor?: string; pageSize?: number } = {},
+    ): Promise<BatchInvoiceCandidatePage> {
+      return (
+        await unwrap(
+          client.GET('/api/v1/batches/{batchId}/invoice-candidates', {
+            params: { header: read(tenantId), path: { batchId }, query },
+          }),
+        )
+      ).data;
     },
 
     async getBatchSummary(tenantId: string, batchId: string): Promise<BatchSummary> {
@@ -512,20 +624,25 @@ export function billingOperations(client: KapsoraClient) {
     async myReimbursements(
       tenantId: string,
       status?: ReimbursementStatus,
+      cursor?: string,
     ): Promise<ReimbursementPage> {
       return (
         await unwrap(
           client.GET('/api/v1/me/reimbursements', {
             params: {
               header: read(tenantId),
-              query: status ? { status, limit: 50 } : { limit: 50 },
+              query: { ...(status ? { status } : {}), ...(cursor ? { cursor } : {}), limit: 50 },
             },
           }),
         )
       ).data;
     },
 
-    /** The IBAN travels once in this body and comes back only as a masked tail. */
+    /**
+     * Creates a member reimbursement with a receipt document bound by the server to the same
+     * resolved PERSON as the service request. `personId` is only a validated echo; it cannot
+     * assign document ownership. The IBAN returns only as a masked tail.
+     */
     async createReimbursement(
       tenantId: string,
       body: CreateReimbursement,

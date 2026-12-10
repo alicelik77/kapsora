@@ -26,10 +26,11 @@ export function useMyPersonId(): string | null {
 export function useMyEntitlements(personId: string | null) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const userId = useSession((s) => s.me?.actorId ?? null);
   return useQuery({
-    queryKey: ['member', tenantId, 'entitlements', personId],
+    queryKey: ['member', tenantId, 'entitlements', userId, personId],
     queryFn: () => ops.entitlements.listPersonEntitlements(tenantId, personId!),
-    enabled: personId !== null,
+    enabled: userId !== null && personId !== null,
   });
 }
 

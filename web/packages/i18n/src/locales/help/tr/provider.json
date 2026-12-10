@@ -1,7 +1,7 @@
 {
   "app": {
     "title": "Sağlayıcı portalı",
-    "purpose": "Bu portal, kurumunuzun verdiği hizmeti ve karşılığında alacağı parayı tek kayıt üzerinde tutar. Uygunluk sorgusundan hakedişe kadar her adım aynı defterde yürür; rakamları sunucu hesaplar.",
+    "purpose": "Kurumunuzun verdiği hizmetleri, hizmet taleplerini, faturaları ve hakedişi izlersiniz. Tutarlar ilgili kayıtlarda hesaplanmış olarak gösterilir.",
     "sections": [
       {
         "label": "Yeni talep",
@@ -45,6 +45,26 @@
   "newRequest": {
     "title": "Yeni talep",
     "purpose": "Bir hak sahibi için hizmet talebi açıp doğrudan ödeyen kuruma gönderirsiniz. Uygunluk cevabı, siz formu doldururken sağda hesaplanır.",
+    "guideSteps": [
+      {
+        "label": "Hak sahibi",
+        "body": "Kişiyi adıyla arayın. Kimlik numarasıyla arama parola ister; numara yalnızca o aramada kullanılır, ekranda maskeli görünür ve hiçbir yerde saklanmaz."
+      },
+      {
+        "label": "Hizmet",
+        "body": "Hizmet kataloğundan seçilir. Miktarın birimi seçtiğiniz hizmete göre değişir."
+      },
+      {
+        "label": "Gönder",
+        "body": "Talebi oluşturur ve aynı anda gönderir. Gönderilen sürüm değiştirilemez; düzeltme için talebin iade edilmesi gerekir. Düğme, uygunluk cevabı plan kaydını bulana kadar görünmez."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Gönderim",
+        "body": "Gönderilen sürüm değiştirilemez; düzeltme için talebin iade edilmesi gerekir."
+      }
+    ],
     "sections": [
       {
         "label": "Plan kaydı",
@@ -95,7 +115,7 @@
 
   "requests": {
     "title": "Taleplerim",
-    "purpose": "Kurumunuzun talepleri ve her birinin neyi beklediği. Liste sunucu tarafından kurumunuza göre sınırlanır; ekranda ayrıca bir süzgeç yoktur.",
+    "purpose": "Kurumunuzun hizmet taleplerini ve her birinin hangi aşamada olduğunu gösterir. Yalnızca kurumunuzun talepleri listelenir.",
     "sections": [
       {
         "label": "Talep no",
@@ -160,6 +180,20 @@
   "request": {
     "title": "Talep ayrıntısı",
     "purpose": "Tek bir talebin neyi beklediğini gösterir ve belge bekliyorsa yükleme yerini verir. Başlıkta talebin referansı ve durumu durur.",
+    "guideSteps": [
+      {
+        "label": "Beklenen",
+        "body": "Talebin şu anda neyi beklediği, tek cümleyle. Sıra sizdeyse satır kalın yazılır."
+      },
+      {
+        "label": "Değişiklikleri kaydet",
+        "body": "Taslak veya iade edilen talebin tarihini ve hizmet satırlarını kaydeder. İade açıklaması neyi düzeltmeniz gerektiğini söyler; önceki sürüm değişmez."
+      },
+      {
+        "label": "Talebi gönder",
+        "body": "Kaydedilmiş taslağı aynı talep numarasıyla gönderir. Sonuç alınamazsa aynı işlemi yeniden deneyebilirsiniz."
+      }
+    ],
     "sections": [
       {
         "label": "Beklenen",
@@ -236,6 +270,21 @@
   "eligibility": {
     "title": "Uygunluk sorgusu",
     "purpose": "Talep açmadan, kişinin bu hizmeti bu tarihte alıp alamayacağını sorar. Cevap siz yazarken gelir; ayrı bir gönderme adımı yoktur.",
+    "guideSteps": [
+      {
+        "label": "Hak sahibi",
+        "body": "Kişiyi adıyla arayın. Kimlik numarasıyla arama parola ister ve kayda geçer."
+      },
+      {
+        "label": "Hizmet tarihi",
+        "body": "Sorgu bu tarihe göre yapılır. Üyelik, plan kaydı ve bakiye o günkü hâliyle değerlendirilir."
+      },
+      {
+        "label": "Uygunluk",
+        "body": "Sunucunun cevabı ve gerekçe satırları. Her sorgu değiştirilemez biçimde saklanır; sonradan hangi cevabın verildiği tartışılmaz."
+      }
+    ],
+    "cautions": [{ "label": "Sorgu kaydı", "body": "Her sorgu değiştirilemez biçimde saklanır." }],
     "sections": [
       {
         "label": "Hak sahibi",
@@ -483,7 +532,7 @@
 
   "stay": {
     "title": "Yatış",
-    "purpose": "Bir yatışın ön onayı, günleri ve hastanın nerede yattığı. Onaylı, gerçekleşen ve serbest bırakılan günleri sunucu hesaplar; ekran toplamaz.",
+    "purpose": "Bir yatışın ön onayını, hastanın kaldığı yeri ve onaylanan, gerçekleşen, serbest bırakılan günleri gösterir.",
     "sections": [
       {
         "label": "Günler",
@@ -546,231 +595,259 @@
   },
 
   "claims": {
-    "title": "Claim'ler",
-    "purpose": "Verdiğiniz hizmetlerin beyanı ve ödeyen kurumun satır satır cevabı. Faturanız yalnızca karara bağlanmış claim'lere dayanabilir.",
+    "title": "Başvuru kayıtları (claim)",
+    "purpose": "Claim, verdiğiniz hizmet için açtığınız mali başvurudur; hizmet talebinden ayrıdır. Buradan durumunu izleyin ve ayrıntılarını açın. Onay, fatura veya ödeme anlamına gelmez.",
     "sections": [
       {
+        "label": "Durum filtresi",
+        "body": "Bir durumu seçerek listeyi daraltın. Filtreyi temizleyerek tüm durumlara dönün."
+      },
+      {
         "label": "Referans",
-        "body": "Claim'in numarası. Üzerine basınca satırları ve kararları açılır."
+        "body": "Başvuruyu açarak satırlarını, kararlarını ve yetkinizin izin verdiği işlemleri görün."
       },
       {
         "label": "Durum",
-        "body": "Claim'in nerede durduğu ve paranın hangi aşamada olduğu."
+        "body": "Başvurunun taslak, inceleme, karar veya faturalama aşamasını gösterir."
       },
-      { "label": "Hak sahibi", "body": "Hizmeti alan kişi." },
+      {
+        "label": "Hak sahibi",
+        "body": "Hizmeti alan kişi. Bu alan, hak sahibi bilgilerini görüntüleme yetkiniz varsa görünür."
+      },
       {
         "label": "Hizmet tarihi",
-        "body": "Claim'in kapsadığı hizmet aralığı."
+        "body": "Başvurunun kapsadığı hizmet aralığı."
       },
-      { "label": "Satır", "body": "Claim'deki hizmet satırı sayısı." },
       {
-        "label": "Sürüm",
-        "body": "Kaçıncı sürümün geçerli olduğu. İade edilen her claim yeni bir sürüm açar."
+        "label": "Satır ve sürüm",
+        "body": "Hizmet satırı sayısı ve geçerli sürüm. İade sonrası düzeltme yeni sürümde yapılır."
       }
     ],
     "actions": [
       {
         "label": "Yeni claim",
-        "body": "Vakalar listesine götürür; claim bir vakadan açılır, çünkü kimin ve hangi plan altında olduğunu vaka taşır."
+        "body": "Kurumunuzun başvuruya uygun vakalarını seçebileceğiniz formu açar. Vaka seçimi klinik ayrıntıları burada göstermez."
+      },
+      {
+        "label": "Sonraki / Önceki",
+        "body": "Sonraki kayıt sayfasını açın veya önceki sayfaya dönün. Gösterilen sayı yalnızca açık sayfaya aittir."
+      },
+      {
+        "label": "Yeniden dene",
+        "body": "Liste yüklenmezse okumayı tekrar deneyin. Son yüklenen sayfa görünüyorsa, bu kayıtlar açılmak istenen sayfaya ait değildir."
       }
     ],
     "statuses": [
-      { "label": "Taslak", "body": "Claim düzenlenebilir; henüz gönderilmedi." },
+      {
+        "label": "Taslak",
+        "body": "Kaydedildi, henüz gönderilmedi. Düzenleme ve gönderme yalnızca yetkili kullanıcıya açıktır."
+      },
       {
         "label": "Gönderildi",
-        "body": "Claim ödeyen kuruma ulaştı ve değerlendirmeye girdi."
+        "body": "Başvuru gönderildi; ayrıntı sayfasından güncel durumunu izleyin."
       },
       {
         "label": "Otomatik değerlendirildi",
-        "body": "Sistem itiraz etmedi; satırlar kişi eli değmeden karara bağlandı."
+        "body": "Satırlar otomatik değerlendirmeden geçti. Bu durum tek başına fatura veya ödeme oluşturmaz."
       },
       {
         "label": "Tıbbi incelemede",
-        "body": "Bir tıbbi değerlendirici satırlara bakıyor. Bu aşamada tutar değil, hizmetin gerekliliği tartışılır."
+        "body": "Tıbbi karar bekleniyor."
       },
       {
         "label": "Mali incelemede",
-        "body": "Tutarlar inceleniyor: onaylanan, ödeyen ve üye payı bu aşamada yazılır."
+        "body": "Mali karar bekleniyor."
       },
       {
         "label": "İade edildi",
-        "body": "Sıra sizde. Düzeltme sürümü açıldı; eksiği tamamlayıp yeniden gönderdiğinizde inceleme kaldığı yerden sürer."
+        "body": "İade gerekçesini açın. Yetkiniz varsa düzeltme sürümünü tamamlayıp yeniden gönderin."
       },
       {
         "label": "Kısmen onaylandı",
-        "body": "Bazı satırlar kesildi ya da reddedildi. Yalnızca onaylanan tutar faturalanabilir."
+        "body": "Bazı satırlar kısmen onaylandı veya reddedildi. Faturaya uygun tutarı ayrıntıdan kontrol edin."
       },
       {
         "label": "Onaylandı",
-        "body": "Satırların tamamı onaylandı. Tutar hakedişinize girer."
+        "body": "Karar verildi. Faturaya hazır olma durumunu ayrıntıdan kontrol edin; henüz fatura veya ödeme oluşmuş sayılmaz."
       },
       {
         "label": "Reddedildi",
-        "body": "Karar kesindir; bu claim faturalanamaz."
+        "body": "Ret gerekçesini ayrıntıdan görün. Bu başvuru faturalanamaz."
       },
       {
         "label": "Faturalandı",
-        "body": "Claim bir faturaya dağıtıldı; artık başka bir faturaya dağıtılamaz."
+        "body": "Başvuru bir faturaya bağlandı. Ödeme durumunu ayrıca izleyin."
       },
       {
         "label": "Partiye alındı",
-        "body": "Claim'in faturası bir icmale girdi ve ödeyen kurumun incelemesini bekliyor."
+        "body": "Başvurunun faturası icmale alındı; ödeme durumu ayrıca izlenir."
       },
       {
         "label": "Ödendi",
-        "body": "Claim'in karşılığı ödeme mutabakatıyla ödendi."
+        "body": "Başvuruyla ilgili ödeme mutabakatı kaydedildi."
       },
       {
         "label": "İptal edildi",
-        "body": "Claim geri çekildi; ödeme doğurmaz."
+        "body": "Başvuru iptal edildi; faturalanamaz."
       },
       {
         "label": "Ödenmeden kapandı",
-        "body": "Claim üzerinde yapılacak bir şey kalmadı ve ödeme doğurmadı."
+        "body": "Başvuru ödenmeden kapandı; ayrıntıdan karar geçmişini görebilirsiniz."
       }
     ]
   },
 
   "claimNew": {
     "title": "Yeni claim",
-    "purpose": "Bir vakadan claim taslağı açar. Burada yalnızca ne yaptığınızı ve ne istediğinizi yazarsınız; fiyatlandırma gönderimde sunucuda yapılır.",
+    "purpose": "Kurumunuzun başvuruya uygun vakalarından birini seçip gösterilen hizmetler için miktar ve istediğiniz tutarı girin. Bu sayfa taslak açar; gönderim başvurunun kendi sayfasında ayrı bir adımdır.",
     "sections": [
       {
-        "label": "Hak sahibi",
-        "body": "Vakadan gelir ve değiştirilemez. Claim'in plan ve program bilgisi de vakadan gelir."
+        "label": "Faturalandırılacak vaka",
+        "body": "Listeden vakayı seçin. Daha eski uygun vakalar için Daha fazla yükle düğmesini kullanın. Klinik ayrıntılar bu mali formda gösterilmez."
       },
       {
-        "label": "Hizmet başlangıcı",
-        "body": "Claim'in kapsadığı ilk hizmet günü."
+        "label": "Hizmetler ve tutarlar",
+        "body": "Seçilen vakaya bağlı hizmetler hazır gelir. Her hizmet için miktarı ve istediğiniz tutarı girin; burada hizmet eklenmez veya kaldırılmaz."
       },
       {
-        "label": "Hizmet bitişi",
-        "body": "Claim'in kapsadığı son hizmet günü. Onaylı bir rapora dayanıyorsanız bu aralık raporun geçerlilik aralığına düşmelidir."
-      },
-      {
-        "label": "Satırlar",
-        "body": "Hizmet, açıklama, miktar ve istediğiniz tutar. Sözleşme fiyatını, plan payını ve üye payını sunucu gönderimde koyar."
+        "label": "Hizmet tarihi",
+        "body": "Seçilen vakaya bağlı hizmet günü gösterilir; bu formda tarih değiştirilmez."
       }
     ],
     "actions": [
       {
-        "label": "Satır ekle",
-        "body": "Tabloya boş bir satır ekler."
-      },
-      {
-        "label": "Kaldır",
-        "body": "O satırı taslaktan çıkarır."
+        "label": "Daha fazla vaka yükle",
+        "body": "Listede görünmeyen daha eski uygun vakaları yükler; seçtiğiniz vakayı değiştirmez."
       },
       {
         "label": "Taslağı oluştur",
-        "body": "Claim'i taslak olarak kaydeder ve sayfasına götürür. Gönderim ayrı bir adımdır. Düğme, her satır tamamlanana kadar görünmez."
+        "body": "Alanlar geçerliyse claim taslağını kaydeder ve ayrıntı sayfasını açar. İncelemeye göndermek için oradaki Gönder işlemini ayrıca kullanın."
       },
       {
-        "label": "Vakalara git",
-        "body": "Vaka seçilmeden gelindiğinde vakalar listesine götürür."
+        "label": "Yeniden dene",
+        "body": "Vaka veya hizmetler yüklenmezse okumayı tekrarlayın. Taslak oluşturma sonucundan emin değilseniz aynı formdaki Yeniden dene düğmesini kullanın."
+      },
+      {
+        "label": "Bilgileri düzenle",
+        "body": "Taslak oluşturma kesin olarak reddedildiyse kaynak bilgilerini yeniden yükleyip alanları açar."
       }
     ]
   },
 
   "claim": {
     "title": "Claim",
-    "purpose": "Tek bir claim: satırları, aldığı kararlar ve faturaya hazır olup olmadığı. Bütün tutarlar sunucunun; ekran hiçbir toplam hesaplamaz.",
+    "purpose": "Başvurunun satırlarını, kararlarını ve varsa faturaya hazır olma durumunu görün. Düzenleme, gönderme ve iptal işlemleri yalnızca ilgili yetkisi olan kullanıcıya açılır; mali görünüm klinik ayrıntıları göstermez.",
     "sections": [
       {
         "label": "Neden inceleniyor",
-        "body": "Gönderimde sistemin bir kişiye bıraktığı noktalar ve hangi satırı ilgilendirdiği. Buradaki her madde kararı geciktiren bir sebeptir."
+        "body": "İnceleme gerektiren istisnalar ve ilgili satırlar. Bunlar henüz karar değildir."
       },
       {
         "label": "Satırlar",
-        "body": "Her satır kendi kararını, gerekçesini ve tutarlarını taşır: istenen, onaylanan, ödeyen ve üye payı."
+        "body": "İstenen tutarı ve karar verildiyse onaylanan, ödeyen ve üye paylarını satır bazında karşılaştırın. Görünen bilgiler erişim yetkinize göre değişir."
       },
       {
         "label": "Düzeltme sürümü",
-        "body": "İade edilen claim'de karara bağlanan sürüm üstte, düzeltilen taslak altında durur. Aynı sütunlar aynı yerde olduğu için satırlar aşağı bakarak karşılaştırılır."
+        "body": "İade edilmiş başvuruda önceki sürüm okunur; düzeltme yeni taslakta yapılır. İade gerekçesini kontrol edin."
       },
       {
         "label": "Faturaya hazırlık",
-        "body": "Sunucunun cevabı: onaylanan, ödeyen ve üye payı toplamları, kaç satırın karara bağlandığı ve varsa faturayı engelleyen sebepler."
+        "body": "Onaylanan başvuruda fatura uygunluğu ve varsa engeller görünür. Hazır olması fatura oluşturulduğu veya ödeme yapıldığı anlamına gelmez."
       },
       {
         "label": "Sürümler",
-        "body": "Claim'in sürümleri, gönderim ve iade zamanlarıyla."
+        "body": "Birden fazla sürüm varsa gönderim ve iade geçmişini gösterir."
       }
     ],
     "actions": [
       {
         "label": "Gönder",
-        "body": "Claim'i ödeyen kuruma gönderir. Sunucu fiyatlandırmayı ve kuralları gönderimde çalıştırır; sonuç satır satır geri gelir."
+        "body": "Taslağı veya düzeltilmiş sürümü incelemeye gönderir. Kaydetme ve gönderme ayrı adımlardır; durumunu bu sayfadan izleyin."
       },
       {
         "label": "Satırları kaydet",
-        "body": "Satırların tamamını birden kaydeder. Yalnızca taslak ve iade edilen claim'de görünür."
+        "body": "Yetkiniz varsa taslak veya iade edilmiş sürümdeki satır değişikliklerini kaydeder; başvuruyu göndermez."
+      },
+      {
+        "label": "Hazırlığı yenile",
+        "body": "Onaylanan başvurunun güncel fatura uygunluğunu yeniden kontrol eder; fatura oluşturmaz."
+      },
+      {
+        "label": "Hakediş ve faturalama",
+        "body": "Başvurunun fatura kapsamına alınıp alınamayacağını hakedişte kontrol etmek için açın."
       },
       {
         "label": "İptal et",
-        "body": "Claim'i geri çeker; gerekçe kodu ister. İptal edilen claim faturalanamaz."
+        "body": "Yetkiniz varsa uygun durumdaki başvuruyu gerekçe koduyla iptal eder. İptal edilen başvuru faturalanamaz."
+      },
+      {
+        "label": "Yeniden dene",
+        "body": "Başvuru veya fatura uygunluğu yüklenmezse okumayı tekrar deneyin; bu düğme gönderim yapmaz."
       }
     ],
     "statuses": [
-      { "label": "Taslak", "body": "Satırlar düzenlenebilir; claim gönderilmedi." },
+      {
+        "label": "Taslak",
+        "body": "Kaydedildi, henüz gönderilmedi. Düzenleme ve gönderme yalnızca yetkili kullanıcıya açıktır."
+      },
       {
         "label": "Gönderildi",
-        "body": "Claim ödeyen kuruma ulaştı ve değerlendirmeye girdi. Sıra ödeyendedir; sizin yapmanız gereken bir şey yok."
+        "body": "Başvuru gönderildi; ayrıntı sayfasından güncel durumunu izleyin."
       },
       {
         "label": "Otomatik değerlendirildi",
-        "body": "Sistem itiraz etmedi; satırlar kişi eli değmeden karara bağlandı. Ödeme, ödeyen kurum claim'i onayladıktan sonra doğar."
+        "body": "Satırlar otomatik değerlendirmeden geçti. Bu durum tek başına fatura veya ödeme oluşturmaz."
       },
       {
         "label": "Tıbbi incelemede",
-        "body": "Klinik gerekçe inceleniyor; bu aşamada tutar yazılmaz."
+        "body": "Tıbbi karar bekleniyor."
       },
       {
         "label": "Mali incelemede",
-        "body": "Tutarlar inceleniyor; kesinti bu aşamada uygulanır."
+        "body": "Mali karar bekleniyor."
       },
       {
         "label": "İade edildi",
-        "body": "Sıra sizde. Düzeltme sürümünü tamamlayıp yeniden gönderin."
+        "body": "İade gerekçesini açın. Yetkiniz varsa düzeltme sürümünü tamamlayıp yeniden gönderin."
       },
       {
         "label": "Kısmen onaylandı",
-        "body": "Yalnızca onaylanan tutar faturalanabilir; kesilen kısım ödenmez."
+        "body": "Bazı satırlar kısmen onaylandı veya reddedildi. Faturaya uygun tutarı ayrıntıdan kontrol edin."
       },
       {
         "label": "Onaylandı",
-        "body": "Bütün satırlar onaylandı; tutar faturalanabilir."
+        "body": "Karar verildi. Faturaya hazır olma durumunu ayrıntıdan kontrol edin; henüz fatura veya ödeme oluşmuş sayılmaz."
       },
       {
         "label": "Reddedildi",
-        "body": "Karar kesindir; bu claim faturalanamaz."
+        "body": "Ret gerekçesini ayrıntıdan görün. Bu başvuru faturalanamaz."
       },
       {
         "label": "Faturalandı",
-        "body": "Claim bir faturanıza dağıtıldı ve başka bir faturaya dağıtılamaz. Ödeme, fatura bir icmale girip karara bağlandıktan sonra doğar."
+        "body": "Başvuru bir faturaya bağlandı. Ödeme durumunu ayrıca izleyin."
       },
       {
         "label": "Partiye alındı",
-        "body": "Claim'in faturası bir icmale girdi ve ödeyen kurumun kararını bekliyor. Ödeme, icmal karara bağlanıp ödeme mutabakatı açıldığında yapılır."
+        "body": "Başvurunun faturası icmale alındı; ödeme durumu ayrıca izlenir."
       },
       {
         "label": "Ödendi",
-        "body": "Claim'in karşılığı bir ödeme mutabakatı üzerinden hesabınıza ödendi. Bu claim üzerinde yapılacak bir şey kalmaz."
+        "body": "Başvuruyla ilgili ödeme mutabakatı kaydedildi."
       },
       {
         "label": "İptal edildi",
-        "body": "Claim geri çekildi; ödeme doğurmaz."
+        "body": "Başvuru iptal edildi; faturalanamaz."
       },
       {
         "label": "Ödenmeden kapandı",
-        "body": "Claim'i toplayan icmal faturası ödeyen kurumca reddedildi. Kararlar yerinde durur ama bu claim'in karşılığı ödenmez ve yeniden faturalanamaz."
+        "body": "Başvuru ödenmeden kapandı; ayrıntıdan karar geçmişini görebilirsiniz."
       }
     ]
   },
 
   "inventory": {
     "title": "Kontenjan",
-    "purpose": "Bir oda tipinin geceye göre kontenjanını açar ve değiştirir. Tutulan ve onaylı sayıları sunucudan gelir; kontenjan bunların altına indirilemez.",
+    "purpose": "Bir oda tipinin gecelik kontenjanını girip değiştirebilirsiniz. Kontenjan, tutulmuş ve onaylanmış oda sayısının altına indirilemez.",
     "sections": [
       {
         "label": "Sezonu aç",
@@ -813,7 +890,7 @@
 
   "desk": {
     "title": "Gelenler / Gidenler",
-    "purpose": "Kapıdaki gün: onaylı rezervasyonların girişi, konaklayanların çıkışı ve gelmeyen misafirin bildirimi. Gece sayısını ve ücreti sunucu hesaplar.",
+    "purpose": "Bugün gelen konukların girişini, ayrılanların çıkışını ve gelmeyen konukları yönetirsiniz. Konaklama süresi ve ücret burada gösterilir.",
     "sections": [
       {
         "label": "Gelenler",
@@ -972,6 +1049,17 @@
   "invoiceNew": {
     "title": "Yeni fatura",
     "purpose": "Faturanın başlığını girersiniz: numara, tarih, matrah, KDV ve ödenecek toplam. Claim dağıtımı ve fatura görseli, fatura oluştuktan sonra kendi sayfasında yapılır.",
+    "guideSteps": [
+      {
+        "label": "Fatura no",
+        "body": "Kendi sisteminizde kestiğiniz faturanın numarası. Aynı numara ikinci kez kullanılamaz."
+      },
+      { "label": "Fatura tarihi", "body": "Faturanın düzenlendiği gün." },
+      {
+        "label": "Kaydet",
+        "body": "Faturayı taslak olarak oluşturur ve sayfasına götürür. Gönderim ayrı bir adımdır."
+      }
+    ],
     "sections": [
       {
         "label": "Fatura no",
@@ -1012,7 +1100,22 @@
 
   "invoice": {
     "title": "Fatura",
-    "purpose": "Tek bir fatura: başlığı, görseli, hangi claim'lere dağıtıldığı ve gönderimi. Dağıtım toplamı ile farkı sunucu hesaplar; ekran toplamaz.",
+    "purpose": "Bir faturanın bilgilerini, görselini, hizmet beyanlarına dağıtılan tutarları ve gönderim durumunu gösterir. Dağıtım toplamını ve kalan farkı kontrol edebilirsiniz.",
+    "guideSteps": [
+      {
+        "label": "Fatura görseli",
+        "body": "Faturanın dosyası. Dosya taranır; ödeyen kurum görseli zorunlu tutuyorsa gönderim onu ister."
+      },
+      {
+        "label": "Claim dağıtımı",
+        "body": "Faturanızı hangi claim'lere, ne kadar dağıttığınız. Bir claim'in onaylı toplamının üstünde dağıtım sunucu tarafından reddedilir."
+      },
+      {
+        "label": "Gönder",
+        "body": "Faturayı ödeyen kuruma gönderir. Gönderilen fatura düzenlenemez; bir icmale alınmayı bekler."
+      }
+    ],
+    "cautions": [{ "label": "Gönderim", "body": "Gönderilen fatura düzenlenemez." }],
     "sections": [
       {
         "label": "Fatura",
@@ -1146,6 +1249,11 @@
   "batchNew": {
     "title": "Yeni icmal",
     "purpose": "Bir icmal tek bir dönemi, tek bir alanı ve tek bir para birimini kapsar. Faturalar icmal oluştuktan sonra kendi sayfasında seçilir.",
+    "guideSteps": [
+      { "label": "Dönem başı", "body": "İcmalin kapsadığı ilk gün." },
+      { "label": "Dönem sonu", "body": "İcmalin kapsadığı son gün." },
+      { "label": "Kaydet", "body": "İcmali taslak olarak oluşturur ve sayfasına götürür." }
+    ],
     "sections": [
       {
         "label": "Dönem başı",
@@ -1174,7 +1282,22 @@
 
   "batch": {
     "title": "İcmal",
-    "purpose": "Tek bir icmal: taslakken içindeki faturalar seçilir ve gönderilir; sonrasında her faturanın kararı, gerekçesi ve sunucunun hesapladığı toplamlar görünür.",
+    "purpose": "Taslak icmaldeki faturaları seçip gönderirsiniz. Gönderimden sonra her faturanın kararını, gerekçesini ve icmal toplamlarını izlersiniz.",
+    "guideSteps": [
+      {
+        "label": "İcmaldeki faturalar",
+        "body": "İcmale alınabilecek gönderilmiş faturalar ve şu anda içeride olanlar. Yalnızca tek ödeyen, tek alan ve tek para birimi bir icmalde birleşebilir."
+      },
+      {
+        "label": "Faturaları kaydet",
+        "body": "İcmalin içeriğini kaydeder. Yalnızca taslakta yapılabilir."
+      },
+      {
+        "label": "İcmali gönder",
+        "body": "İcmali ödeyen kuruma gönderir ve parolanızı yeniden ister. Gönderilen icmalin içeriği değişmez."
+      }
+    ],
+    "cautions": [{ "label": "Gönderim", "body": "Gönderilen icmalin içeriği değişmez." }],
     "sections": [
       {
         "label": "İcmaldeki faturalar",
@@ -1234,7 +1357,7 @@
 
   "statement": {
     "title": "Cari ekstre",
-    "purpose": "Seçtiğiniz dönemde ne faturaladığınız, üzerine ne karar verildiği, neyin mutabakata bağlandığı ve ne ödendiği. İtiraz ederken dayanacağınız rakamlar bunlardır ve hepsi sunucunundur.",
+    "purpose": "Seçtiğiniz dönemin faturalarını, kararlarını, mutabakatlarını ve ödemelerini karşılaştırırsınız. İtiraz için gereken tutarları burada görebilirsiniz.",
     "sections": [
       {
         "label": "Faturalanan",

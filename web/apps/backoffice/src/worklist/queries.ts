@@ -2,6 +2,8 @@ import type {
   AddWorkItemComment,
   CompleteWorkItem,
   ReassignWorkItem,
+  RecoverWorkItem,
+  AcknowledgeReconciliationWorkItem,
   WorkItemListQuery,
 } from '@kapsora/api-client';
 import { useSession, useTenantId } from '@kapsora/auth';
@@ -85,6 +87,16 @@ export function useWorkItemCommands() {
     reassign: useMutation({
       mutationFn: (v: { id: string; etag: string; body: ReassignWorkItem }) =>
         ops.worklist.reassignItem(tenantId, v.id, v.etag, v.body),
+      onSettled: settle,
+    }),
+    recover: useMutation({
+      mutationFn: (v: { id: string; etag: string; body: RecoverWorkItem }) =>
+        ops.worklist.recoverItem(tenantId, v.id, v.etag, v.body),
+      onSettled: settle,
+    }),
+    acknowledgeReconciliation: useMutation({
+      mutationFn: (v: { id: string; etag: string; body: AcknowledgeReconciliationWorkItem }) =>
+        ops.worklist.acknowledgeReconciliationItem(tenantId, v.id, v.etag, v.body),
       onSettled: settle,
     }),
     comment: useMutation({

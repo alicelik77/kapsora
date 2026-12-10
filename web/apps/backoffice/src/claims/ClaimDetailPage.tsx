@@ -67,6 +67,45 @@ function ServiceCell({ line }: { line: ClaimLine }) {
   return <>{name === undefined ? '…' : (name ?? '—')}</>;
 }
 
+function SpecialtyDetails({ line }: { line: ClaimLine }) {
+  const { t } = useTranslation();
+  if (!line.deviceItem && !line.surgery && !line.pricingEvidence) return null;
+  const evidence = line.pricingEvidence;
+  return (
+    <div className="text-fg-muted mt-1 grid gap-0.5 text-xs">
+      {line.deviceItem ? (
+        <span>
+          {t('claims.specialty.device')}:{' '}
+          <span className="font-mono">{line.deviceItem.barcode}</span>
+          {' · '}
+          {line.deviceItem.codeSystemCode}/{line.deviceItem.codeSystemVersion}
+        </span>
+      ) : null}
+      {line.surgery ? (
+        <span>
+          {t('claims.specialty.surgery')}:{' '}
+          <span className="font-mono">{line.surgery.operatorPractitionerId}</span>
+          {line.surgery.specialCircumstanceCodes.length
+            ? ` · ${line.surgery.specialCircumstanceCodes.join(', ')}`
+            : ''}
+        </span>
+      ) : null}
+      {evidence ? (
+        <span>
+          {t('claims.specialty.base')}: {evidence.baseContractAmount} ·{' '}
+          {t('claims.specialty.result')}: {evidence.resultingContractAmount}
+          {evidence.appliedCriterionCodes.length
+            ? ` · ${t('claims.specialty.applied')}: ${evidence.appliedCriterionCodes.join(', ')}`
+            : ''}
+          {evidence.unpricedCriterionCodes.length
+            ? ` · ${t('claims.specialty.unpriced')}: ${evidence.unpricedCriterionCodes.join(', ')}`
+            : ''}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function DiagnosisCell({
   id,
   diagnoses,
@@ -282,6 +321,9 @@ function Lines({
       <div className="grid min-w-[16rem] gap-2" data-testid={`decision-${line.lineNo}`}>
         <Field label={t('claims.review.decision')}>
           <Select
+            data-tour={
+              line.lineNo === 1 && stage === 'MEDICAL' ? 'inpatient-medical-decision' : undefined
+            }
             name={`decisions.${line.lineNo}.decision`}
             aria-label={`${t('claims.review.decision')} ${line.lineNo}`}
             value={d.decision}
@@ -412,7 +454,12 @@ function Lines({
                 <DiagnosisCell id={line.diagnosisId} diagnoses={diagnoses} />
               </TD>
             ) : null}
-            {clinical ? <TD className="break-words">{line.description ?? '—'}</TD> : null}
+            {clinical ? (
+              <TD className="break-words">
+                {line.description ?? '—'}
+                <SpecialtyDetails line={line} />
+              </TD>
+            ) : null}
             <TD className="text-right font-mono">
               {qty(line.quantity)} {t(`units.${line.unitType}`)}
             </TD>
@@ -472,7 +519,10 @@ function Lines({
                 <DiagnosisCell id={line.diagnosisId} diagnoses={diagnoses} />
               </dd>
               <dt className="text-fg-muted">{t('claims.lines.description')}</dt>
-              <dd className="break-words">{line.description ?? '—'}</dd>
+              <dd className="break-words">
+                {line.description ?? '—'}
+                <SpecialtyDetails line={line} />
+              </dd>
             </dl>
           ) : (
             <dl className="grid grid-cols-[minmax(0,6rem)_minmax(0,1fr)] gap-x-3 gap-y-1">
@@ -526,6 +576,7 @@ function Lines({
               disabled={commands.decide.isPending}
               onClick={() => void save()}
               data-testid="save-decisions"
+              data-tour={stage === 'MEDICAL' ? 'inpatient-save-decisions' : undefined}
             >
               {t('claims.review.submit')}
             </Button>
@@ -782,13 +833,25 @@ function ClaimDetailContent({ claimId }: { claimId: string }) {
           />
         }
         actions={
-          <div className="flex flex-wrap items-center gap-2" data-testid="claim-commands">
-            <Badge tone={claimTone(claim.status)} data-testid="claim-status">
+          <div
+            className="flex flex-wrap items-center gap-2"
+            data-testid="claim-commands"
+            data-tour="inpatient-claim-status"
+          >
+            <Badge
+              tone={claimTone(claim.status)}
+              data-testid="claim-status"
+              data-tour="claim-detail-status"
+            >
               {t(`claims.status.${claim.status}`)}
             </Badge>
             {own && reviewing ? <OwnFileNotice /> : null}
             {mayFinish && allDecided ? (
-              <Button size="sm" onClick={() => openCommand('approve')}>
+              <Button
+                size="sm"
+                onClick={() => openCommand('approve')}
+                data-tour="inpatient-claim-approve"
+              >
                 {t('claims.commands.approve')}
               </Button>
             ) : null}
@@ -995,6 +1058,11 @@ function ClaimDetailContent({ claimId }: { claimId: string }) {
               {t('common.cancel')}
             </Button>
             <Button
+              data-tour={
+                activeCommand?.stage === 'MEDICAL' && activeCommand.type === 'approve'
+                  ? 'medical-claim-confirm'
+                  : undefined
+              }
               variant={activeCommand?.type === 'reject' ? 'danger' : 'primary'}
               loading={pending}
               disabled={!activeCommand || !REASON_CODE.test(reasonCode) || pending}
@@ -1012,6 +1080,11 @@ function ClaimDetailContent({ claimId }: { claimId: string }) {
             requiredLabel={t('common.requiredMark')}
           >
             <Input
+              data-tour={
+                activeCommand?.stage === 'MEDICAL' && activeCommand.type === 'approve'
+                  ? 'medical-claim-reason'
+                  : undefined
+              }
               name="reasonCode"
               value={reasonCode}
               onChange={(e) => setReasonCode(e.target.value.toUpperCase())}

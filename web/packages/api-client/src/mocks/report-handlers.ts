@@ -35,6 +35,7 @@ import {
 } from './data';
 import {
   ANY,
+  appOfGrant,
   decodeCursor,
   encodeCursor,
   guardTenant,
@@ -47,6 +48,7 @@ import {
   requireIdempotencyKey,
   validationFailed,
   wait,
+  withinPeriod,
   withinScope,
   type FieldError,
   type MockApi,
@@ -59,6 +61,45 @@ import { NO_STORE } from './health-handlers';
 const PERMISSION_REPORT_READ = 'report.read';
 const PERMISSION_REPORT_EXPORT = 'report.export';
 const PERMISSION_REPORT_EXPORT_SENSITIVE = 'report.export.sensitive';
+const GRANT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+
+/** Only grant sets carrying report.read contribute to a report resource boundary. */
+function reportReadScope(api: MockApi, session: MockSession, tenantId: string): string[] | null {
+  const tenant = api.world.tenants.find((row) => row.id === tenantId);
+  if (!tenant) return [];
+  const now = new Date().toISOString();
+  const organizations = new Set<string>();
+  for (const grant of session.account.memberships) {
+    if (
+      grant.tenantCode !== tenant.code ||
+      grant.membershipOnly ||
+      grant.validityEmpty ||
+      !withinPeriod(now, grant.validFrom ?? null, grant.validTo ?? null) ||
+      (session.app !== null && appOfGrant(grant.scopes) !== session.app) ||
+      !grant.permissions.includes(PERMISSION_REPORT_READ)
+    )
+      continue;
+    // Native IAM has one scope per grant row. A synthetic mixed TENANT grant
+    // must never turn a provider-app grant into tenant-wide report authority.
+    if (grant.scopes?.some((scope) => scope.type === 'TENANT') && grant.scopes.length !== 1) {
+      continue;
+    }
+    // The mock's omitted scopes encode a tenant grant, as its seed accounts do.
+    if (!grant.scopes?.length) return null;
+    for (const scope of grant.scopes) {
+      if (scope.type === 'TENANT' && scope.id === null) return null;
+      if (
+        scope.type === 'ORGANIZATION' &&
+        scope.id !== null &&
+        GRANT_UUID.test(scope.id) &&
+        scope.id.toLowerCase() !== NIL_UUID
+      )
+        organizations.add(scope.id);
+    }
+  }
+  return [...organizations];
+}
 
 /** report.export.kind, as migration 000047 writes it. */
 const EXPORT_KINDS = new Set<string>([
@@ -226,7 +267,7 @@ export function reportHandlers(api: MockApi): HttpHandler[] {
       const g = guardTenant(api, request, PERMISSION_REPORT_READ, false);
       if ('error' in g) return g.error;
       const providerId = pathParam(params, 'providerId');
-      const scope = organizationScope(api, g.session, g.tenantId);
+      const scope = reportReadScope(api, g.session, g.tenantId);
       if (scope !== null && !withinScope(scope, providerId)) {
         return problem(
           api,
@@ -397,7 +438,15 @@ export function reportHandlers(api: MockApi): HttpHandler[] {
       const provider = url.searchParams.get('providerOrganizationId');
       const periodFrom = url.searchParams.get('periodFrom');
       const periodTo = url.searchParams.get('periodTo');
-      const scope = organizationScope(api, g.session, g.tenantId);
+      const scope = reportReadScope(api, g.session, g.tenantId);
+      if (provider && scope !== null && !withinScope(scope, provider)) {
+        return problem(
+          api,
+          403,
+          'REPORT_PROVIDER_SCOPE',
+          'Bu sağlayıcının raporlarını göremezsiniz',
+        );
+      }
 
       const rows = world()
         .reconciliationRuns.filter((row) => {
@@ -433,7 +482,7 @@ export function reportHandlers(api: MockApi): HttpHandler[] {
       if (!row) {
         return problem(api, 404, 'RECONCILIATION_RUN_NOT_FOUND', 'Mutabakat kaydı bulunamadı');
       }
-      const scope = organizationScope(api, g.session, g.tenantId);
+      const scope = reportReadScope(api, g.session, g.tenantId);
       if (
         scope !== null &&
         (row.providerOrganizationId === null || !withinScope(scope, row.providerOrganizationId))
@@ -447,7 +496,7 @@ export function reportHandlers(api: MockApi): HttpHandler[] {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_REPORT_READ, false);
       if ('error' in g) return g.error;
-      const scope = organizationScope(api, g.session, g.tenantId);
+      const scope = reportReadScope(api, g.session, g.tenantId);
       const asOf = new Date();
       const inScope = (providerOrganizationId: string): boolean =>
         scope === null || withinScope(scope, providerOrganizationId);
@@ -519,17 +568,43 @@ export function reportHandlers(api: MockApi): HttpHandler[] {
           rows.reduce((total, s) => total + toMicros(s.payableAmount) - toMicros(s.paidAmount), 0n),
         );
 
-      const reimbursements = world().reimbursements.filter(
-        (r) => r.tenantId === g.tenantId && REIMBURSEMENT_STATUSES.includes(r.status),
+      const reimbursements =
+        scope === null
+          ? world().reimbursements.filter(
+              (r) => r.tenantId === g.tenantId && REIMBURSEMENT_STATUSES.includes(r.status),
+            )
+          : [];
+      const workItems =
+        scope === null
+          ? world().workItems.filter(
+              (w) =>
+                w.tenantId === g.tenantId &&
+                WORK_ITEM_STATUSES.includes(w.status) &&
+                w.dueAt !== null &&
+                w.dueAt !== undefined &&
+                Date.parse(w.dueAt) < asOf.getTime(),
+            )
+          : [];
+      const reviewQueueIds = new Set(
+        world()
+          .workQueues.filter((q) => q.tenantId === g.tenantId && q.code === 'BATCH_REVIEW')
+          .map((q) => q.id),
       );
-      const workItems = world().workItems.filter(
-        (w) =>
-          w.tenantId === g.tenantId &&
-          WORK_ITEM_STATUSES.includes(w.status) &&
-          w.dueAt !== null &&
-          w.dueAt !== undefined &&
-          Date.parse(w.dueAt) < asOf.getTime(),
-      );
+      const scopedBatchIds = new Set(batches.map((b) => b.id));
+      const oldestBatchSla =
+        world()
+          .workItems.filter(
+            (w) =>
+              w.tenantId === g.tenantId &&
+              reviewQueueIds.has(w.queueId) &&
+              WORK_ITEM_STATUSES.includes(w.status) &&
+              (scope === null ||
+                (w.aggregateType === 'BATCH' && scopedBatchIds.has(w.aggregateId))),
+          )
+          .map((w) => w.dueAt)
+          .filter((v): v is string => typeof v === 'string')
+          .sort()
+          .at(0) ?? null;
 
       const body: Schemas['OperationsDashboard'] = {
         asOf: asOf.toISOString(),
@@ -544,15 +619,7 @@ export function reportHandlers(api: MockApi): HttpHandler[] {
               .filter((v): v is string => typeof v === 'string')
               .sort()
               .at(0) ?? null,
-          oldestSlaDueAt:
-            world()
-              .workItems.filter(
-                (w) => w.tenantId === g.tenantId && WORK_ITEM_STATUSES.includes(w.status),
-              )
-              .map((w) => w.dueAt)
-              .filter((v): v is string => typeof v === 'string')
-              .sort()
-              .at(0) ?? null,
+          oldestSlaDueAt: oldestBatchSla,
           filter: { resource: 'batches', statuses: BATCH_STATUSES },
         },
         settlements: {
