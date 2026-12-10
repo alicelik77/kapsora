@@ -10,6 +10,8 @@ const base = process.env['E2E_EXISTING_UI_URL'] ?? '';
 const resumeRequestId = process.env['E2E_HEALTH_REIMBURSEMENT_REQUEST'] ?? '';
 const resumeDocumentId = process.env['E2E_HEALTH_REIMBURSEMENT_DOCUMENT'] ?? '';
 const resumeReimbursementId = process.env['E2E_HEALTH_REIMBURSEMENT_ID'] ?? '';
+const memberUsername = process.env['E2E_HEALTH_REIMBURSEMENT_USERNAME'] ?? 'member.a';
+const expectedPersonId = process.env['E2E_HEALTH_REIMBURSEMENT_PERSON'] ?? '';
 const amount = '125.50';
 
 test.use({ trace: 'off' });
@@ -68,11 +70,12 @@ test('member receipt and request gate lead to reviewed reimbursement, one money 
   const admin = new Actor(await apiRequest.newContext(), 'backoffice', true);
   const ids: Record<string, string> = {};
   try {
-    await member.login('member.a');
+    await member.login(memberUsername);
     await reviewer.login('financial.reviewer');
     await admin.login('admin.a');
     const me = (await member.call<S<'MyPerson'>>('GET', '/api/v1/me/person')).data;
     const personId = me.person.id;
+    if (expectedPersonId) expect(personId).toBe(expectedPersonId);
     ids['personId'] = personId;
     let serviceDate = todayIstanbul();
     let resumeRequest: S<'ServiceRequest'> | null = null;
@@ -88,7 +91,10 @@ test('member receipt and request gate lead to reviewed reimbursement, one money 
         row.validFrom <= serviceDate &&
         (!row.validTo || row.validTo > serviceDate),
     );
-    expect(enrollment, 'member.a needs an active DEMO_STANDARD enrollment today').toBeDefined();
+    expect(
+      enrollment,
+      `${memberUsername} needs an active DEMO_STANDARD enrollment today`,
+    ).toBeDefined();
     ids['enrollmentId'] = enrollment!.id;
     const definitions = (
       await member.call<{ items: S<'ServiceDefinition'>[] }>(

@@ -6,6 +6,11 @@ async function login(page: Page, username: string) {
   await page.getByLabel(/Kullanıcı adı/).fill(username);
   await page.getByLabel(/^Parola/).fill(PASSWORD);
   await page.getByRole('button', { name: 'Giriş yap' }).click();
+  await expect(page.getByTestId('remaining-list')).toBeVisible();
+  const tour = page.getByTestId('onboarding-tour');
+  if (await tour.isVisible()) {
+    await tour.getByRole('button', { name: 'Turu atla', exact: true }).click();
+  }
 }
 
 /**

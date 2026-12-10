@@ -20,6 +20,7 @@ test('clinical staff records care, then billing excludes an unready case and sub
 }) => {
   await page.goto('/');
   await login(page, 'provider.a');
+  await page.getByRole('button', { name: 'Turu atla' }).click();
   await expect(page.getByRole('heading', { name: 'Yeni talep' })).toBeVisible();
   const rail = page.getByRole('navigation', { name: 'Sağlayıcı portalı' });
   await rail.getByRole('link', { name: 'Vakalar' }).click();
@@ -84,6 +85,7 @@ test('clinical staff records care, then billing excludes an unready case and sub
   // or authorization/report, so it must be absent from the source choices.
   await page.getByRole('button', { name: 'Çıkış yap' }).click();
   await login(page, 'billing.a');
+  await page.getByRole('button', { name: 'Turu atla' }).click();
   await rail.getByRole('link', { name: "Claim'ler", exact: true }).click();
   await page.getByRole('link', { name: 'Yeni claim' }).click();
   await expect(page).toHaveURL(/\/claims\/new/);

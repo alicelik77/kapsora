@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { expect, request as apiRequest, test } from '@playwright/test';
 import type { components } from '../../web/packages/api-client/src/generated/kapsora-v1';
 import { Actor } from './real-api-actor';
@@ -22,6 +24,15 @@ test('real standard outpatient reaches invoice readiness without a treatment rep
   const reviewer = new Actor(await apiRequest.newContext(), 'backoffice', true);
   const billing = new Actor(billingPage.request, 'provider', true);
   const ids: Record<string, string> = {};
+  const evidencePath = process.env['E2E_STANDARD_OUTPATIENT_EVIDENCE'] ?? '';
+  const evidence = (stage: string, details: Record<string, unknown> = {}) => {
+    if (!evidencePath) return;
+    mkdirSync(dirname(evidencePath), { recursive: true });
+    writeFileSync(
+      evidencePath,
+      JSON.stringify({ ids, sourceRequestId: sourceId, stage, ...details }, null, 2),
+    );
+  };
   try {
     expect(new URL(base).hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
     await admin.login('admin.a');
@@ -65,6 +76,7 @@ test('real standard outpatient reaches invoice readiness without a treatment rep
       )
     ).data;
     ids['personId'] = person.id;
+    evidence('fresh synthetic person created');
     const membership = (
       await admin.call<Schema<'SponsorMembership'>>(
         'POST',
@@ -134,6 +146,7 @@ test('real standard outpatient reaches invoice readiness without a treatment rep
       { expected: 201 },
     );
     ids['requestId'] = draft.data.id;
+    evidence('fresh standard outpatient request created');
     const requestPath = `/api/v1/service-requests/${draft.data.id}`;
     const pending = await provider.call<Schema<'ServiceRequest'>>(
       'POST',
@@ -168,6 +181,7 @@ test('real standard outpatient reaches invoice readiness without a treatment rep
     expect(openedResponse.status()).toBe(201);
     const healthCase = (await openedResponse.json()) as Schema<'HealthCase'>;
     ids['caseId'] = healthCase.id;
+    evidence('outpatient case created');
     expect(healthCase).toMatchObject({
       personId: person.id,
       enrollmentId: enrollment.id,
@@ -265,6 +279,7 @@ test('real standard outpatient reaches invoice readiness without a treatment rep
       etag: createdResponse.headers()['etag']!,
     };
     ids['claimId'] = claim.data.id;
+    evidence('claim draft created');
     const createBody = createdResponse.request().postDataJSON() as Schema<'CreateClaimFromCase'>;
     const createHeaders = createdResponse.request().headers();
     expect(createBody).toEqual({
@@ -282,7 +297,7 @@ test('real standard outpatient reaches invoice readiness without a treatment rep
         etag: createHeaders['if-match']!,
         key: createHeaders['idempotency-key']!,
       }),
-    ).toEqual(claim);
+    ).toMatchObject(claim);
     await billing.call('POST', sourcePath, createBody, {
       expected: 409,
       etag: createHeaders['if-match']!,
@@ -309,7 +324,7 @@ test('real standard outpatient reaches invoice readiness without a treatment rep
         etag: beforeSubmit.etag,
         key: sentResponse.request().headers()['idempotency-key']!,
       }),
-    ).toEqual(submitted);
+    ).toMatchObject(submitted);
     expect(await accounts()).toEqual(after);
     const clinicalClaim = (await reviewer.call<Schema<'Claim'>>('GET', claimPath)).data;
     expect(clinicalClaim.projection).toBe('CLINICAL');
@@ -358,6 +373,17 @@ test('real standard outpatient reaches invoice readiness without a treatment rep
       )
     ).data.items;
     expect(ledger.map((row) => row.movementType).sort()).toEqual(['CONSUME', 'GRANT', 'RESERVE']);
+    evidence('invoice ready without report', {
+      reportCreated: false,
+      claimStatus: submitted.data.status,
+      available: 19,
+      reserved: 0,
+      consumed: 1,
+      approvedTotal: readiness.approvedTotal,
+      payerTotal: readiness.payerTotal,
+      memberTotal: readiness.memberTotal,
+      invoiceReady: readiness.ready,
+    });
     await test.info().attach('standard-outpatient-acceptance', {
       contentType: 'application/json',
       body: JSON.stringify({

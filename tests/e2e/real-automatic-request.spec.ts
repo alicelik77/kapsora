@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, request as apiRequest, test } from '@playwright/test';
 import type { components } from '../../web/packages/api-client/src/generated/kapsora-v1';
@@ -30,6 +32,12 @@ test('real automatic approval is confined to its program, replay-safe and visibl
   let programId: string | undefined;
   let configured = false;
   const requests: string[] = [];
+  const evidencePath = process.env['E2E_AUTOMATIC_REQUEST_EVIDENCE'] ?? '';
+  const evidence = (value: Record<string, unknown>) => {
+    if (!evidencePath) return;
+    mkdirSync(dirname(evidencePath), { recursive: true });
+    writeFileSync(evidencePath, JSON.stringify(value, null, 2));
+  };
   try {
     await admin.login('admin.a');
     await provider.login('provider.a');
@@ -122,6 +130,46 @@ test('real automatic approval is confined to its program, replay-safe and visibl
     ).data.items;
     const control = existing.find((r) => r.personDisplayName === 'Melis Üye')!;
     expect(control).toBeTruthy();
+    const baselinePlans = (
+      await admin.call<{ items: Schema<'Plan'>[] }>('GET', `/api/v1/programs/${baseline.id}/plans`)
+    ).data.items;
+    const baselinePlan = baselinePlans.find(
+      (plan) => plan.code === 'DEMO_STANDARD' && plan.status === 'ACTIVE',
+    );
+    expect(baselinePlan).toBeTruthy();
+    const outsidePerson = (
+      await admin.call<Schema<'Person'>>(
+        'POST',
+        '/api/v1/people',
+        { firstName: 'Deneme', lastName: `Manuelkontrol${randomUUID().slice(0, 8)}` },
+        { expected: 201 },
+      )
+    ).data;
+    const outsideMembership = (
+      await admin.call<Schema<'SponsorMembership'>>(
+        'POST',
+        `/api/v1/people/${outsidePerson.id}/memberships`,
+        {
+          sponsorOrganizationId: baseline.sponsorOrganizationId,
+          membershipType: 'EMPLOYEE',
+          validFrom: today,
+        },
+        { expected: 201 },
+      )
+    ).data;
+    const outsideEnrollment = (
+      await admin.call<Schema<'Enrollment'>>(
+        'POST',
+        `/api/v1/people/${outsidePerson.id}/enrollments`,
+        {
+          sponsorMembershipId: outsideMembership.id,
+          planId: baselinePlan!.id,
+          validFrom: today,
+          enrollmentReason: 'PC02_MANUAL_CONTROL_ACCEPTANCE',
+        },
+        { expected: 201 },
+      )
+    ).data;
     const draft = async (personId: string, enrollmentId: string, quantity = '1') => {
       const row = await provider.call<Schema<'ServiceRequest'>>(
         'POST',
@@ -142,7 +190,7 @@ test('real automatic approval is confined to its program, replay-safe and visibl
       requests.push(row.data.id);
       return row;
     };
-    const outside = await draft(control.personId, control.enrollmentId);
+    const outside = await draft(outsidePerson.id, outsideEnrollment.id);
     expect(
       (
         await provider.call<Schema<'ServiceRequest'>>(
@@ -186,6 +234,16 @@ test('real automatic approval is confined to its program, replay-safe and visibl
     expect(replay).toEqual(approved);
     await provider.call('POST', path + '/submit', {}, { etag: approved.etag, expected: 409 });
     expect(await accounts()).toEqual(before);
+    evidence({
+      programId,
+      planId: fixture.planId,
+      personId: person.id,
+      enrollmentId: enrollment.id,
+      requestId: ready.data.id,
+      manualControlPersonId: outsidePerson.id,
+      automaticStatus: approved.data.status,
+      ledgerAccountsUnchanged: true,
+    });
     await page.goto(base + `/portal/requests/${ready.data.id}`);
     await page.getByLabel(/Kullanıcı adı/).fill('provider.a');
     await page

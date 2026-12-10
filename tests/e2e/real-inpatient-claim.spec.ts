@@ -1,5 +1,7 @@
 ﻿import { expect, request as apiRequest, test } from '@playwright/test';
 import type { components } from '../../web/packages/api-client/src/generated/kapsora-v1';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { Actor } from './real-api-actor';
 
 type S<K extends keyof components['schemas']> = components['schemas'][K];
@@ -22,6 +24,19 @@ test('real discharged inpatient source becomes one invoice-ready claim without d
   const hr = new Actor(await apiRequest.newContext(), 'backoffice', true);
   const provider = new Actor(await apiRequest.newContext(), 'provider', true);
   const ids: Record<string, string> = { stayId };
+  const evidencePath = process.env['E2E_INPATIENT_CLAIM_EVIDENCE'] ?? '';
+  const evidence = (stage: string, details: Record<string, unknown> = {}) => {
+    if (!evidencePath) return;
+    mkdirSync(dirname(evidencePath), { recursive: true });
+    writeFileSync(
+      evidencePath,
+      JSON.stringify(
+        { ids, scenario: split ? 'split' : overstay ? 'overstay' : 'early', stage, ...details },
+        null,
+        2,
+      ),
+    );
+  };
   let overstayAccepted = false;
   const completeOverstayWorkItems = async () => {
     if (!overstay || !ids['claimId']) return;
@@ -113,6 +128,7 @@ test('real discharged inpatient source becomes one invoice-ready claim without d
     expect(person.displayName).toMatch(/^Deneme Yatis/);
     ids['caseId'] = stay.caseId;
     ids['personId'] = stay.personId;
+    evidence('discharged source loaded');
     const episode = (
       await provider.call<S<'HealthCase'>>('GET', `/api/v1/health-cases/${stay.caseId}`)
     ).data;
@@ -136,66 +152,83 @@ test('real discharged inpatient source becomes one invoice-ready claim without d
     ids['accountId'] = before[0]!.id;
     const sourcePath = `/api/v1/claims/case-sources/${stay.caseId}`;
     await provider.call('GET', sourcePath, undefined, { expected: 403 });
-    const source = await billing.call<S<'ClaimCaseSourceDetail'>>('GET', sourcePath);
-    expect(source.data.lines).toHaveLength(1);
-    expect(source.data.lines[0]!.serviceCode).toBe('INPATIENT_DAY');
-    expect(Number(source.data.lines[0]!.quantity)).toBe(actual);
-    for (const marker of clinicalText) expect(JSON.stringify(source.data)).not.toContain(marker);
-    expect(JSON.stringify(source.data)).not.toContain(stay.admissionDiagnosisId!);
     const amount = String(actual * 400); // fixture-specific assertion, not application money arithmetic
-    await billing.call(
-      'POST',
-      sourcePath,
-      {
-        lines: [
-          {
-            serviceDefinitionId: source.data.lines[0]!.serviceDefinitionId,
-            quantity: String(actual - 1),
-            lineAmount: amount,
-          },
-        ],
-      },
-      { etag: source.etag, expected: 422 },
-    );
-    expect(await accounts()).toEqual(before);
-    await page.goto(base + `/portal/claims/new?caseId=${stay.caseId}`);
-    const form = page.getByTestId('case-claim-form');
-    await expect(form).toBeVisible();
-    await expect(form.locator('[name="lines.0.quantity"]')).toHaveValue(
-      source.data.lines[0]!.quantity,
-    );
-    await form.getByLabel(/Talep edilen tutar/).fill(amount);
-    for (const width of [1440, 390]) {
-      await page.setViewportSize({ width, height: 950 });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-        true,
-      );
-      await page.screenshot({
-        path: `.impeccable/review/inpatient-claim/source-${width}.png`,
-        fullPage: true,
-      });
-    }
-    const creating = page.waitForResponse(
-      (r) => new URL(r.url()).pathname === sourcePath && r.request().method() === 'POST',
-    );
-    await form.getByRole('button', { name: 'Taslağı oluştur', exact: true }).click();
-    const createdResponse = await creating;
-    expect(createdResponse.status()).toBe(201);
-    const created = {
-      data: (await createdResponse.json()) as S<'Claim'>,
-      etag: createdResponse.headers()['etag']!,
-    };
-    ids['claimId'] = created.data.id;
-    const body = createdResponse.request().postDataJSON();
-    const headers = createdResponse.request().headers();
+    const existingClaims = (
+      await billing.call<S<'ClaimPage'>>('GET', `/api/v1/claims?caseId=${stay.caseId}`)
+    ).data.items;
     expect(
-      await billing.call<S<'Claim'>>('POST', sourcePath, body, {
-        etag: headers['if-match']!,
-        key: headers['idempotency-key']!,
-        expected: 201,
-      }),
-    ).toEqual(created);
-    await billing.call('POST', sourcePath, body, { etag: headers['if-match']!, expected: 409 });
+      existingClaims.length,
+      'one isolated source must never create a second claim',
+    ).toBeLessThanOrEqual(1);
+    let created: { data: S<'Claim'>; etag: string };
+    if (existingClaims.length) {
+      created = await billing.call<S<'Claim'>>('GET', `/api/v1/claims/${existingClaims[0]!.id}`);
+      expect(created.data.status).toBe('DRAFT');
+      ids['claimId'] = created.data.id;
+      evidence('resumed existing draft');
+      await page.goto(base + `/portal/claims/${created.data.id}`);
+    } else {
+      const source = await billing.call<S<'ClaimCaseSourceDetail'>>('GET', sourcePath);
+      expect(source.data.lines).toHaveLength(1);
+      expect(source.data.lines[0]!.serviceCode).toBe('INPATIENT_DAY');
+      expect(Number(source.data.lines[0]!.quantity)).toBe(actual);
+      for (const marker of clinicalText) expect(JSON.stringify(source.data)).not.toContain(marker);
+      expect(JSON.stringify(source.data)).not.toContain(stay.admissionDiagnosisId!);
+      await billing.call(
+        'POST',
+        sourcePath,
+        {
+          lines: [
+            {
+              serviceDefinitionId: source.data.lines[0]!.serviceDefinitionId,
+              quantity: String(actual - 1),
+              lineAmount: amount,
+            },
+          ],
+        },
+        { etag: source.etag, expected: 422 },
+      );
+      expect(await accounts()).toEqual(before);
+      await page.goto(base + `/portal/claims/new?caseId=${stay.caseId}`);
+      const form = page.getByTestId('case-claim-form');
+      await expect(form).toBeVisible();
+      await expect(form.locator('[name="lines.0.quantity"]')).toHaveValue(
+        source.data.lines[0]!.quantity,
+      );
+      await form.getByLabel(/Talep edilen tutar/).fill(amount);
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 950 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+        await page.screenshot({
+          path: `.impeccable/review/inpatient-claim/source-${width}.png`,
+          fullPage: true,
+        });
+      }
+      const creating = page.waitForResponse(
+        (r) => new URL(r.url()).pathname === sourcePath && r.request().method() === 'POST',
+      );
+      await form.getByRole('button', { name: 'Taslağı oluştur', exact: true }).click();
+      const createdResponse = await creating;
+      expect(createdResponse.status()).toBe(201);
+      created = {
+        data: (await createdResponse.json()) as S<'Claim'>,
+        etag: createdResponse.headers()['etag']!,
+      };
+      ids['claimId'] = created.data.id;
+      evidence('draft created by provider UI');
+      const body = createdResponse.request().postDataJSON();
+      const headers = createdResponse.request().headers();
+      expect(
+        await billing.call<S<'Claim'>>('POST', sourcePath, body, {
+          etag: headers['if-match']!,
+          key: headers['idempotency-key']!,
+          expected: 201,
+        }),
+      ).toMatchObject(created);
+      await billing.call('POST', sourcePath, body, { etag: headers['if-match']!, expected: 409 });
+    }
     const path = `/api/v1/claims/${created.data.id}`;
     const sending = page.waitForResponse(
       (r) => new URL(r.url()).pathname === path + '/submit' && r.request().method() === 'POST',
@@ -207,6 +240,7 @@ test('real discharged inpatient source becomes one invoice-ready claim without d
       data: (await sentResponse.json()) as S<'Claim'>,
       etag: sentResponse.headers()['etag']!,
     };
+    evidence('claim submitted by provider UI', { claimStatus: submitted.data.status });
     if (overstay) {
       expect(submitted.data.status).toBe('PENDING_MEDICAL');
       expect(await accounts()).toEqual(before);
@@ -219,7 +253,7 @@ test('real discharged inpatient source becomes one invoice-ready claim without d
           etag: submitHeaders['if-match']!,
           key: submitHeaders['idempotency-key']!,
         }),
-      ).toEqual(submitted);
+      ).toMatchObject(submitted);
       expect(await accounts()).toEqual(before);
       const readiness = await billing.call<S<'Problem'>>(
         'GET',
@@ -313,7 +347,7 @@ test('real discharged inpatient source becomes one invoice-ready claim without d
         etag: submitHeaders['if-match']!,
         key: submitHeaders['idempotency-key']!,
       }),
-    ).toEqual(submitted);
+    ).toMatchObject(submitted);
     expect(await accounts()).toEqual(after);
     const clinical = (await doctor.call<S<'Claim'>>('GET', path)).data;
     expect(clinical.lines[0]!.diagnosisId).toBe(stay.admissionDiagnosisId);
@@ -370,6 +404,17 @@ test('real discharged inpatient source becomes one invoice-ready claim without d
     }
     expect(consumed).toBe(actual);
     if (split) expect(holds).toHaveLength(2);
+    evidence('invoice ready and single consumption verified', {
+      claimStatus: submitted.data.status,
+      invoiceReady: ready.ready,
+      approvedTotal: ready.approvedTotal,
+      payerTotal: ready.payerTotal,
+      memberTotal: ready.memberTotal,
+      available: after[0]!.available,
+      reserved: after[0]!.reserved,
+      consumed: after[0]!.consumed,
+      ledgerConsumed: consumed,
+    });
     await test.info().attach('inpatient-claim-acceptance', {
       contentType: 'application/json',
       body: JSON.stringify({

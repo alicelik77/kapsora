@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
+import { writeFile } from 'node:fs/promises';
 import { expect, request as apiRequest, test } from '@playwright/test';
 import type { components } from '../../web/packages/api-client/src/generated/kapsora-v1';
 import { Actor } from './real-api-actor';
@@ -405,7 +406,9 @@ test('real admission and extension reconcile early discharge against each origin
         key: dischargeResponse.request().headers()['idempotency-key']!,
       },
     );
-    expect(replay).toEqual(discharged);
+    expect(replay.data).toEqual(discharged.data);
+    expect(replay.etag).toBe(discharged.etag);
+    expect(replay.status).toBe(200);
     await provider.call(
       'POST',
       stayPath + '/discharge',
@@ -473,6 +476,11 @@ test('real admission and extension reconcile early discharge against each origin
       }),
     });
   } finally {
+    if (process.env['E2E_INPATIENT_EVIDENCE'])
+      await writeFile(
+        process.env['E2E_INPATIENT_EVIDENCE'],
+        JSON.stringify({ ids, scenario, accepted, origin: base }, null, 2),
+      );
     await test.info().attach('inpatient-fixture-ids', {
       contentType: 'application/json',
       body: JSON.stringify(ids),
@@ -501,7 +509,8 @@ test('real admission and extension reconcile early discharge against each origin
         }
       }
     } finally {
-      await Promise.all([admin.close(), provider.close(), doctor.close()]);
+      // Cleanup must not hide the failing operation when the test times out.
+      await Promise.allSettled([admin.close(), provider.close(), doctor.close()]);
     }
   }
 });

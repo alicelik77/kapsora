@@ -3,7 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { expect, type APIRequestContext } from '@playwright/test';
 
 const base = process.env['E2E_EXISTING_UI_URL'] ?? '';
-const password = process.env['KAPSORA_SEED_DEMO_PASSWORD'] ?? 'demo parola 2026 kapsora';
+const password =
+  process.env['KAPSORA_SEED_DEMO_PASSWORD'] ??
+  process.env['KAPSORA_CHECK_DEMO_PASSWORD'] ??
+  'demo parola 2026 kapsora';
 
 /** Separate cookie jars for the real actors. Credentials/bodies never enter test attachments. */
 export class Actor {
@@ -47,6 +50,8 @@ export class Actor {
     };
     const expected = Array.isArray(options.expected) ? options.expected : [options.expected ?? 200];
     const fetch = async () => {
+      if (process.env['E2E_ACCEPTANCE_PROGRESS'] === '1')
+        process.stdout.write(`API ${method} ${path.split('?')[0]}\n`);
       try {
         return await this.context.fetch(base + path, { ...requestOptions, timeout: 30_000 });
       } catch {
@@ -56,6 +61,8 @@ export class Actor {
       }
     };
     let response = await fetch();
+    if (process.env['E2E_ACCEPTANCE_PROGRESS'] === '1')
+      process.stdout.write(`API result ${response.status()}\n`);
     // Opt-in for long acceptance flows: honor server backpressure with the exact same
     // command key/body/ETag, never by raising limits or replaying other failures.
     for (
