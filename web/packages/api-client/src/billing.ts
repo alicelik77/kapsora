@@ -52,7 +52,8 @@ export type ClaimAdjustmentResult = components['schemas']['ClaimAdjustmentResult
 export type CreateClaimAdjustment = components['schemas']['CreateClaimAdjustment'];
 export type InvoiceElectronicNumber = components['schemas']['InvoiceElectronicNumber'];
 export type ProviderEInvoiceCapability = components['schemas']['ProviderEInvoiceCapability'];
-export type CreateProviderEInvoiceCapability = components['schemas']['CreateProviderEInvoiceCapability'];
+export type CreateProviderEInvoiceCapability =
+  components['schemas']['CreateProviderEInvoiceCapability'];
 
 export interface InvoiceListQuery {
   cursor?: string;
@@ -138,38 +139,90 @@ export function billingOperations(client: KapsoraClient) {
   });
 
   return {
-    async getElectronicNumber(tenantId: string,invoiceId: string) {
-      return (await unwrap(client.GET('/api/v1/invoices/{invoiceId}/electronic-number',
-        {params:{header:read(tenantId),path:{invoiceId}}}))).data;
+    async getElectronicNumber(tenantId: string, invoiceId: string) {
+      return (
+        await unwrap(
+          client.GET('/api/v1/invoices/{invoiceId}/electronic-number', {
+            params: { header: read(tenantId), path: { invoiceId } },
+          }),
+        )
+      ).data;
     },
-    async setElectronicNumber(tenantId:string,invoiceId:string,etag:string,number:string,idempotencyKey:string=randomId()) {
-      const result=await unwrap(client.PUT('/api/v1/invoices/{invoiceId}/electronic-number',
-        {params:{header:command(tenantId,etag,idempotencyKey),path:{invoiceId}},body:{number}}));
-      return versioned(result.data,result.response);
+    async setElectronicNumber(
+      tenantId: string,
+      invoiceId: string,
+      etag: string,
+      number: string,
+      idempotencyKey: string = randomId(),
+    ) {
+      const result = await unwrap(
+        client.PUT('/api/v1/invoices/{invoiceId}/electronic-number', {
+          params: { header: command(tenantId, etag, idempotencyKey), path: { invoiceId } },
+          body: { number },
+        }),
+      );
+      return versioned(result.data, result.response);
     },
-    async invoiceSummaryPDF(tenantId:string,invoiceId:string) {
-      const result=await unwrap(client.GET('/api/v1/invoices/{invoiceId}/summary.pdf',
-        {params:{header:read(tenantId),path:{invoiceId}},parseAs:'blob'}));
+    async invoiceSummaryPDF(tenantId: string, invoiceId: string) {
+      const result = await unwrap(
+        client.GET('/api/v1/invoices/{invoiceId}/summary.pdf', {
+          params: { header: read(tenantId), path: { invoiceId } },
+          parseAs: 'blob',
+        }),
+      );
       return result.data as Blob;
     },
-    async batchSummaryPDF(tenantId:string,batchId:string) {
-      const result=await unwrap(client.GET('/api/v1/batches/{batchId}/summary.pdf',
-        {params:{header:read(tenantId),path:{batchId}},parseAs:'blob'}));
+    async batchSummaryPDF(tenantId: string, batchId: string) {
+      const result = await unwrap(
+        client.GET('/api/v1/batches/{batchId}/summary.pdf', {
+          params: { header: read(tenantId), path: { batchId } },
+          parseAs: 'blob',
+        }),
+      );
       return result.data as Blob;
     },
-    async listEInvoiceCapabilities(tenantId:string,providerId:string){
-      return (await unwrap(client.GET('/api/v1/providers/{providerId}/einvoice-capabilities',
-        {params:{header:read(tenantId),path:{providerId}}}))).data;
+    async listEInvoiceCapabilities(tenantId: string, providerId: string) {
+      return (
+        await unwrap(
+          client.GET('/api/v1/providers/{providerId}/einvoice-capabilities', {
+            params: { header: read(tenantId), path: { providerId } },
+          }),
+        )
+      ).data;
     },
-    async createEInvoiceCapability(tenantId:string,providerId:string,body:CreateProviderEInvoiceCapability,idempotencyKey:string=randomId()){
-      const result=await unwrap(client.POST('/api/v1/providers/{providerId}/einvoice-capabilities',
-        {params:{header:create(tenantId,idempotencyKey),path:{providerId}},body}));
-      return versioned(result.data,result.response);
+    async createEInvoiceCapability(
+      tenantId: string,
+      providerId: string,
+      body: CreateProviderEInvoiceCapability,
+      idempotencyKey: string = randomId(),
+    ) {
+      const result = await unwrap(
+        client.POST('/api/v1/providers/{providerId}/einvoice-capabilities', {
+          params: { header: create(tenantId, idempotencyKey), path: { providerId } },
+          body,
+        }),
+      );
+      return versioned(result.data, result.response);
     },
-    async activateEInvoiceCapability(tenantId:string,providerId:string,capabilityId:string,etag:string,idempotencyKey:string=randomId()){
-      const result=await unwrap(client.POST('/api/v1/providers/{providerId}/einvoice-capabilities/{capabilityId}/activate',
-        {params:{header:command(tenantId,etag,idempotencyKey),path:{providerId,capabilityId}}}));
-      return versioned(result.data,result.response);
+    async activateEInvoiceCapability(
+      tenantId: string,
+      providerId: string,
+      capabilityId: string,
+      etag: string,
+      idempotencyKey: string = randomId(),
+    ) {
+      const result = await unwrap(
+        client.POST(
+          '/api/v1/providers/{providerId}/einvoice-capabilities/{capabilityId}/activate',
+          {
+            params: {
+              header: command(tenantId, etag, idempotencyKey),
+              path: { providerId, capabilityId },
+            },
+          },
+        ),
+      );
+      return versioned(result.data, result.response);
     },
     // --- Earnings and adjustments ---------------------------------------------------------
 
@@ -254,8 +307,15 @@ export function billingOperations(client: KapsoraClient) {
       ).data;
     },
 
-    async listInvoiceCreators(tenantId: string, query: {q?: string; cursor?: string; limit?: number} = {}): Promise<RecordCreatorOptionPage> {
-      return (await unwrap(client.GET('/api/v1/invoices/creators', {params: {header: read(tenantId), query}}))).data;
+    async listInvoiceCreators(
+      tenantId: string,
+      query: { q?: string; cursor?: string; limit?: number } = {},
+    ): Promise<RecordCreatorOptionPage> {
+      return (
+        await unwrap(
+          client.GET('/api/v1/invoices/creators', { params: { header: read(tenantId), query } }),
+        )
+      ).data;
     },
 
     async createInvoice(
@@ -394,8 +454,15 @@ export function billingOperations(client: KapsoraClient) {
       ).data;
     },
 
-    async listBatchCreators(tenantId: string, query: {q?: string; cursor?: string; limit?: number} = {}): Promise<RecordCreatorOptionPage> {
-      return (await unwrap(client.GET('/api/v1/batches/creators', {params: {header: read(tenantId), query}}))).data;
+    async listBatchCreators(
+      tenantId: string,
+      query: { q?: string; cursor?: string; limit?: number } = {},
+    ): Promise<RecordCreatorOptionPage> {
+      return (
+        await unwrap(
+          client.GET('/api/v1/batches/creators', { params: { header: read(tenantId), query } }),
+        )
+      ).data;
     },
 
     async createBatch(

@@ -35,12 +35,24 @@ async function mount(reportId: string, supplied?: ReturnType<typeof createServic
 it('edits configured specialty fields and preserves unknown versus false', async () => {
   const draft = api.world.medicalReports.find((row) => row.status === 'DRAFT')!;
   const services = createServices({ baseUrl: 'http://mock.test' });
-  vi.spyOn(services.ops.reportDetailSchemas, 'list').mockResolvedValue({ items: [{
-    id: crypto.randomUUID(), reportType: draft.reportType, reportSubtype: draft.reportSubtype,
-    schemaVersion: 'TEST_V1', allowedDetailKeys: ['attemptCount', 'sharedChild'],
-    allowedServiceDefinitionIds: [], preparationTypes: ['SPECIALIST'], sourceRef: 'synthetic fixture',
-    effectiveFrom: '2026-01-01', status: 'ACTIVE', rowVersion: 2, createdAt: '2026-01-01T00:00:00Z',
-  }] });
+  vi.spyOn(services.ops.reportDetailSchemas, 'list').mockResolvedValue({
+    items: [
+      {
+        id: crypto.randomUUID(),
+        reportType: draft.reportType,
+        reportSubtype: draft.reportSubtype,
+        schemaVersion: 'TEST_V1',
+        allowedDetailKeys: ['attemptCount', 'sharedChild'],
+        allowedServiceDefinitionIds: [],
+        preparationTypes: ['SPECIALIST'],
+        sourceRef: 'synthetic fixture',
+        effectiveFrom: '2026-01-01',
+        status: 'ACTIVE',
+        rowVersion: 2,
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+    ],
+  });
   const { user } = await mount(draft.id, services);
   await screen.findByTestId('report-specialty-details');
   await user.type(field('externalReportNumber'), 'OUT-123');
@@ -48,12 +60,21 @@ it('edits configured specialty fields and preserves unknown versus false', async
   await user.type(field('attemptCount'), '2');
   await user.selectOptions(field('sharedChild'), 'false');
   const patch = vi.spyOn(services.ops.reports, 'patchDraft');
-  await user.click(screen.getByTestId('report-header-form').querySelector('button[type="submit"]')!);
+  await user.click(
+    screen.getByTestId('report-header-form').querySelector('button[type="submit"]')!,
+  );
   await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
-  expect(patch.mock.calls[0]![3]).toEqual(expect.objectContaining({
-    externalReportNumber: 'OUT-123', preparationType: 'SPECIALIST',
-    specialtyDetails: expect.objectContaining({ schemaVersion: 'TEST_V1', attemptCount: 2, sharedChild: false }),
-  }));
+  expect(patch.mock.calls[0]![3]).toEqual(
+    expect.objectContaining({
+      externalReportNumber: 'OUT-123',
+      preparationType: 'SPECIALIST',
+      specialtyDetails: expect.objectContaining({
+        schemaVersion: 'TEST_V1',
+        attemptCount: 2,
+        sharedChild: false,
+      }),
+    }),
+  );
 });
 
 function field(name: string) {

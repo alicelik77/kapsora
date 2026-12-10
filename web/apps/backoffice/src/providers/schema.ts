@@ -201,7 +201,11 @@ export const practitionerFormSchema = z
     fullName: z.string().trim().min(2, 'MIN_LENGTH:2').max(200, 'MAX_LENGTH:200'),
     title: z.string().trim().max(60, 'MAX_LENGTH:60'),
     branchCode: z.string().trim().max(40, 'MAX_LENGTH:40'),
-    diplomaNumber: z.string().trim().max(80, 'MAX_LENGTH:80').refine((value) => !value || (/^[A-Za-z0-9/. -]{3,80}$/.test(value)), 'FORMAT'),
+    diplomaNumber: z
+      .string()
+      .trim()
+      .max(80, 'MAX_LENGTH:80')
+      .refine((value) => !value || /^[A-Za-z0-9/. -]{3,80}$/.test(value), 'FORMAT'),
     registrationAuthority: z.enum(REGISTRATION_AUTHORITIES),
     registrationNumber: z.string().trim().min(1, 'REQUIRED').max(60, 'MAX_LENGTH:60'),
     validFrom: dateOrEmpty,
@@ -228,7 +232,11 @@ export const practitionerEditSchema = z
     fullName: z.string().trim().min(2, 'MIN_LENGTH:2').max(200, 'MAX_LENGTH:200'),
     title: z.string().trim().max(60, 'MAX_LENGTH:60'),
     branchCode: z.string().trim().max(40, 'MAX_LENGTH:40'),
-    diplomaNumber: z.string().trim().max(80, 'MAX_LENGTH:80').refine((value) => !value || (/^[A-Za-z0-9/. -]{3,80}$/.test(value)), 'FORMAT'),
+    diplomaNumber: z
+      .string()
+      .trim()
+      .max(80, 'MAX_LENGTH:80')
+      .refine((value) => !value || /^[A-Za-z0-9/. -]{3,80}$/.test(value), 'FORMAT'),
     status: z.enum(PRACTITIONER_STATUSES),
     validFrom: dateOrEmpty,
     validTo: dateOrEmpty,

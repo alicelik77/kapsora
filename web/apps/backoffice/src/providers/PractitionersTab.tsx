@@ -389,8 +389,15 @@ export function PractitionersTab({ providerId }: { providerId: string }) {
             >
               <Input {...createForm.register('branchCode')} className="font-mono" />
             </FormField>
-            <FormField label={t('practitioners.fields.diplomaNumber')} error={message(createForm.formState.errors.diplomaNumber)}>
-              <Input {...createForm.register('diplomaNumber')} className="font-mono" autoComplete="off" />
+            <FormField
+              label={t('practitioners.fields.diplomaNumber')}
+              error={message(createForm.formState.errors.diplomaNumber)}
+            >
+              <Input
+                {...createForm.register('diplomaNumber')}
+                className="font-mono"
+                autoComplete="off"
+              />
             </FormField>
             <FormField
               label={t('practitioners.fields.registrationAuthority')}
@@ -486,8 +493,15 @@ export function PractitionersTab({ providerId }: { providerId: string }) {
             >
               <Input {...editForm.register('branchCode')} className="font-mono" />
             </FormField>
-            <FormField label={t('practitioners.fields.diplomaNumber')} error={message(editForm.formState.errors.diplomaNumber)}>
-              <Input {...editForm.register('diplomaNumber')} className="font-mono" autoComplete="off" />
+            <FormField
+              label={t('practitioners.fields.diplomaNumber')}
+              error={message(editForm.formState.errors.diplomaNumber)}
+            >
+              <Input
+                {...editForm.register('diplomaNumber')}
+                className="font-mono"
+                autoComplete="off"
+              />
             </FormField>
             <FormField
               label={t('practitioners.fields.status')}

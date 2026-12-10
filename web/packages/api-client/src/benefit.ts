@@ -65,20 +65,50 @@ export function benefitOperations(client: KapsoraClient) {
   };
 
   return {
-    async listProvisionTemplatePolicies(tenantId: string, programId: string): Promise<ProvisionTemplatePolicyPage> {
-      return (await unwrap(client.GET('/api/v1/programs/{programId}/provision-templates',
-        { params: { header: header(tenantId), path: { programId } } }))).data;
+    async listProvisionTemplatePolicies(
+      tenantId: string,
+      programId: string,
+    ): Promise<ProvisionTemplatePolicyPage> {
+      return (
+        await unwrap(
+          client.GET('/api/v1/programs/{programId}/provision-templates', {
+            params: { header: header(tenantId), path: { programId } },
+          }),
+        )
+      ).data;
     },
-    async createProvisionTemplatePolicy(tenantId: string, programId: string, body: CreateProvisionTemplatePolicy,
-      idempotencyKey: string = randomId()): Promise<Versioned<ProvisionTemplatePolicy>> {
-      const result = await unwrap(client.POST('/api/v1/programs/{programId}/provision-templates',
-        { params: { header: { ...header(tenantId), 'Idempotency-Key': idempotencyKey }, path: { programId } }, body }));
+    async createProvisionTemplatePolicy(
+      tenantId: string,
+      programId: string,
+      body: CreateProvisionTemplatePolicy,
+      idempotencyKey: string = randomId(),
+    ): Promise<Versioned<ProvisionTemplatePolicy>> {
+      const result = await unwrap(
+        client.POST('/api/v1/programs/{programId}/provision-templates', {
+          params: {
+            header: { ...header(tenantId), 'Idempotency-Key': idempotencyKey },
+            path: { programId },
+          },
+          body,
+        }),
+      );
       return versioned(result.data, result.response);
     },
-    async activateProvisionTemplatePolicy(tenantId: string, programId: string, version: number, etag: string,
-      idempotencyKey: string = randomId()): Promise<Versioned<ProvisionTemplatePolicy>> {
-      const result = await unwrap(client.POST('/api/v1/programs/{programId}/provision-templates/{version}/activate',
-        { params: { header: { ...withEtag(tenantId, etag), 'Idempotency-Key': idempotencyKey }, path: { programId, version } } }));
+    async activateProvisionTemplatePolicy(
+      tenantId: string,
+      programId: string,
+      version: number,
+      etag: string,
+      idempotencyKey: string = randomId(),
+    ): Promise<Versioned<ProvisionTemplatePolicy>> {
+      const result = await unwrap(
+        client.POST('/api/v1/programs/{programId}/provision-templates/{version}/activate', {
+          params: {
+            header: { ...withEtag(tenantId, etag), 'Idempotency-Key': idempotencyKey },
+            path: { programId, version },
+          },
+        }),
+      );
       return versioned(result.data, result.response);
     },
     async listProgramTypes(tenantId: string): Promise<ProgramType[]> {

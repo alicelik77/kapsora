@@ -120,7 +120,12 @@ export function ProviderDetailPage() {
           {
             value: 'capabilities',
             label: t('providers.tabs.capabilities'),
-            content: <div className="grid gap-4"><CapabilitiesTab providerId={providerId} /><EInvoiceCapabilityPanel providerId={providerId} /></div>,
+            content: (
+              <div className="grid gap-4">
+                <CapabilitiesTab providerId={providerId} />
+                <EInvoiceCapabilityPanel providerId={providerId} />
+              </div>
+            ),
           },
           {
             value: 'practitioners',
@@ -337,7 +342,10 @@ function ProfileTab({ providerId, provider, etag }: CommandProps) {
             value={provider.contractedTo ?? t('common.none')}
           />
           <Field label={t('providers.fields.notes')} value={provider.notes ?? t('common.none')} />
-          <Field label="Hekim diploma numarası zorunlu" value={provider.requirePractitionerDiplomaNumber ? 'Evet' : 'Hayır'} />
+          <Field
+            label="Hekim diploma numarası zorunlu"
+            value={provider.requirePractitionerDiplomaNumber ? 'Evet' : 'Hayır'}
+          />
         </dl>
       </Card>
     );

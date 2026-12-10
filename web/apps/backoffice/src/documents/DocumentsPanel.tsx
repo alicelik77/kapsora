@@ -112,7 +112,9 @@ export function DocumentsPanel({
   // text box under the cursor would be the screen changing its mind mid-gesture. The
   // callout above says what is still outstanding; this offers every type the request
   // deals with, an attached one included, because a corrected invoice is a second invoice.
-  const offeredTypes = requiredTypes?.length ? [...new Set([...requiredTypes, ...(additionalTypes ?? [])])] : [];
+  const offeredTypes = requiredTypes?.length
+    ? [...new Set([...requiredTypes, ...(additionalTypes ?? [])])]
+    : [];
 
   async function submitUpload(event: FormEvent) {
     event.preventDefault();
@@ -121,10 +123,15 @@ export function DocumentsPanel({
       await upload.mutateAsync({
         file,
         documentTypeCode: typeCode.trim(),
-        classification: uploadClassification === 'HEALTH' || typeCode === 'SIGNED_PROVISION' ? 'HEALTH' : classification,
+        classification:
+          uploadClassification === 'HEALTH' || typeCode === 'SIGNED_PROVISION'
+            ? 'HEALTH'
+            : classification,
         aggregateType,
         aggregateId,
-        ...(typeCode === 'SIGNED_PROVISION' && uploadOwnerOrganizationId ? { ownerOrganizationId: uploadOwnerOrganizationId } : {}),
+        ...(typeCode === 'SIGNED_PROVISION' && uploadOwnerOrganizationId
+          ? { ownerOrganizationId: uploadOwnerOrganizationId }
+          : {}),
         ...(requiredPermission ? { requiredPermission } : {}),
       });
       setFile(null);
@@ -294,19 +301,32 @@ export function DocumentsPanel({
                 value={typeCode}
                 onChange={(e) => setTypeCode(e.target.value)}
                 placeholder={t('common.none')}
-                options={offeredTypes.map((code) => ({ value: code, label: code === 'SIGNED_PROVISION' ? t('provision.signedDocumentType') : code }))}
+                options={offeredTypes.map((code) => ({
+                  value: code,
+                  label: code === 'SIGNED_PROVISION' ? t('provision.signedDocumentType') : code,
+                }))}
               />
             ) : (
-              <div className="flex items-center gap-2"><Input
-                name="documentTypeCode"
-                value={typeCode}
-                onChange={(e) => setTypeCode(e.target.value.toUpperCase())}
-                className="font-mono"
-                autoComplete="off"
-                spellCheck={false}
-              />{additionalTypes?.includes('SIGNED_PROVISION') ? <Button type="button" size="sm" variant="secondary" onClick={() => setTypeCode('SIGNED_PROVISION')}>
-                {t('provision.signedDocumentType')}
-              </Button> : null}</div>
+              <div className="flex items-center gap-2">
+                <Input
+                  name="documentTypeCode"
+                  value={typeCode}
+                  onChange={(e) => setTypeCode(e.target.value.toUpperCase())}
+                  className="font-mono"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                {additionalTypes?.includes('SIGNED_PROVISION') ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setTypeCode('SIGNED_PROVISION')}
+                  >
+                    {t('provision.signedDocumentType')}
+                  </Button>
+                ) : null}
+              </div>
             )}
           </FormField>
           <FormField label={t('documents.classification')}>

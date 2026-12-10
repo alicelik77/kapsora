@@ -131,7 +131,9 @@ describe('provider detail', () => {
 
     expect(await screen.findByText('Sağlayıcı güncellendi.')).toBeInTheDocument();
     expect(api.world.providers.find((p) => p.id === provider.id)?.networkTier).toBe('B');
-    expect(api.world.providers.find((p) => p.id === provider.id)?.requirePractitionerDiplomaNumber).toBe(true);
+    expect(
+      api.world.providers.find((p) => p.id === provider.id)?.requirePractitionerDiplomaNumber,
+    ).toBe(true);
   });
 
   it('moves the status through the explicit commands, never a form field', async () => {
@@ -226,7 +228,9 @@ describe('practitioners', () => {
     await user.type(within(dialog).getByLabelText(/^Sicil numarası/), 'TTB-7112');
     await user.type(within(dialog).getByLabelText('Diploma numarası'), 'DIP-7112');
     await user.click(within(dialog).getByRole('button', { name: 'Kaydet' }));
-    await waitFor(() => expect(api.world.practitioners.some((item) => item.diplomaNumber === 'DIP-7112')).toBe(true));
+    await waitFor(() =>
+      expect(api.world.practitioners.some((item) => item.diplomaNumber === 'DIP-7112')).toBe(true),
+    );
     const table = await screen.findByTestId('practitioner-table');
     const row = within(table).getByText('Dr. Deniz Ak').closest('tr');
     if (!row) throw new Error('new practitioner row missing');

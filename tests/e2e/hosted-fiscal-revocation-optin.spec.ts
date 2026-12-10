@@ -114,13 +114,11 @@ test('hosted v2 signed invoice and supplied CRLs remain separate fiscal evidence
     await page.getByRole('button', { name: 'XML belgesi ekle' }).click();
     let panel = page.locator('#fiscal-import-panel');
     await panel.locator('select').first().selectOption(providerId!);
-    await panel
-      .getByLabel('XML yükle')
-      .setInputFiles({
-        name: 'synthetic-signed-invoice-v2.xml',
-        mimeType: 'application/xml',
-        buffer: xml,
-      });
+    await panel.getByLabel('XML yükle').setInputFiles({
+      name: 'synthetic-signed-invoice-v2.xml',
+      mimeType: 'application/xml',
+      buffer: xml,
+    });
     const reserved = page.waitForResponse(
       (r) =>
         new URL(r.url()).origin === origin &&

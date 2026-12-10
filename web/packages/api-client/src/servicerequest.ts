@@ -88,10 +88,17 @@ export function serviceRequestOperations(client: KapsoraClient) {
       ).data;
     },
 
-    async listCreators(tenantId: string, query: {q?: string; cursor?: string; limit?: number} = {}): Promise<RecordCreatorOptionPage> {
-      return (await unwrap(client.GET('/api/v1/service-requests/creators', {
-        params: { header: header(tenantId), query },
-      }))).data;
+    async listCreators(
+      tenantId: string,
+      query: { q?: string; cursor?: string; limit?: number } = {},
+    ): Promise<RecordCreatorOptionPage> {
+      return (
+        await unwrap(
+          client.GET('/api/v1/service-requests/creators', {
+            params: { header: header(tenantId), query },
+          }),
+        )
+      ).data;
     },
 
     async get(tenantId: string, requestId: string): Promise<Versioned<ServiceRequest>> {

@@ -38,7 +38,9 @@ function ProgramAdmissionServiceContent({
   const canManageSettings = usePermission('platform.tenant_settings.manage');
   const allowed = canManageProgram && canManageSettings;
   const [choice, setChoice] = useState('');
-  const [requireReportAdmissionDate, setRequireReportAdmissionDate] = useState<boolean | null>(null);
+  const [requireReportAdmissionDate, setRequireReportAdmissionDate] = useState<boolean | null>(
+    null,
+  );
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<ReturnType<typeof problemOf> | null>(null);
   const [success, setSuccess] = useState<AdmissionSetting | null>(null);
@@ -100,7 +102,10 @@ function ProgramAdmissionServiceContent({
         return ops.admin.setProgramAdmissionService(
           snapshot.tenantId,
           snapshot.programId,
-          { serviceCode: snapshot.code, requireReportAdmissionDate: snapshot.requireReportAdmissionDate },
+          {
+            serviceCode: snapshot.code,
+            requireReportAdmissionDate: snapshot.requireReportAdmissionDate,
+          },
           snapshot.etag,
           snapshot.key,
         );
@@ -180,7 +185,11 @@ function ProgramAdmissionServiceContent({
             Kaydet
           </Button>
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={reportRequired} onChange={(event) => setRequireReportAdmissionDate(event.target.checked)} />
+            <input
+              type="checkbox"
+              checked={reportRequired}
+              onChange={(event) => setRequireReportAdmissionDate(event.target.checked)}
+            />
             Yatışta onaylı rapor ve rapordaki planlanan yatış tarihi eşleşmesi gerekli
           </label>
         </div>

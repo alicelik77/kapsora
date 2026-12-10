@@ -487,10 +487,18 @@ function BatchDetail() {
   const [printIssue, setPrintIssue] = useState<unknown>(null);
   async function printSummary() {
     if (printingSummary || !record) return;
-    setPrintingSummary(true); setPrintIssue(null);
-    try { saveSummary(await services.ops.billing.batchSummaryPDF(tenantId, batchId), `icmal-ozeti-${record.reference}.pdf`); }
-    catch (error) { setPrintIssue(error); }
-    finally { setPrintingSummary(false); }
+    setPrintingSummary(true);
+    setPrintIssue(null);
+    try {
+      saveSummary(
+        await services.ops.billing.batchSummaryPDF(tenantId, batchId),
+        `icmal-ozeti-${record.reference}.pdf`,
+      );
+    } catch (error) {
+      setPrintIssue(error);
+    } finally {
+      setPrintingSummary(false);
+    }
   }
   const [submitNotice, setSubmitNotice] = useState(false);
   const lock = useRef<object | null>(null);
@@ -813,9 +821,18 @@ function BatchDetail() {
           </Badge>
         }
       />
-      <div><Button size="sm" variant="secondary" onClick={() => void printSummary()} loading={printingSummary} disabled={printingSummary}>
-        {t('billing.einvoice.printBatchSummary')}
-      </Button><ProblemAlert problem={printIssue ? problemOf(printIssue) : null} className="mt-2" /></div>
+      <div>
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => void printSummary()}
+          loading={printingSummary}
+          disabled={printingSummary}
+        >
+          {t('billing.einvoice.printBatchSummary')}
+        </Button>
+        <ProblemAlert problem={printIssue ? problemOf(printIssue) : null} className="mt-2" />
+      </div>
       <p className="text-fg-muted text-sm">
         {formatDate(record.periodFrom)} – {formatDate(record.periodTo)} · {record.currencyCode} ·{' '}
         {t('billing.provider.invoiceCount', {

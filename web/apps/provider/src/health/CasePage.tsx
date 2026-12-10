@@ -428,9 +428,26 @@ function AdmitForm({
           options={diagnoses.map((d) => ({ value: d.id, label: `${d.code} · ${d.display}` }))}
         />
       </FormField>
-      <FormField label="Onaylı hekim raporu" hint="Program rapor gerektiriyorsa, planlanan yatış tarihi bu başvurunun tarihiyle eşleşmelidir.">
-        <Select name="medicalReportId" value={medicalReportId} onChange={(event) => setMedicalReportId(event.target.value)} placeholder={t('common.none')}
-          options={reports.filter((report) => report.status === 'APPROVED' && report.issuingProviderOrganizationId === providerOrganizationId).map((report) => ({ value: report.id, label: `${report.reference} · ${report.specialtyDetails?.plannedAdmissionDate ?? 'tarih yok'}` }))} />
+      <FormField
+        label="Onaylı hekim raporu"
+        hint="Program rapor gerektiriyorsa, planlanan yatış tarihi bu başvurunun tarihiyle eşleşmelidir."
+      >
+        <Select
+          name="medicalReportId"
+          value={medicalReportId}
+          onChange={(event) => setMedicalReportId(event.target.value)}
+          placeholder={t('common.none')}
+          options={reports
+            .filter(
+              (report) =>
+                report.status === 'APPROVED' &&
+                report.issuingProviderOrganizationId === providerOrganizationId,
+            )
+            .map((report) => ({
+              value: report.id,
+              label: `${report.reference} · ${report.specialtyDetails?.plannedAdmissionDate ?? 'tarih yok'}`,
+            }))}
+        />
       </FormField>
       <div className="md:col-span-3">
         <ProblemAlert problem={admit.error ? problemOf(admit.error) : null} />

@@ -37,7 +37,10 @@ export function AdminLandingPage() {
         </Link>
       )}
       {canReadSettings && (
-        <Link to="/admin/medical-report-detail-schemas" className="text-primary mt-4 ml-4 inline-block text-sm font-medium underline-offset-4 hover:underline focus-visible:underline">
+        <Link
+          to="/admin/medical-report-detail-schemas"
+          className="text-primary mt-4 ml-4 inline-block text-sm font-medium underline-offset-4 hover:underline focus-visible:underline"
+        >
           Rapor ayrıntı şemaları
         </Link>
       )}
