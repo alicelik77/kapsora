@@ -1,16 +1,21 @@
 module github.com/celikbros/kapsora
 
-go 1.27.2
+go 1.27.4
 
 require (
 	cel.dev/cel-go v0.32.0
+	github.com/beevik/etree v1.7.0
 	github.com/getkin/kin-openapi v0.149.0
 	github.com/go-chi/chi/v5 v5.3.2
+	github.com/go-pdf/fpdf v0.9.0
 	github.com/golang-migrate/migrate/v4 v4.19.1
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.10.0
+	github.com/knroy/go-xml v1.8.1
 	github.com/oapi-codegen/runtime v1.7.0
+	github.com/russellhaering/goxmldsig v1.6.1
 	golang.org/x/crypto v0.56.0
+	golang.org/x/image v0.31.0
 	golang.org/x/text v0.41.0
 )
 
@@ -24,6 +29,7 @@ require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
+	github.com/jonboulle/clockwork v0.5.0 // indirect
 	github.com/oasdiff/yaml v0.1.1 // indirect
 	github.com/oasdiff/yaml3 v0.0.14 // indirect
 	github.com/rogpeppe/go-internal v1.16.0 // indirect

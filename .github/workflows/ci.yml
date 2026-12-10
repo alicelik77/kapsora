@@ -27,10 +27,18 @@ jobs:
         run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - name: go vet
         run: go vet ./...
+      - name: Read pinned lint version
+        id: lint-version
+        shell: bash
+        run: |
+          version="$(tr -d '\r' < .golangci-version)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          echo "version=v$version" >> "$GITHUB_OUTPUT"
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v8
         with:
-          version: latest
+          version: ${{ steps.lint-version.outputs.version }}
+          install-mode: goinstall
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: unit tests
@@ -73,6 +81,10 @@ jobs:
         env:
           KAPSORA_TEST_ADMIN_DATABASE_URL: postgres://kapsora_owner:kapsora_owner_ci@localhost:5432/postgres?sslmode=disable
         run: go test -count=1 -v -timeout 10m ./internal/accommodation/transport/http -run '^TestNightConversion'
+      - name: composed MEDIGAP inpatient report, claim, and invoice
+        env:
+          KAPSORA_TEST_ADMIN_DATABASE_URL: postgres://kapsora_owner:kapsora_owner_ci@127.0.0.1:5432/postgres?sslmode=disable
+        run: go test -count=1 -v -timeout 10m ./internal/claim/application -run '^TestComposedConfiguredStayReportAndExactInvoice$'
       - name: fractional checkout unused entitlement preflight
         env:
           KAPSORA_TEST_ADMIN_DATABASE_URL: postgres://kapsora_owner:kapsora_owner_ci@localhost:5432/postgres?sslmode=disable
@@ -231,7 +243,7 @@ jobs:
           KAPSORA_TEST_ADMIN_DATABASE_URL: postgres://kapsora_owner:kapsora_owner_ci@localhost:5432/postgres?sslmode=disable
         run: |
           go test -count=1 -v -timeout 10m ./internal/identity/application -run '^TestProvisionTenantCreatesRolesCatalogsAndRefusesDuplicates$'
-          go test -count=1 -v -timeout 10m ./cmd/seed -run '^TestSeedAccommodationSettingsAreIdempotentAndReadBack$'
+          go test -count=1 -v -timeout 10m ./internal/demo -run '^TestSeedAccommodationSettingsAreIdempotentAndReadBack$'
       - name: tenant settings authority, receipt and booking consumer acceptance
         env:
           KAPSORA_TEST_ADMIN_DATABASE_URL: postgres://kapsora_owner:kapsora_owner_ci@localhost:5432/postgres?sslmode=disable
@@ -519,6 +531,20 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
 
+      - name: trivy dependencies including development
+        uses: aquasecurity/trivy-action@v0.36.0
+        env:
+          TRIVY_INCLUDE_DEV_DEPS: 'true'
+          TRIVY_IGNORE_UNFIXED: 'false'
+        with:
+          version: 'v0.76.0'
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+          ignore-unfixed: 'false'
+
   release-binaries:
     name: static binaries (container-free runtime, ADR-021)
     runs-on: ubuntu-latest
@@ -598,3 +624,46 @@ jobs:
             playwright-report
             test-results
           retention-days: 7
+
+  composed-medigap-browser:
+    name: composed MEDIGAP browser (PostgreSQL 18)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: public.ecr.aws/docker/library/postgres:18
+        env:
+          POSTGRES_USER: kapsora_owner
+          POSTGRES_PASSWORD: kapsora_owner_ci
+          POSTGRES_DB: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U kapsora_owner"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: build the panel with embedded real web apps
+        run: |
+          pwsh -NoProfile -File scripts/release/Build-CelikPanelRelease.ps1 -PrepareWebOnly
+          go build -o "$RUNNER_TEMP/kapsora-composed-server" ./cmd/server
+      - name: install Chromium
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome.list /etc/apt/sources.list.d/google-chrome*.sources
+          pnpm exec playwright install --with-deps chromium
+      - name: run the real report, claim, and invoice browser flow
+        env:
+          KAPSORA_TEST_ADMIN_DATABASE_URL: postgres://kapsora_owner:kapsora_owner_ci@127.0.0.1:5432/postgres?sslmode=disable
+          KAPSORA_COMPOSED_SERVER: ${{ runner.temp }}/kapsora-composed-server
+        run: bash scripts/ci/run-composed-medigap.sh

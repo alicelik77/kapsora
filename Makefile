@@ -47,8 +47,8 @@ fmt: ## gofmt all packages
 vet: ## go vet
 	$(GO) vet ./...
 
-lint: ## golangci-lint (install with `make tools`)
-	$(GOBIN)/golangci-lint run ./...
+lint: ## Repository-pinned golangci-lint (installed locally on first use)
+	sh scripts/lint.sh run ./...
 
 test: test-unit test-db ## Unit + schema tests
 
@@ -76,7 +76,7 @@ tools: ## Install Go-based developer tools into GOPATH/bin
 	$(GO) install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
 	$(GO) install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@latest
 	$(GO) install github.com/oasdiff/oasdiff@latest
-	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+	sh scripts/lint.sh --install-only
 	$(GO) install golang.org/x/vuln/cmd/govulncheck@latest
 
 ci: fmt vet lint test-unit openapi-generate sqlc ## What CI runs locally (db tests need a database)
