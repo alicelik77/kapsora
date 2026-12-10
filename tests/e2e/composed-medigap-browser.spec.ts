@@ -136,7 +136,10 @@ test('local composed MEDIGAP report and claim', async ({ browser }) => {
         .getByRole('button', { name: new RegExp(person.displayName, 'i') })
         .click();
       await providerPage.getByRole('combobox', { name: /^Hizmet/ }).selectOption(service!.id);
-      await expect(providerPage.getByTestId('eligibility-pane')).toContainText('Uygun');
+      const eligibilityPane = providerPage.getByTestId('eligibility-pane');
+      await expect(eligibilityPane).toContainText('Uygun');
+      // "Uygun" is also the start of "Uygun değil"; only the positive verdict offers Gönder.
+      await expect(eligibilityPane).not.toContainText('Uygun değil');
       const submittedResponse = providerPage.waitForResponse(
         (r) =>
           /\/api\/v1\/service-requests\/[0-9a-f-]+\/submit$/.test(new URL(r.url()).pathname) &&
@@ -329,10 +332,22 @@ test('local composed MEDIGAP report and claim', async ({ browser }) => {
       const reservedDocument = providerPage.waitForResponse(
         (r) => new URL(r.url()).pathname === '/api/v1/documents' && r.request().method() === 'POST',
       );
+      // The reservation row has no sha256 until the browser has sent the bytes and
+      // completed the upload, so the scan stand-in below must wait for /complete.
+      const completedDocument = providerPage.waitForResponse(
+        (r) =>
+          /^\/api\/v1\/documents\/[0-9a-f-]+\/complete$/.test(new URL(r.url()).pathname) &&
+          r.request().method() === 'POST',
+      );
       await upload.getByRole('button', { name: 'Belge yükle', exact: true }).click();
       const documentResponse = await reservedDocument;
       expect(documentResponse.status()).toBe(201);
       documentId = ((await documentResponse.json()) as { document: S<'Document'> }).document.id;
+      const completedResponse = await completedDocument;
+      expect(completedResponse.status()).toBe(200);
+      expect(new URL(completedResponse.url()).pathname).toBe(
+        `/api/v1/documents/${documentId}/complete`,
+      );
     }
     ids['documentId'] = documentId;
     await receipt();

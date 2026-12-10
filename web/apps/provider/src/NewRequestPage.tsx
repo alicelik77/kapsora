@@ -15,6 +15,17 @@ import {
 } from './queries';
 
 /**
+ * Today as the desk's own calendar day. `toISOString()` would give the UTC day, which in
+ * Türkiye is still yesterday from midnight to 03:00 and makes a member enrolled today
+ * look uncovered.
+ */
+function localToday(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
  * The home page is the form, and the answer arrives while the question is being typed:
  * the right column asks the server as soon as a member, a service and a date are named,
  * and asks again whenever one of them changes.
@@ -34,7 +45,7 @@ export function NewRequestPage() {
   const [member, setMember] = useState<PickedMember | null>(null);
   const [definitionId, setDefinitionId] = useState('');
   const [unitType, setUnitType] = useState<ServiceUnitType>('SESSION');
-  const [serviceDate, setServiceDate] = useState(new Date().toISOString().slice(0, 10));
+  const [serviceDate, setServiceDate] = useState(localToday);
   const [quantity, setQuantity] = useState('1');
   const [amount, setAmount] = useState('');
   const [selection, setSelection] = useState({ scope: '', id: '' });

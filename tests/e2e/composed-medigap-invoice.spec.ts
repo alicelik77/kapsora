@@ -100,6 +100,13 @@ test('local composed MEDIGAP claim reaches exact invoice', async ({ browser }) =
       const reserved = page.waitForResponse(
         (r) => new URL(r.url()).pathname === '/api/v1/documents' && r.request().method() === 'POST',
       );
+      // The reservation row has no sha256 until the browser has sent the bytes and
+      // completed the upload, so the scan stand-in below must wait for /complete.
+      const completed = page.waitForResponse(
+        (r) =>
+          /^\/api\/v1\/documents\/[0-9a-f-]+\/complete$/.test(new URL(r.url()).pathname) &&
+          r.request().method() === 'POST',
+      );
       await upload.getByRole('button', { name: 'Belge yükle', exact: true }).click();
       const response = await reserved;
       expect(response.status()).toBe(201);
@@ -107,6 +114,11 @@ test('local composed MEDIGAP claim reaches exact invoice', async ({ browser }) =
         (await response.json()) as { document: S<'Document'> }
       ).document.id;
       await receipt();
+      const completedResponse = await completed;
+      expect(completedResponse.status()).toBe(200);
+      expect(new URL(completedResponse.url()).pathname).toBe(
+        `/api/v1/documents/${ids['invoiceDocumentId']}/complete`,
+      );
     }
     const documentId = ids['invoiceDocumentId']!;
     promoteSyntheticDocument(documentId);
