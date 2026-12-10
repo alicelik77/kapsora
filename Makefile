@@ -74,7 +74,7 @@ sqlc: ## Generate type-safe query code
 
 tools: ## Install Go-based developer tools into GOPATH/bin
 	$(GO) install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
-	$(GO) install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@latest
+	$(GO) install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.8.0
 	$(GO) install github.com/oasdiff/oasdiff@latest
 	sh scripts/lint.sh --install-only
 	$(GO) install golang.org/x/vuln/cmd/govulncheck@latest

@@ -494,7 +494,7 @@ jobs:
         # and that path is ../generated/... — run from the repository root it writes
         # outside the checkout, git sees no change and this guard passes over nothing.
         run: |
-          go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@latest
+          go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.8.0
           cd api/openapi && oapi-codegen -config oapi-codegen.yaml kapsora-v1.yaml && cd ../..
           git diff --exit-code -- api/generated
       - name: breaking changes against base

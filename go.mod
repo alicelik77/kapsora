@@ -15,7 +15,7 @@ require (
 	github.com/oapi-codegen/runtime v1.7.0
 	github.com/russellhaering/goxmldsig v1.6.1
 	golang.org/x/crypto v0.56.0
-	golang.org/x/image v0.31.0
+	golang.org/x/image v0.45.0
 	golang.org/x/text v0.41.0
 )
 
