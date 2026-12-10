@@ -256,6 +256,10 @@ type NewPreferenceRow struct {
 type Recipient struct {
 	Type string
 	ID   uuid.UUID
+	// App is the web app the recipient reads the message in, when its type alone does not say
+	// (a payer organization uses the back office, a provider organization the portal). It
+	// shapes only the deep link; it is not part of who the recipient is.
+	App string
 }
 
 // Repository is the persistence port; every method runs inside the caller's transaction,

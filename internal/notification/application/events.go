@@ -226,10 +226,20 @@ func PublishNotification(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, n N
 		if recipient.ID == uuid.Nil || recipient.Type == "" {
 			continue
 		}
+		variables := n.Variables
+		if link, ok := n.Variables[domain.VarDeepLink]; ok {
+			// One event, one link per recipient: the member and the provider of the same
+			// claim open it in two different apps.
+			variables = make(map[string]string, len(n.Variables))
+			for name, value := range n.Variables {
+				variables[name] = value
+			}
+			variables[domain.VarDeepLink] = resolveDeepLink(link, recipient)
+		}
 		for _, channel := range channels {
 			if err := Publish(ctx, tx, tenantID, Request{
 				EventCode: n.EventCode, Recipient: recipient, Channel: channel,
-				Locale: locale, Variables: n.Variables,
+				Locale: locale, Variables: variables,
 				DedupeKey: DedupeKey(n.EventCode, n.Key, recipient, channel),
 			}); err != nil {
 				return fmt.Errorf("notification: publish %s: %w", n.EventCode, err)
@@ -261,11 +271,20 @@ func PersonRecipient(id uuid.UUID) Recipient {
 
 // OrganizationRecipient names a provider organization.
 func OrganizationRecipient(id uuid.UUID) Recipient {
-	return Recipient{Type: domain.RecipientOrganization, ID: id}
+	return Recipient{Type: domain.RecipientOrganization, ID: id, App: LinkAppProvider}
+}
+
+// PayerRecipient names the payer organization, whose people work in the back office.
+func PayerRecipient(id uuid.UUID) Recipient {
+	return Recipient{Type: domain.RecipientOrganization, ID: id, App: LinkAppBackoffice}
 }
 
 // DeepLink builds the one link shape a notification may carry: a path into the product
 // with no query string, so there is nowhere in it for a token to ride along.
+//
+// The section is one of LinkRoutes' keys. PublishNotification turns "/{section}/{id}" into
+// the route of each recipient's own app, so a publisher names what the event is about and
+// never which screen of which app shows it.
 func DeepLink(section string, id uuid.UUID) string {
 	return "/" + section + "/" + id.String()
 }

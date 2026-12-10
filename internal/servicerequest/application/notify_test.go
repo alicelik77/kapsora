@@ -135,8 +135,14 @@ func TestDecidingARequestTellsTheMemberAndTheProviderOnce(t *testing.T) {
 		if row.Variables[domain.VarStatusCode] != servicerequestdomain.StatusApproved {
 			t.Fatalf("status_code = %q, want APPROVED", row.Variables[domain.VarStatusCode])
 		}
-		if row.Variables[domain.VarDeepLink] != "/requests/"+approved.Request.ID.String() {
-			t.Fatalf("deep_link = %q", row.Variables[domain.VarDeepLink])
+		// Each recipient's link opens their own app: the provider's portal shows the request,
+		// and the member app, which has no request screen, opens on the member's home.
+		wantLink := "/uye"
+		if row.RecipientType == "ORGANIZATION" {
+			wantLink = "/portal/requests/" + approved.Request.ID.String()
+		}
+		if row.Variables[domain.VarDeepLink] != wantLink {
+			t.Fatalf("deep_link to %s = %q, want %q", row.RecipientType, row.Variables[domain.VarDeepLink], wantLink)
 		}
 		if err := domain.ScreenVariables(row.Variables); err != nil {
 			t.Fatalf("the published variables are not safe: %v", err)
