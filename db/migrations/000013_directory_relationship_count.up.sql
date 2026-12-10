@@ -24,7 +24,8 @@ REVOKE ALL ON FUNCTION directory.organization_relationship_count(uuid) FROM PUBL
 
 DO $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kapsora_app') THEN
+    IF current_setting('kapsora.skip_legacy_grants', true) IS DISTINCT FROM 'on'
+       AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kapsora_app') THEN
         GRANT EXECUTE ON FUNCTION directory.organization_relationship_count(uuid) TO kapsora_app;
     END IF;
 END
