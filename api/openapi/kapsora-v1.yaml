@@ -25,6 +25,12 @@ info:
 
     uygular. Başlık yalnız daraltır; gönderilmezse hesabın tüm yetkileri geçerlidir.
 
+    Yanıtlara zamanla yeni isteğe bağlı alanlar eklenebilir; istemciler tanımadıkları alanları
+
+    yok saymalıdır. Bir yanıt alanının kaldırılması, türünün değişmesi ya da bir istek alanının
+
+    zorunlu hâle gelmesi kırıcı değişiklik sayılır.
+
     '
   contact:
     name: KAPSORA Product Engineering

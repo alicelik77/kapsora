@@ -67,7 +67,9 @@ openapi-generate: ## Generate Go server types from the contract
 
 openapi-diff: ## Breaking-change check against main
 	git show main:api/openapi/kapsora-v1.yaml > /tmp/kapsora-v1.main.yaml 2>/dev/null && \
-	$(GOBIN)/oasdiff breaking /tmp/kapsora-v1.main.yaml api/openapi/kapsora-v1.yaml --fail-on ERR || true
+	$(GOBIN)/oasdiff breaking /tmp/kapsora-v1.main.yaml api/openapi/kapsora-v1.yaml --fail-on ERR \
+		--severity-levels api/openapi/oasdiff-severity.txt \
+		--err-ignore api/openapi/oasdiff-accepted.md || true
 
 sqlc: ## Generate type-safe query code
 	$(GOBIN)/sqlc generate
@@ -75,7 +77,7 @@ sqlc: ## Generate type-safe query code
 tools: ## Install Go-based developer tools into GOPATH/bin
 	$(GO) install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
 	$(GO) install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.8.0
-	$(GO) install github.com/oasdiff/oasdiff@latest
+	$(GO) install github.com/oasdiff/oasdiff@v1.43.0
 	sh scripts/lint.sh --install-only
 	$(GO) install golang.org/x/vuln/cmd/govulncheck@latest
 

@@ -499,10 +499,19 @@ jobs:
           git diff --exit-code -- api/generated
       - name: breaking changes against base
         if: github.event_name == 'pull_request'
+        # The version is pinned: a new oasdiff release changes which findings are errors,
+        # and that must arrive as a reviewed change, not on an unrelated pull request.
+        # oasdiff-severity.txt rates "optional property added to a response" as a warning:
+        # the contract tells clients to ignore properties they do not know (info.description),
+        # so the addition is compatible. It is still printed below. Removing a property,
+        # changing its type or making it required stays an error.
+        # oasdiff-accepted.md lists the deliberate changes that are let through, with reasons.
         run: |
-          go install github.com/oasdiff/oasdiff@latest
+          go install github.com/oasdiff/oasdiff@v1.43.0
           git show origin/${{ github.base_ref }}:api/openapi/kapsora-v1.yaml > /tmp/base.yaml
-          oasdiff breaking /tmp/base.yaml api/openapi/kapsora-v1.yaml --fail-on ERR
+          oasdiff breaking /tmp/base.yaml api/openapi/kapsora-v1.yaml --fail-on ERR \
+            --severity-levels api/openapi/oasdiff-severity.txt \
+            --err-ignore api/openapi/oasdiff-accepted.md
 
   security:
     name: secrets and dependencies
