@@ -10718,9 +10718,14 @@ type CheckOutBookingRequest struct {
 
 // Claim defines model for Claim.
 type Claim struct {
-	// ApprovedTotal The sum of `approvedAmount` over the latest decision of every line, an exact decimal.
-	// Present only when every line of the current version is decided and the lines share one
-	// currency; absent otherwise.
+	// AdjustmentTotal The signed sum of the claim's adjustments, as `ClaimReadiness.adjustmentTotal`
+	// states it: an icmal cut and a recovery add to it. `0` when the claim has none. Present
+	// exactly when `lineTotal` is.
+	AdjustmentTotal *string `json:"adjustmentTotal,omitempty"`
+
+	// ApprovedTotal `lineTotal` minus `adjustmentTotal`, an exact decimal: what the claim is approved
+	// for today, the same figure `ClaimReadiness.approvedTotal` states. Present exactly when
+	// `lineTotal` is.
 	ApprovedTotal   *string             `json:"approvedTotal,omitempty"`
 	AuthorizationId *openapi_types.UUID `json:"authorizationId,omitempty"`
 	CaseId          *openapi_types.UUID `json:"caseId,omitempty"`
@@ -10730,7 +10735,7 @@ type Claim struct {
 	ClosedAt  *time.Time            `json:"closedAt,omitempty"`
 	CreatedAt time.Time             `json:"createdAt"`
 
-	// CurrencyCode The currency of the three totals. Present exactly when `approvedTotal` is.
+	// CurrencyCode The currency of the totals. Present exactly when `lineTotal` is.
 	CurrencyCode     *string            `json:"currencyCode,omitempty"`
 	CurrentVersionNo int                `json:"currentVersionNo"`
 	DomainCode       string             `json:"domainCode"`
@@ -10743,15 +10748,20 @@ type Claim struct {
 	FulfilmentId *openapi_types.UUID `json:"fulfilmentId,omitempty"`
 	Id           openapi_types.UUID  `json:"id"`
 
+	// LineTotal The sum of `approvedAmount` over the latest decision of every line, before any
+	// adjustment, an exact decimal. Present only when every line of the current version is
+	// decided and the lines share one currency; absent otherwise.
+	LineTotal *string `json:"lineTotal,omitempty"`
+
 	// Lines The lines of the current version, with the decision each carries.
 	Lines []ClaimLine `json:"lines"`
 
-	// MemberTotal The sum of `memberAmount` over the latest decision of every line, an exact decimal.
-	// Present exactly when `approvedTotal` is.
+	// MemberTotal The member's share of `approvedTotal`, after adjustments, an exact decimal.
+	// Present exactly when `lineTotal` is.
 	MemberTotal *string `json:"memberTotal,omitempty"`
 
-	// PayerTotal The sum of `payerAmount` over the latest decision of every line, an exact decimal.
-	// Present exactly when `approvedTotal` is.
+	// PayerTotal The payer's share of `approvedTotal`, after adjustments, an exact decimal. Present
+	// exactly when `lineTotal` is.
 	PayerTotal *string            `json:"payerTotal,omitempty"`
 	PersonId   openapi_types.UUID `json:"personId"`
 	ProgramId  openapi_types.UUID `json:"programId"`

@@ -1350,6 +1350,83 @@ func (q *Queries) ListClaimAdjustments(ctx context.Context, arg ListClaimAdjustm
 	return items, nil
 }
 
+const listClaimAdjustmentsForClaims = `-- name: ListClaimAdjustmentsForClaims :many
+SELECT a.id, a.claim_id, a.version_no, a.claim_line_id, a.adjustment_type,
+       trim_scale(a.amount)::text AS amount,
+       trim_scale(a.payer_amount)::text AS payer_amount,
+       trim_scale(a.member_amount)::text AS member_amount,
+       a.currency_code, a.reason_code, a.reason_text, a.source_type, a.source_id,
+       a.reverses_adjustment_id, a.created_by, a.created_at
+  FROM claim.adjustment a
+ WHERE a.tenant_id = $1
+   AND a.claim_id = ANY($2::uuid[])
+ ORDER BY a.claim_id, a.created_at, a.id
+`
+
+type ListClaimAdjustmentsForClaimsParams struct {
+	TenantID uuid.UUID
+	ClaimIds []uuid.UUID
+}
+
+type ListClaimAdjustmentsForClaimsRow struct {
+	ID                   uuid.UUID
+	ClaimID              uuid.UUID
+	VersionNo            int32
+	ClaimLineID          uuid.NullUUID
+	AdjustmentType       string
+	Amount               string
+	PayerAmount          string
+	MemberAmount         string
+	CurrencyCode         string
+	ReasonCode           string
+	ReasonText           *string
+	SourceType           string
+	SourceID             uuid.NullUUID
+	ReversesAdjustmentID uuid.NullUUID
+	CreatedBy            uuid.NullUUID
+	CreatedAt            time.Time
+}
+
+// The ledgers of a page of claims in one read, so a claim list can state every claim's net
+// totals without one query per claim. The rows are summed in Go by the same function the
+// readiness check uses; a `sum()` here would be a second place for the figure to be produced.
+func (q *Queries) ListClaimAdjustmentsForClaims(ctx context.Context, arg ListClaimAdjustmentsForClaimsParams) ([]ListClaimAdjustmentsForClaimsRow, error) {
+	rows, err := q.db.Query(ctx, listClaimAdjustmentsForClaims, arg.TenantID, arg.ClaimIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListClaimAdjustmentsForClaimsRow
+	for rows.Next() {
+		var i ListClaimAdjustmentsForClaimsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ClaimID,
+			&i.VersionNo,
+			&i.ClaimLineID,
+			&i.AdjustmentType,
+			&i.Amount,
+			&i.PayerAmount,
+			&i.MemberAmount,
+			&i.CurrencyCode,
+			&i.ReasonCode,
+			&i.ReasonText,
+			&i.SourceType,
+			&i.SourceID,
+			&i.ReversesAdjustmentID,
+			&i.CreatedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listClaimLines = `-- name: ListClaimLines :many
 SELECT l.id, l.version_id, l.line_no, l.service_definition_id, d.code AS service_code,
        d.name AS service_name,

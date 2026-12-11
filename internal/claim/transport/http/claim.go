@@ -498,10 +498,12 @@ func claimView(view application.ClaimView) kapsorav1.Claim {
 		}
 		out.SourceType = &source
 	}
-	// The decided totals, only once every line carries a decision.
+	// The decided totals net of adjustments, only once every line carries a decision. They are
+	// the readiness check's figures, computed by the same function.
 	if totals, ok := view.Totals(); ok {
-		out.ApprovedTotal, out.PayerTotal = &totals.Approved, &totals.Payer
-		out.MemberTotal, out.CurrencyCode = &totals.Member, &totals.CurrencyCode
+		out.LineTotal, out.AdjustmentTotal = &totals.LineTotal, &totals.AdjustmentTotal
+		out.ApprovedTotal, out.PayerTotal = &totals.ApprovedTotal, &totals.PayerTotal
+		out.MemberTotal, out.CurrencyCode = &totals.MemberTotal, &totals.CurrencyCode
 	}
 	return out
 }

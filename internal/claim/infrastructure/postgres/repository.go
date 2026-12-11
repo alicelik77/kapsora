@@ -502,6 +502,25 @@ func (Repository) ListAdjustments(ctx context.Context, tx pgx.Tx, tenantID, clai
 	return out, nil
 }
 
+// ListAdjustmentsForClaims implements application.Repository.
+func (Repository) ListAdjustmentsForClaims(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
+	claimIDs []uuid.UUID,
+) ([]application.AdjustmentRecord, error) {
+	if len(claimIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := sqlcgen.New(tx).ListClaimAdjustmentsForClaims(ctx,
+		sqlcgen.ListClaimAdjustmentsForClaimsParams{TenantID: tenantID, ClaimIds: claimIDs})
+	if err != nil {
+		return nil, fmt.Errorf("claim: list adjustments for claims: %w", err)
+	}
+	out := make([]application.AdjustmentRecord, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, adjustmentOf(adjustmentRow(row)))
+	}
+	return out, nil
+}
+
 // FindDuplicate implements application.Repository.
 func (Repository) FindDuplicate(ctx context.Context, tx pgx.Tx, tenantID, claimID, personID,
 	serviceDefinitionID uuid.UUID, from, to time.Time,

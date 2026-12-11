@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/claim/domain"
 	"github.com/celikbros/kapsora/internal/identity"
 )
@@ -101,14 +102,12 @@ func (s *Service) invoiceReadinessForPermission(ctx context.Context, rc identity
 			return err
 		}
 
-		lineTotals := sumDecisions(decisions)
-		adjusted := sumAdjustments(adjustments)
-		net := lineTotals.Sub(adjusted)
+		totals := claimTotals(decisions, sumAdjustments(adjustments))
 		out = InvoiceReadiness{
 			ClaimID: record.ID, Status: record.Status, CurrencyCode: currencyOf(lines),
-			LineTotal: lineTotals.Approved.String(), AdjustmentTotal: adjusted.Approved.String(),
-			ApprovedTotal: net.Approved.String(), PayerTotal: net.Payer.String(),
-			MemberTotal: net.Member.String(),
+			LineTotal: totals.LineTotal, AdjustmentTotal: totals.AdjustmentTotal,
+			ApprovedTotal: totals.ApprovedTotal, PayerTotal: totals.PayerTotal,
+			MemberTotal: totals.MemberTotal,
 			LineCount:   len(lines), AdjustmentCount: len(adjustments),
 			DecidedLineCount: len(decisions),
 			Blockers:         []string{},
@@ -170,16 +169,63 @@ func singleCurrency(lines []LineRecord) bool {
 	return true
 }
 
+// AdjustmentSum is the signed sum of a claim's adjustment ledger on all three figures. The zero
+// value is a claim nobody adjusted.
+type AdjustmentSum struct {
+	Approved benefitdomain.Quantity
+	Payer    benefitdomain.Quantity
+	Member   benefitdomain.Quantity
+}
+
+// ClaimTotals is a claim's money as this package states it, everywhere it states it: the line
+// decisions before any adjustment, the signed adjustment sum, and lines minus adjustments on
+// the approved figure and on both shares of it.
+type ClaimTotals struct {
+	LineTotal       string
+	AdjustmentTotal string
+	ApprovedTotal   string
+	PayerTotal      string
+	MemberTotal     string
+}
+
+// claimTotals is the one place a claim's figures are netted. The readiness check and every
+// read that returns a claim call it, so "approved" on a claim page and "approved" on the
+// invoice that claim sits on are the same figure to the last decimal — there is no second
+// subtraction that could round, drop a share or forget the ledger.
+func claimTotals(decisions []DecisionRecord, adjusted AdjustmentSum) ClaimTotals {
+	lines := sumDecisions(decisions)
+	net := lines.Sub(pipelineTotals(adjusted))
+	return ClaimTotals{
+		LineTotal: lines.Approved.String(), AdjustmentTotal: adjusted.Approved.String(),
+		ApprovedTotal: net.Approved.String(), PayerTotal: net.Payer.String(),
+		MemberTotal: net.Member.String(),
+	}
+}
+
 // sumAdjustments totals the adjustment ledger, signed. A reversal carries the negative of
 // what it reverses, so a cut of a hundred followed by its reversal sums to nothing and the
 // approved total goes back to exactly where it was — not to within a kuruş of it, exactly,
 // because every figure here is an exact decimal that never became a float.
-func sumAdjustments(rows []AdjustmentRecord) pipelineTotals {
-	out := pipelineTotals{Approved: zero(), Payer: zero(), Member: zero()}
+func sumAdjustments(rows []AdjustmentRecord) AdjustmentSum {
+	out := AdjustmentSum{Approved: zero(), Payer: zero(), Member: zero()}
 	for _, row := range rows {
 		out.Approved = out.Approved.Add(quantityOrZero(row.Amount))
 		out.Payer = out.Payer.Add(quantityOrZero(row.PayerAmount))
 		out.Member = out.Member.Add(quantityOrZero(row.MemberAmount))
+	}
+	return out
+}
+
+// sumAdjustmentsByClaim is sumAdjustments over the rows of many claims at once, keyed by
+// claim. A claim with no row is absent and reads as the zero AdjustmentSum.
+func sumAdjustmentsByClaim(rows []AdjustmentRecord) map[uuid.UUID]AdjustmentSum {
+	byClaim := make(map[uuid.UUID][]AdjustmentRecord)
+	for _, row := range rows {
+		byClaim[row.ClaimID] = append(byClaim[row.ClaimID], row)
+	}
+	out := make(map[uuid.UUID]AdjustmentSum, len(byClaim))
+	for id, claimRows := range byClaim {
+		out[id] = sumAdjustments(claimRows)
 	}
 	return out
 }

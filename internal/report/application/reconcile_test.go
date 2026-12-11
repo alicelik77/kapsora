@@ -122,6 +122,13 @@ func TestReconciliationMarksWhatIsPaidAndRaisesOneItem(t *testing.T) {
 		t.Errorf("the sweep raised %d work items altogether (report says %d), want one for the "+
 			"one difference", n, report.WorkItems)
 	}
+	// The title is a Turkish sentence a person reads in the finance queue: the day in Turkish
+	// form, how many settlements disagreed, and the currency.
+	if title := f.scalar(t, `SELECT title FROM workflow.work_item
+	                          WHERE tenant_id = $1 AND aggregate_type = $2`,
+		f.tenant, domain.AggregateReconciliationRun); title != "Mutabakat farkı: 10.03.2026 – 1 kayıt (TRY)" {
+		t.Errorf("work item title = %q, want %q", title, "Mutabakat farkı: 10.03.2026 – 1 kayıt (TRY)")
+	}
 }
 
 // **A repeat sweep of a day that still differs raises no second item.** The second sweep is

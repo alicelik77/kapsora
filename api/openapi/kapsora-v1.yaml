@@ -39667,33 +39667,51 @@ components:
             objected to.
 
             '
+        lineTotal:
+          type: string
+          description: 'The sum of `approvedAmount` over the latest decision of every line, before any
+
+            adjustment, an exact decimal. Present only when every line of the current version is
+
+            decided and the lines share one currency; absent otherwise.
+
+            '
+        adjustmentTotal:
+          type: string
+          description: 'The signed sum of the claim''s adjustments, as `ClaimReadiness.adjustmentTotal`
+
+            states it: an icmal cut and a recovery add to it. `0` when the claim has none. Present
+
+            exactly when `lineTotal` is.
+
+            '
         approvedTotal:
           type: string
-          description: 'The sum of `approvedAmount` over the latest decision of every line, an exact decimal.
+          description: '`lineTotal` minus `adjustmentTotal`, an exact decimal: what the claim is approved
 
-            Present only when every line of the current version is decided and the lines share one
+            for today, the same figure `ClaimReadiness.approvedTotal` states. Present exactly when
 
-            currency; absent otherwise.
+            `lineTotal` is.
 
             '
         payerTotal:
           type: string
-          description: 'The sum of `payerAmount` over the latest decision of every line, an exact decimal.
+          description: 'The payer''s share of `approvedTotal`, after adjustments, an exact decimal. Present
 
-            Present exactly when `approvedTotal` is.
+            exactly when `lineTotal` is.
 
             '
         memberTotal:
           type: string
-          description: 'The sum of `memberAmount` over the latest decision of every line, an exact decimal.
+          description: 'The member''s share of `approvedTotal`, after adjustments, an exact decimal.
 
-            Present exactly when `approvedTotal` is.
+            Present exactly when `lineTotal` is.
 
             '
         currencyCode:
           type: string
           pattern: ^[A-Z]{3}$
-          description: The currency of the three totals. Present exactly when `approvedTotal` is.
+          description: The currency of the totals. Present exactly when `lineTotal` is.
         createdAt:
           type: string
           format: date-time

@@ -117,12 +117,24 @@ func (s *Service) ListClaims(ctx context.Context, rc identity.RequestContext, f 
 			rows = rows[:pageSize]
 		}
 		out.Items = make([]ClaimView, 0, len(rows))
+		// The page's adjustment ledgers in one read, so every claim on it is netted exactly as
+		// its own read nets it without a query per claim.
+		ids := make([]uuid.UUID, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		ledgers, err := s.repo.ListAdjustmentsForClaims(ctx, tx, rc.TenantID, ids)
+		if err != nil {
+			return err
+		}
+		adjusted := sumAdjustmentsByClaim(ledgers)
 		for _, row := range rows {
 			decision, err := s.projectionFor(ctx, tx, rc, row, req)
 			if err != nil && !errors.Is(err, ErrAccessPurposeRequired) {
 				return err
 			}
-			view, err := s.viewClaim(ctx, tx, rc.TenantID, row, decision.Projection)
+			view, err := s.buildClaimView(ctx, tx, rc.TenantID, row, decision.Projection,
+				adjusted[row.ID])
 			if err != nil {
 				return err
 			}
@@ -193,6 +205,18 @@ func (s *Service) GetClaim(ctx context.Context, rc identity.RequestContext, id u
 func (s *Service) viewClaim(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	record ClaimRecord, p Projection,
 ) (ClaimView, error) {
+	ledger, err := s.repo.ListAdjustments(ctx, tx, tenantID, record.ID)
+	if err != nil {
+		return ClaimView{}, err
+	}
+	return s.buildClaimView(ctx, tx, tenantID, record, p, sumAdjustments(ledger))
+}
+
+// buildClaimView is viewClaim with the adjustment sum already read, which is how a list reads
+// a whole page's ledgers at once.
+func (s *Service) buildClaimView(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
+	record ClaimRecord, p Projection, adjusted AdjustmentSum,
+) (ClaimView, error) {
 	version, err := s.repo.GetVersion(ctx, tx, tenantID, record.ID, record.CurrentVersionNo)
 	if err != nil {
 		return ClaimView{}, err
@@ -208,6 +232,7 @@ func (s *Service) viewClaim(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 		Projection: p, Claim: projectClaim(record, p),
 		Lines:      views,
 		Exceptions: projectExceptions(exceptions, p),
+		Adjusted:   adjusted,
 	}, nil
 }
 

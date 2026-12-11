@@ -90,44 +90,42 @@ type ClaimView struct {
 	// from the frozen snapshot of the current version. It is the answer to "why is this
 	// claim in front of me", which is the first thing either reviewer's screen has to say.
 	Exceptions []ClaimException
+	// Adjusted is the signed sum of the claim's adjustment ledger — every version's, exactly
+	// as the readiness check reads it. The zero value is a claim nobody adjusted.
+	Adjusted AdjustmentSum
 }
 
-// DecidedTotals is what was decided on a claim, summed over the head decision of every line of
-// its current version: approved, the payer's share and the member's share, exact decimals in
-// one currency.
+// DecidedTotals is a claim's money net of its adjustments, the figures `InvoiceReadiness`
+// states, in the one currency every line is in.
 type DecidedTotals struct {
-	Approved     string
-	Payer        string
-	Member       string
+	ClaimTotals
 	CurrencyCode string
 }
 
-// Totals sums the latest decision of every line. It answers false while any line is still
-// undecided, when the claim has no line, when the lines are in more than one currency, or when
-// a stored figure cannot be read as an exact decimal: a total over part of a claim would read
-// as the whole of it.
+// Totals nets the latest decision of every line against the adjustment ledger, through the
+// same function the readiness check uses. It answers false while any line is still undecided,
+// when the claim has no line, when the lines are in more than one currency, or when a stored
+// figure cannot be read as an exact decimal: a total over part of a claim would read as the
+// whole of it.
 func (v ClaimView) Totals() (DecidedTotals, bool) {
 	if len(v.Lines) == 0 {
 		return DecidedTotals{}, false
 	}
-	approved, payer, member := zero(), zero(), zero()
 	currency := v.Lines[0].Line.CurrencyCode
+	decisions := make([]DecisionRecord, 0, len(v.Lines))
 	for _, line := range v.Lines {
 		if line.Decision == nil || line.Line.CurrencyCode != currency {
 			return DecidedTotals{}, false
 		}
-		a, errA := benefitdomain.ParseQuantity(line.Decision.ApprovedAmount)
-		p, errP := benefitdomain.ParseQuantity(line.Decision.PayerAmount)
-		m, errM := benefitdomain.ParseQuantity(line.Decision.MemberAmount)
-		if errA != nil || errP != nil || errM != nil {
-			return DecidedTotals{}, false
+		for _, raw := range []string{line.Decision.ApprovedAmount, line.Decision.PayerAmount,
+			line.Decision.MemberAmount} {
+			if _, err := benefitdomain.ParseQuantity(raw); err != nil {
+				return DecidedTotals{}, false
+			}
 		}
-		approved, payer, member = approved.Add(a), payer.Add(p), member.Add(m)
+		decisions = append(decisions, *line.Decision)
 	}
-	return DecidedTotals{
-		Approved: approved.String(), Payer: payer.String(), Member: member.String(),
-		CurrencyCode: currency,
-	}, true
+	return DecidedTotals{ClaimTotals: claimTotals(decisions, v.Adjusted), CurrencyCode: currency}, true
 }
 
 // ClaimPage is one page of claims, each already projected.

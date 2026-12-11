@@ -213,10 +213,15 @@ func (s *Service) runOne(ctx context.Context, tenantID uuid.UUID, provider *uuid
 // reconciliationWorkItemTitle is what a person sees in the finance queue. It names the period, the
 // currency and how many settlements disagreed, because "reconciliation difference" on its own is a
 // title that tells whoever picks it up nothing they did not already know from the queue's name.
+// It is read by a person in Turkish, so the date is the Turkish day.month.year and the sentence
+// reads "Mutabakat farkı: 01.12.2026 – 1 kayıt (TRY)".
 func reconciliationWorkItemTitle(run ReconciliationRun) string {
-	return fmt.Sprintf("Mutabakat farkı: %s %s, %d kayıt",
-		run.PeriodFrom.Format(time.DateOnly), run.CurrencyCode, run.DifferenceCount)
+	return fmt.Sprintf("Mutabakat farkı: %s – %d kayıt (%s)",
+		run.PeriodFrom.Format(turkishDate), run.DifferenceCount, run.CurrencyCode)
 }
+
+// turkishDate is the layout a Turkish reader writes a day in.
+const turkishDate = "02.01.2006"
 
 // GetReconciliationRun reads one run. A run outside the caller's provider scope is not found
 // rather than refused: that it exists at all is somebody else's business.

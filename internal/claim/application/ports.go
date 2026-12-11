@@ -568,6 +568,9 @@ type Repository interface {
 
 	CreateAdjustment(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewAdjustmentRow) (AdjustmentRecord, error)
 	ListAdjustments(ctx context.Context, tx pgx.Tx, tenantID, claimID uuid.UUID) ([]AdjustmentRecord, error)
+	// ListAdjustmentsForClaims is ListAdjustments for a page of claims in one read, so a list
+	// can net every claim's totals without a query per claim.
+	ListAdjustmentsForClaims(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, claimIDs []uuid.UUID) ([]AdjustmentRecord, error)
 	GetAdjustment(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) (AdjustmentRecord, error)
 
 	// FindLiveClaimBySource is the first half of every source-driven handler's idempotency:

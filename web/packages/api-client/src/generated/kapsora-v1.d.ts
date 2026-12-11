@@ -10233,9 +10233,15 @@ export interface components {
         };
         Claim: {
             /**
-             * @description The sum of `approvedAmount` over the latest decision of every line, an exact decimal.
-             *     Present only when every line of the current version is decided and the lines share one
-             *     currency; absent otherwise.
+             * @description The signed sum of the claim's adjustments, as `ClaimReadiness.adjustmentTotal`
+             *     states it: an icmal cut and a recovery add to it. `0` when the claim has none. Present
+             *     exactly when `lineTotal` is.
+             */
+            adjustmentTotal?: string;
+            /**
+             * @description `lineTotal` minus `adjustmentTotal`, an exact decimal: what the claim is approved
+             *     for today, the same figure `ClaimReadiness.approvedTotal` states. Present exactly when
+             *     `lineTotal` is.
              */
             approvedTotal?: string;
             /** Format: uuid */
@@ -10247,7 +10253,7 @@ export interface components {
             closedAt?: string | null;
             /** Format: date-time */
             createdAt: string;
-            /** @description The currency of the three totals. Present exactly when `approvedTotal` is. */
+            /** @description The currency of the totals. Present exactly when `lineTotal` is. */
             currencyCode?: string;
             currentVersionNo: number;
             domainCode: string;
@@ -10266,13 +10272,19 @@ export interface components {
             /** @description The lines of the current version, with the decision each carries. */
             lines: components["schemas"]["ClaimLine"][];
             /**
-             * @description The sum of `memberAmount` over the latest decision of every line, an exact decimal.
-             *     Present exactly when `approvedTotal` is.
+             * @description The sum of `approvedAmount` over the latest decision of every line, before any
+             *     adjustment, an exact decimal. Present only when every line of the current version is
+             *     decided and the lines share one currency; absent otherwise.
+             */
+            lineTotal?: string;
+            /**
+             * @description The member's share of `approvedTotal`, after adjustments, an exact decimal.
+             *     Present exactly when `lineTotal` is.
              */
             memberTotal?: string;
             /**
-             * @description The sum of `payerAmount` over the latest decision of every line, an exact decimal.
-             *     Present exactly when `approvedTotal` is.
+             * @description The payer's share of `approvedTotal`, after adjustments, an exact decimal. Present
+             *     exactly when `lineTotal` is.
              */
             payerTotal?: string;
             /** Format: uuid */

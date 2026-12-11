@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/claim/application"
 )
 
@@ -33,7 +34,9 @@ func wireKeys(t *testing.T, view application.ClaimView) map[string]any {
 	return body
 }
 
-var totalKeys = []string{"approvedTotal", "payerTotal", "memberTotal", "currencyCode"}
+var totalKeys = []string{
+	"lineTotal", "adjustmentTotal", "approvedTotal", "payerTotal", "memberTotal", "currencyCode",
+}
 
 func TestAFullyDecidedClaimCarriesItsTotals(t *testing.T) {
 	name := "Fizyoterapi seansı"
@@ -42,7 +45,10 @@ func TestAFullyDecidedClaimCarriesItsTotals(t *testing.T) {
 		decidedLine(nil, "TRY", "999.505", "999.505", "0"),
 	}}
 	body := wireKeys(t, view)
+	// Nobody adjusted it: the adjustment total is a stated zero and the approved total is the
+	// line total.
 	want := map[string]string{
+		"lineTotal": "2000.005", "adjustmentTotal": "0",
 		"approvedTotal": "2000.005", "payerTotal": "1799.905", "memberTotal": "200.1", "currencyCode": "TRY",
 	}
 	for key, value := range want {
@@ -61,6 +67,47 @@ func TestAFullyDecidedClaimCarriesItsTotals(t *testing.T) {
 	second, _ := lines[1].(map[string]any)
 	if _, present := second["serviceName"]; present {
 		t.Fatalf("a line without a catalogue name carries serviceName %v", second["serviceName"])
+	}
+}
+
+// TestAnAdjustedClaimCarriesItsNetTotals is the demo's physiotherapy claim: lines approved for
+// 2 400, an icmal cut of 400 taken wholly off the payer. The claim has to say 2 000 — the
+// figure its invoice states — and keep the 2 400 visible as the line total.
+func TestAnAdjustedClaimCarriesItsNetTotals(t *testing.T) {
+	view := application.ClaimView{Claim: application.ClaimRecord{ID: uuid.New()}, Lines: []application.LineView{
+		decidedLine(nil, "TRY", "1200", "960", "240"),
+		decidedLine(nil, "TRY", "1200", "960", "240"),
+	}, Adjusted: application.AdjustmentSum{
+		Approved: benefitdomain.MustQuantity("400"), Payer: benefitdomain.MustQuantity("400"),
+		Member: benefitdomain.ZeroQuantity(),
+	}}
+	body := wireKeys(t, view)
+	want := map[string]string{
+		"lineTotal": "2400", "adjustmentTotal": "400", "approvedTotal": "2000",
+		"payerTotal": "1520", "memberTotal": "480", "currencyCode": "TRY",
+	}
+	for key, value := range want {
+		if got, _ := body[key].(string); got != value {
+			t.Fatalf("%s = %v, want %s (body %v)", key, body[key], value, body)
+		}
+	}
+}
+
+// TestAnAdjustedClaimWithUndecidedLinesCarriesNoTotals: an adjustment does not make a partial
+// claim whole. The presence rule is the lines', whatever the ledger holds.
+func TestAnAdjustedClaimWithUndecidedLinesCarriesNoTotals(t *testing.T) {
+	undecided := decidedLine(nil, "TRY", "100", "100", "0")
+	undecided.Decision = nil
+	view := application.ClaimView{Claim: application.ClaimRecord{ID: uuid.New()}, Lines: []application.LineView{
+		decidedLine(nil, "TRY", "100", "80", "20"), undecided,
+	}, Adjusted: application.AdjustmentSum{
+		Approved: benefitdomain.MustQuantity("10"), Payer: benefitdomain.MustQuantity("10"),
+	}}
+	body := wireKeys(t, view)
+	for _, key := range totalKeys {
+		if _, present := body[key]; present {
+			t.Fatalf("%s present (%v), want absent", key, body[key])
+		}
 	}
 }
 

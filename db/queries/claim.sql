@@ -519,6 +519,21 @@ SELECT a.id, a.claim_id, a.version_no, a.claim_line_id, a.adjustment_type,
    AND a.claim_id = sqlc.arg('claim_id')
  ORDER BY a.created_at, a.id;
 
+-- name: ListClaimAdjustmentsForClaims :many
+-- The ledgers of a page of claims in one read, so a claim list can state every claim's net
+-- totals without one query per claim. The rows are summed in Go by the same function the
+-- readiness check uses; a `sum()` here would be a second place for the figure to be produced.
+SELECT a.id, a.claim_id, a.version_no, a.claim_line_id, a.adjustment_type,
+       trim_scale(a.amount)::text AS amount,
+       trim_scale(a.payer_amount)::text AS payer_amount,
+       trim_scale(a.member_amount)::text AS member_amount,
+       a.currency_code, a.reason_code, a.reason_text, a.source_type, a.source_id,
+       a.reverses_adjustment_id, a.created_by, a.created_at
+  FROM claim.adjustment a
+ WHERE a.tenant_id = sqlc.arg('tenant_id')
+   AND a.claim_id = ANY(sqlc.arg('claim_ids')::uuid[])
+ ORDER BY a.claim_id, a.created_at, a.id;
+
 -- name: GetClaimAdjustment :one
 SELECT a.id, a.claim_id, a.version_no, a.claim_line_id, a.adjustment_type,
        trim_scale(a.amount)::text AS amount,
