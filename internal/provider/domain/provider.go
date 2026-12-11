@@ -190,16 +190,17 @@ func ValidateNewProvider(in NewProvider) error {
 // ProviderPatch is a merge-patch of a provider profile; nil leaves a field unchanged and
 // the Clear flags carry an explicit null. Status is absent: it moves through the commands.
 type ProviderPatch struct {
-	ProviderType        *string
-	NetworkTier         *string
-	ClearNetworkTier    bool
-	ContractedFrom      *time.Time
-	ClearContractedFrom bool
-	ContractedTo        *time.Time
-	ClearContractedTo   bool
-	Notes               *string
-	ClearNotes          bool
-	ExpectedVersion     int64
+	ProviderType                     *string
+	NetworkTier                      *string
+	ClearNetworkTier                 bool
+	ContractedFrom                   *time.Time
+	ClearContractedFrom              bool
+	ContractedTo                     *time.Time
+	ClearContractedTo                bool
+	Notes                            *string
+	ClearNotes                       bool
+	RequirePractitionerDiplomaNumber *bool
+	ExpectedVersion                  int64
 }
 
 // ValidateProviderPatch checks the fields a merge-patch may carry; the resulting contract
@@ -457,6 +458,7 @@ type NewPractitioner struct {
 	FullName              string
 	Title                 string
 	BranchCode            string
+	DiplomaNumber         string
 	RegistrationAuthority string
 	RegistrationNumber    string
 	ValidFrom             *time.Time
@@ -470,6 +472,7 @@ func ValidateNewPractitioner(in NewPractitioner) error {
 	validateName(ve, "fullName", in.FullName)
 	validateText(ve, "title", in.Title, 120)
 	validateBranchCode(ve, in.BranchCode)
+	validateDiplomaNumber(ve, in.DiplomaNumber)
 	if !Contains(RegistrationAuthorities, in.RegistrationAuthority) {
 		ve.Add("registrationAuthority", "ENUM", "geçersiz kayıt otoritesi")
 	}
@@ -484,19 +487,21 @@ func ValidateNewPractitioner(in NewPractitioner) error {
 // registration number are absent because a registration is ended and re-registered rather
 // than rewritten.
 type PractitionerPatch struct {
-	FullName        *string
-	Title           *string
-	ClearTitle      bool
-	BranchCode      *string
-	ClearBranchCode bool
-	PersonID        *string
-	ClearPersonID   bool
-	ValidFrom       *time.Time
-	ClearValidFrom  bool
-	ValidTo         *time.Time
-	ClearValidTo    bool
-	Status          *string
-	ExpectedVersion int64
+	FullName           *string
+	Title              *string
+	ClearTitle         bool
+	BranchCode         *string
+	ClearBranchCode    bool
+	DiplomaNumber      *string
+	ClearDiplomaNumber bool
+	PersonID           *string
+	ClearPersonID      bool
+	ValidFrom          *time.Time
+	ClearValidFrom     bool
+	ValidTo            *time.Time
+	ClearValidTo       bool
+	Status             *string
+	ExpectedVersion    int64
 }
 
 // ValidatePractitionerPatch checks the fields a merge-patch may carry.
@@ -511,10 +516,29 @@ func ValidatePractitionerPatch(p PractitionerPatch) error {
 	if p.BranchCode != nil {
 		validateBranchCode(ve, *p.BranchCode)
 	}
+	if p.DiplomaNumber != nil {
+		validateDiplomaNumber(ve, *p.DiplomaNumber)
+	}
 	if p.Status != nil && !Contains(PractitionerStatuses, *p.Status) {
 		ve.Add("status", "ENUM", "geçersiz uygulayıcı durumu")
 	}
 	return ve.OrNil()
+}
+
+func validateDiplomaNumber(ve *ValidationError, value string) {
+	if value == "" {
+		return
+	}
+	if len(value) < 3 || len(value) > 80 {
+		ve.Add("diplomaNumber", "LENGTH", "diploma numarası 3–80 karakter olmalı")
+		return
+	}
+	for _, r := range value {
+		if (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && r != '/' && r != '.' && r != '-' && r != ' ' {
+			ve.Add("diplomaNumber", "FORMAT", "diploma numarası biçimi geçersiz")
+			return
+		}
+	}
 }
 
 // ValidatePractitionerPeriod checks a resolved validity period after a patch is merged.

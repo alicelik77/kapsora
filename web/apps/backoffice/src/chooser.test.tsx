@@ -46,6 +46,7 @@ describe('the single sign-in in the backoffice', () => {
     ]);
 
     await user.click(within(choices[0]!).getByRole('button', { name: 'Devam et' }));
+    await user.click(await screen.findByRole('button', { name: 'Turu atla' }));
     await screen.findByRole('navigation');
     expect(history.location.pathname).toBe('/');
     // As the reviewer: the backoffice context carries the staff role and acts for nobody.

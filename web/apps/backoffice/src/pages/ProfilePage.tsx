@@ -1,6 +1,7 @@
 import { tenantColor, useSession } from '@kapsora/auth';
 import { useTranslation } from '@kapsora/i18n';
 import { Badge, Card, PageHeader, statusTone } from '@kapsora/ui';
+import { Link } from '@tanstack/react-router';
 
 /** "Profilim ve Yetkilerim" (v1.2 section 46 item 4), straight from /me. */
 export function ProfilePage() {
@@ -12,6 +13,9 @@ export function ProfilePage() {
   return (
     <>
       <PageHeader title={t('profile.title')} />
+      <Link to="/auth/password" className="text-primary text-sm underline">
+        {t('auth.changePassword', { defaultValue: 'Change password' })}
+      </Link>
       <div className="grid gap-4">
         <Card>
           <h2 className="text-base font-semibold">{t('profile.actor')}</h2>
@@ -25,7 +29,9 @@ export function ProfilePage() {
           </dl>
         </Card>
         <Card>
-          <h2 className="text-base font-semibold">{t('profile.memberships')}</h2>
+          <h2 className="text-base font-semibold" data-tour="profile-permissions">
+            {t('profile.memberships')}
+          </h2>
           <ul className="mt-3 grid gap-3">
             {me.tenants.map((ctx) => {
               const color = tenantColor(ctx.tenant.code);

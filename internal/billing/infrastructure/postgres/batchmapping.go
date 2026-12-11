@@ -41,6 +41,7 @@ type batchRow struct {
 	CreatedAt              time.Time
 	RowVersion             int64
 	ProviderName           string
+	PayerName              *string
 }
 
 func createdBatchRow(r sqlcgen.CreateBatchRow) batchRow {
@@ -65,6 +66,7 @@ func lockBatchRow(r sqlcgen.LockBatchRow) batchRow {
 	return batchRow{
 		ID: r.ID, Reference: r.Reference,
 		ProviderOrganizationID: r.ProviderOrganizationID, ProviderName: r.ProviderName,
+		PayerName:           r.PayerName,
 		PayerOrganizationID: r.PayerOrganizationID, DomainCode: r.DomainCode,
 		CurrencyCode: r.CurrencyCode, PeriodFrom: r.PeriodFrom, PeriodTo: r.PeriodTo,
 		Status: r.Status, SubmittedAt: r.SubmittedAt, SubmittedBy: r.SubmittedBy,
@@ -80,6 +82,7 @@ func batchOf(r batchRow) application.BatchRecord {
 	return application.BatchRecord{
 		ID: r.ID, Reference: r.Reference,
 		ProviderOrganizationID: r.ProviderOrganizationID, ProviderName: r.ProviderName,
+		PayerName:           r.PayerName,
 		PayerOrganizationID: uuidPtr(r.PayerOrganizationID), DomainCode: r.DomainCode,
 		CurrencyCode: r.CurrencyCode,
 		PeriodFrom:   dateValue(r.PeriodFrom), PeriodTo: dateValue(r.PeriodTo),

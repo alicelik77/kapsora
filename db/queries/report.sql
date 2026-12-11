@@ -345,6 +345,24 @@ SELECT COALESCE(max(r.run_no), 0) + 1 AS run_no
    AND r.period_to = sqlc.arg('period_to')
    AND r.currency_code = sqlc.arg('currency_code');
 
+-- name: OpenReconciliationDifferenceExists :one
+-- Whether somebody already has the difference of this period and currency in front of them: an
+-- open work item raised for an earlier tenant-wide run of the same day. A second sweep of a day
+-- that still differs is recorded as run two, and the item the first one raised is still the
+-- one piece of work it is.
+SELECT EXISTS (
+    SELECT 1
+      FROM workflow.work_item w
+      JOIN billing.reconciliation_run r ON r.tenant_id = w.tenant_id AND r.id = w.aggregate_id
+     WHERE w.tenant_id = sqlc.arg('tenant_id')
+       AND w.aggregate_type = 'RECONCILIATION_RUN'
+       AND w.status IN ('OPEN', 'CLAIMED', 'ESCALATED')
+       AND r.scope = 'TENANT'
+       AND r.period_from = sqlc.arg('period_from')
+       AND r.period_to = sqlc.arg('period_to')
+       AND r.currency_code = sqlc.arg('currency_code')
+) AS open_item;
+
 -- name: CreateReconciliationRun :one
 -- `erp_total` comes back as the empty string when the ERP has not spoken, rather than as a
 -- null the generated code would have to carry as a pointer through five layers. An amount is
@@ -525,7 +543,16 @@ SELECT count(*) AS batch_count,
           JOIN workflow.work_queue q ON q.tenant_id = w.tenant_id AND q.id = w.queue_id
          WHERE w.tenant_id = sqlc.arg('tenant_id')
            AND q.code = sqlc.arg('review_queue_code')
-           AND w.status IN ('OPEN', 'CLAIMED', 'ESCALATED')) AS oldest_sla_due_at
+           AND w.status IN ('OPEN', 'CLAIMED', 'ESCALATED')
+           AND (cardinality(sqlc.arg('scope_ids')::uuid[]) = 0
+                OR (w.aggregate_type = 'BATCH'
+                    AND EXISTS (
+                        SELECT 1 FROM billing.batch linked
+                         WHERE linked.tenant_id = w.tenant_id
+                           AND linked.id = w.aggregate_id
+                           AND linked.status IN ('SUBMITTED', 'UNDER_REVIEW')
+                           AND linked.provider_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+                    )))) AS oldest_sla_due_at
   FROM billing.batch b
  WHERE b.tenant_id = sqlc.arg('tenant_id')
    AND b.status IN ('SUBMITTED', 'UNDER_REVIEW')
@@ -602,15 +629,16 @@ RETURNING id, kind, parameters, format, status, provider_organization_id, period
           expires_at, watermark, download_count, failure_code, created_at, row_version;
 
 -- name: GetExport :one
--- One export. A caller reads its own unless it holds the tenant-wide grant: an export is a file
--- with somebody's name stamped on every row of it, and "who else pulled the settlement list this
--- morning" is not a question a colleague gets to ask by id.
+-- One export. Permission-specific scope is applied before the row is returned;
+-- requested_by can narrow that authority to the caller's own rows.
 SELECT e.id, e.kind, e.parameters, e.format, e.status, e.provider_organization_id, e.period_from,
        e.period_to, e.currency_code, e.document_id, e.row_count, e.requested_by, e.requested_at,
        e.expires_at, e.watermark, e.download_count, e.failure_code, e.created_at, e.row_version
   FROM report.export e
  WHERE e.tenant_id = sqlc.arg('tenant_id')
    AND e.id = sqlc.arg('id')
+    AND (cardinality(sqlc.arg('scope_ids')::uuid[]) = 0
+         OR e.provider_organization_id = ANY(sqlc.arg('scope_ids')::uuid[]))
    AND (sqlc.narg('requested_by')::uuid IS NULL
         OR e.requested_by = sqlc.narg('requested_by')::uuid);
 
@@ -627,7 +655,8 @@ SELECT e.id, e.kind, e.parameters, e.format, e.status, e.provider_organization_i
    FOR UPDATE;
 
 -- name: ListExports :many
--- The exports, newest first, on the usual keyset. `requested_by` narrows it to one person's own.
+-- The exports, newest first, on the usual keyset. Scope is filtered before
+-- pagination; requested_by can narrow it to one person's own.
 SELECT e.id, e.kind, e.parameters, e.format, e.status, e.provider_organization_id, e.period_from,
        e.period_to, e.currency_code, e.document_id, e.row_count, e.requested_by, e.requested_at,
        e.expires_at, e.watermark, e.download_count, e.failure_code, e.created_at, e.row_version
@@ -635,6 +664,8 @@ SELECT e.id, e.kind, e.parameters, e.format, e.status, e.provider_organization_i
  WHERE e.tenant_id = sqlc.arg('tenant_id')
    AND (sqlc.narg('requested_by')::uuid IS NULL
         OR e.requested_by = sqlc.narg('requested_by')::uuid)
+    AND (cardinality(sqlc.arg('scope_ids')::uuid[]) = 0
+         OR e.provider_organization_id = ANY(sqlc.arg('scope_ids')::uuid[]))
    AND (sqlc.narg('kind')::text IS NULL OR e.kind = sqlc.narg('kind')::text)
    AND (sqlc.narg('status')::text IS NULL OR e.status = sqlc.narg('status')::text)
    AND (sqlc.narg('after_created_at')::timestamptz IS NULL

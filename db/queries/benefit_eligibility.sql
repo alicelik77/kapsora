@@ -67,6 +67,23 @@ SELECT id, person_id, program_id, enrollment_id, plan_version_id,
   FROM benefit.eligibility_evaluation
  WHERE tenant_id = $1 AND id = $2;
 
+-- name: EligibilityEvaluationReadableThroughRequest :one
+-- Whether a service request the caller may read carries this evaluation. It is the read
+-- a reviewer without eligibility.check is given: the evaluation is part of the request
+-- it reviews, so the request's own read scope (tenant, provider organization, person and
+-- the member's own person) decides, exactly as GetServiceRequest applies it.
+SELECT EXISTS (
+    SELECT 1
+      FROM service.service_request r
+     WHERE r.tenant_id = sqlc.arg('tenant_id')
+       AND r.eligibility_evaluation_id = sqlc.arg('evaluation_id')
+       AND (sqlc.arg('allow_tenant')::boolean
+            OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+            OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+       AND (sqlc.narg('member_person_id')::uuid IS NULL
+            OR r.person_id = sqlc.narg('member_person_id')::uuid)
+) AS readable;
+
 -- name: FindEligibilityEvaluationByKey :one
 -- The replay lookup of an Idempotency-Key. uq_eligibility_evaluation_key makes the key
 -- unique per tenant, so at most one row can match.

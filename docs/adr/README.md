@@ -29,3 +29,4 @@ ilgili v1.2 bölümüne referans verir; plan v2.0 ile gelen kararlar ayrıntıl�
 | 021 | Konteynersiz çalışma zamanı: Docker/Kubernetes yok, systemd + doğal servisler, Valkey ertelendi | Accepted | İş sahibi kararı 02.09.2026 |
 | 022 | KAPSORA kendi kullanıcılarını doğrular; MVP'de dış kimlik sağlayıcı yok (ADR-005'i geçersiz kılar) | Accepted | İş sahibi kararı 03.09.2026 |
 | 023 | Kural ifadeleri CEL ile yazılır | Accepted | v1.2 9.9, 11.7; WP-I3-04 |
+| [024](ADR-024.md) | Scoped, effective-dated health and finance policy resolution | Accepted (project architecture) | [HF-01](../delegation/WP-HF-01-health-finance-policy.md); [Master Plan 5.1](../plan/KAPSORA_Master_Plan_v2.0.md#51-health-and-finance-policy-follow-up-2026-10-12) |

@@ -1,11 +1,13 @@
 package healthhttp
 
 import (
+	"errors"
 	"net/http"
 
 	kapsorav1 "github.com/celikbros/kapsora/api/generated/kapsorav1"
 	"github.com/celikbros/kapsora/internal/health/application"
 	"github.com/celikbros/kapsora/internal/health/domain"
+	"github.com/celikbros/kapsora/internal/identity"
 )
 
 // CreateEncounter implements createEncounter.
@@ -128,6 +130,10 @@ func (h *Handler) ListHealthAccessLog(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !application.CanReadTenantAccessLog(rc) {
+		h.deny.Deny(w, r, identity.ErrPermissionDenied, PermissionAuditRead)
+		return
+	}
 	var fields []domain.FieldError
 	personID := queryUUID(r, "personId", &fields)
 	if len(fields) > 0 {
@@ -136,6 +142,10 @@ func (h *Handler) ListHealthAccessLog(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := h.svc.ListAccessLog(r.Context(), rc, personID, r.URL.Query().Get("cursor"), queryLimit(r))
 	if err != nil {
+		if errors.Is(err, identity.ErrPermissionDenied) {
+			h.deny.Deny(w, r, err, PermissionAuditRead)
+			return
+		}
 		h.writeError(w, r, err)
 		return
 	}
@@ -214,4 +224,34 @@ func diagnosisList(rows []application.DiagnosisRecord) kapsorav1.DiagnosisList {
 		out.Items = append(out.Items, item)
 	}
 	return out
+}
+
+// EndEncounter implements endEncounter; no clinical content is edited by this command.
+func (h *Handler) EndEncounter(w http.ResponseWriter, r *http.Request) {
+	rc, ok := h.require(w, r, PermissionCaseManage)
+	if !ok {
+		return
+	}
+	if _, ok := h.require(w, r, PermissionClinicalRead); !ok {
+		return
+	}
+	id, ok := h.pathUUID(w, r, "encounterId", application.ErrEncounterNotFound)
+	if !ok {
+		return
+	}
+	expected, ok := requireIfMatch(w, r)
+	if !ok {
+		return
+	}
+	var body kapsorav1.EndEncounter
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	view, err := h.svc.EndEncounter(r.Context(), rc, id, body.EndedAt, expected)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	w.Header().Set("ETag", etag(view.Encounter.RowVersion))
+	writeJSON(w, http.StatusOK, encounterBody(view.Encounter, view.Projection))
 }

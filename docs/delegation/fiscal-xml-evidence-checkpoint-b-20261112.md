@@ -1,0 +1,29 @@
+# Authenticated XML structure evidence — checkpoint B
+
+Status: application persistence and authenticated API verified locally; interface work and release verification are in progress. No hosted activation is claimed.
+
+## Boundary
+
+An explicit XML check reads currently authorized CLEAN source bytes, validates their SHA-256 against the immutable inbox source, executes the fixed structural validator outside database transactions, then reacquires the document graph lock and refreshes grants/source disclosure/digest before saving. Completed `PASS`, `REJECT` or policy `UNSUPPORTED` results are immutable evidence. `RESOURCE_LIMIT`, `UNAVAILABLE` and `INTERNAL` are separate attempts and never replace a completed verdict. The source hash binds the captured bytes; a stored result is not continuous verification of storage contents.
+
+Migration 000091 adds tenant-RLS evidence/attempt tables, composite source-hash foreign keys and append-only guards. Evidence identity includes source hash, schema manifest, library version and local `PolicyVersion`; verdict-policy changes require a new version. Duplicate checks reuse completed evidence after current authorization. Process admission is bounded to two checks, with no queue or simultaneous duplicate work. No invoice, allocation, claim, payment, inbox trust or association version is changed.
+
+GET/POST `/api/v1/fiscal/inbox/{inboxId}/xml-validation` use the normal session/tenant/CSRF path. POST requires a request key and current import plus read/source authority. Saved request receipts undergo a fresh access and digest gate. GET needs current read/source authority. All ordinary output is bounded metadata and outcome codes, with no raw XML or parser diagnostics. Rule checks stay unavailable and signatures stay unchecked; structural PASS cannot mean fiscal acceptance.
+
+## Independent engine correction and enforced resource test
+
+Independent review found and reproduced two defects before runtime wiring: the library accepted an undeclared root through `xsi:type`, and its tree-node counter omitted comments/processing instructions. The application preflight now requires the exact UBL Invoice root and conservatively counts element/attribute/text/comment/PI tokens before tree creation. `review_test.go` includes both regressions, malformed namespace/UTF-8, limits, lax extension behavior and a 1,923,423-byte/9,000-child fixture. Independent libxml2 agrees on the compared valid and invalid cases.
+
+After correction the rebuilt CGO-free Linux test binary passed the full package corpus plus 100 official-sample benchmark operations in a local systemd cgroup enforcing 512 MiB memory, no swap, one CPU quota, 256 tasks and `GOMAXPROCS=1`. Cgroup peak memory was **41,500,672 bytes**. Evidence: `tmp/full-acceptance-20261110/fiscal-xsd-systemd-cgroup.json`. The older 38,490,112-byte baseline is preserved separately as `fiscal-xsd-systemd-cgroup-baseline.json`. These are package resource tests, not full-application load acceptance. The uniquely named transient test services were stopped after measurement.
+
+## Native and HTTP receipts
+
+- Isolated PostgreSQL 18/56432 tests cover incomplete metadata XSD rejection, completed-evidence reuse, a structure-valid official-derived fixture, unavailable/forged engine output, source/grant loss during validation, duplicate admission and changed captured bytes. The first run caught the official sample's stylesheet processing instruction, which existing intake deliberately refuses. The corrected derivative removes only that instruction and the instance schema hint; invoice data remains unchanged. `project-xml-evidence-native.log` records the first run; `project-xml-evidence-official-r2.log` records the corrected official case PASS in 8.736 s. The mailbox owner's later all-fiscal application run also passed the updated evidence tests in its 64.440 s package run.
+- `project-xml-evidence-http.log` / `.exit`: both `TestFiscalInboxAuthenticatedLifecycle` and `TestFiscalXMLAuthenticatedStructurePass` passed, package **11.149 s**, exit 0. Actual authenticated router, local object store, upload/complete/scan path and real XSD engine were used. The deterministic scanner is a test double; separate live ClamAV tests remain their own evidence.
+- The HTTP corpus proves explicit check/replay/reuse, `REJECT` for metadata-only XML, `PASS` for the full structural derivative, persisted hash/result, retained `PARSED_UNVERIFIED` status, unchanged inbox row version, source/invoice-read revocation blocking both reads and saved receipts, and anonymous/ungranted/other-tenant refusal. Candidate and manual association assertions still pass.
+
+The final resource corpus also includes two simultaneous near-maximum invoices. It passed under the same enforced limits with peak memory **40,857,600 bytes**; the current `fiscal-xsd-systemd-cgroup.json` includes `TestTwoNearMaximumChecks`. The prior reviewed single-input receipt is retained as `fiscal-xsd-systemd-cgroup-reviewed-single.json`. Variation between these complete-process peaks is expected; neither measurement is a full application load test.
+
+The compact XML section is below the inbox metadata, uses an explicit check button, and shows structure, rules and signature outcomes separately. It binds evidence to the current source hash and hides revoked/stale results. Frontend verification passed 20 focused Vitest tests, four isolated browser tests, typecheck, focused ESLint and formatting; screenshot and receipt are under `tmp/full-acceptance-20261110/fiscal-xml-ui/`. Browser tests use controlled API fixtures; the authenticated HTTP tests above separately exercise actual services.
+
+The first affected Go lint run found three import-group formatting issues; they were corrected. Final Go lint and package activation will be recorded separately. This checkpoint does not implement complete GİB business rules, cryptographic signatures or real integrator transport.

@@ -86,31 +86,60 @@ var (
 	ErrKeyReplay = errors.New("authorization: this idempotency key already created an authorization")
 )
 
-// Scope is the caller's provider boundary. A nil slice means "no restriction"; an empty
-// non-nil slice restricts the caller to nothing, which is the safe reading of a grant that
-// names no organization.
+// Scope is the union of valid branches carrying the selected operation. A zero scope
+// denies every row. MemberPersonID is an additional mandatory cap, never an alternative.
 type Scope struct {
+	AllowTenant     bool
 	OrganizationIDs []uuid.UUID
+	AllowedPersonID *uuid.UUID
+	MemberPersonID  *uuid.UUID
 }
 
-// Restricted reports whether the caller is bound to a set of organizations.
-func (s Scope) Restricted() bool { return s.OrganizationIDs != nil }
+// systemScope is used only by the explicit tenant/source worker contracts.
+func systemScope() Scope { return Scope{AllowTenant: true} }
 
-// scopeOf reads the caller's organization grants. A tenant-wide actor has none.
-func scopeOf(rc identity.RequestContext) Scope {
-	var ids []uuid.UUID
-	for _, s := range rc.Scopes {
-		if s.Type != ScopeOrganization {
+// scopeOf only admits scopes carried by the named permission on an eligible grant.
+func scopeOf(rc identity.RequestContext, permissions ...string) Scope {
+	var out Scope
+	if rc.App == identity.AppMember {
+		person := uuid.Nil
+		if id, ok := rc.PersonScope(); ok {
+			person = id
+		}
+		out.MemberPersonID = &person
+	}
+	for _, permission := range permissions {
+		if !rc.Has(permission) {
 			continue
 		}
-		if ids == nil {
-			ids = []uuid.UUID{}
-		}
-		if s.ID.Valid {
-			ids = append(ids, s.ID.UUID)
+		for _, grant := range rc.PermissionScopes[permission] {
+			switch grant.Type {
+			case "TENANT":
+				if !grant.ID.Valid && grant.ID.UUID == uuid.Nil {
+					out.AllowTenant = true
+				}
+			case ScopeOrganization:
+				if grant.ID.Valid && grant.ID.UUID != uuid.Nil {
+					out.OrganizationIDs = append(out.OrganizationIDs, grant.ID.UUID)
+				}
+			case identity.ScopePerson:
+				if person, ok := rc.PersonScope(); ok && grant.ID.Valid && grant.ID.UUID == person {
+					out.AllowedPersonID = &person
+				}
+			}
 		}
 	}
-	return Scope{OrganizationIDs: ids}
+	return out
+}
+
+// delegatedScope uses the permission checked by the operation that owns an internal
+// transaction. Public authorization routes pass no delegation and retain their own
+// permission as the only way to lift a PERSON boundary.
+func delegatedScope(rc identity.RequestContext, ownPermission string, outerPermissions []string) Scope {
+	if len(outerPermissions) == 0 {
+		return scopeOf(rc, ownPermission)
+	}
+	return scopeOf(rc, outerPermissions...)
 }
 
 // AuthorizationRecord is one service.authorization row. Every decimal is carried as the
@@ -162,16 +191,47 @@ type AuthorizationQuery struct {
 
 // AuthorizationItemRecord is one service.authorization_item row.
 type AuthorizationItemRecord struct {
-	ID                  uuid.UUID
-	AuthorizationID     uuid.UUID
-	RequestItemID       uuid.UUID
-	ServiceDefinitionID uuid.UUID
-	ApprovedQuantity    string
-	ApprovedAmount      *string
-	MemberAmount        string
-	ReservationID       *uuid.UUID
-	ConsumedQuantity    string
-	RowVersion          int64
+	ID                    uuid.UUID
+	AuthorizationID       uuid.UUID
+	RequestItemID         uuid.UUID
+	ServiceDefinitionID   uuid.UUID
+	EntitlementUnitFactor string
+	ApprovedQuantity      string
+	ApprovedAmount        *string
+	MemberAmount          string
+	ReservationID         *uuid.UUID
+	ConsumedQuantity      string
+	RowVersion            int64
+	// EntitlementUnitType and EntitlementCurrency are those of the entitlement the line's hold
+	// is on, read through the reservation; both are empty for a line that holds nothing.
+	EntitlementUnitType string
+	EntitlementCurrency string
+}
+
+// UnitMoney is the unit type of an entitlement counted in money.
+const UnitMoney = "MONEY"
+
+// MoneyHold reports whether the line's hold is on an entitlement counted in money. Such a hold
+// was reserved as quantity × factor, the factor being an estimate of the amount per unit; a
+// claim that knows what the payer pays draws that amount instead (WP 2b).
+func (r AuthorizationItemRecord) MoneyHold() bool {
+	return r.ReservationID != nil && r.EntitlementUnitType == UnitMoney
+}
+
+// BookingOrphanEvidence is the reservation and use history behind a proposed terminal
+// booking cleanup. It is read under the caller's transaction and reservation lock.
+type BookingOrphanEvidence struct {
+	AccountID            uuid.UUID
+	ReferenceType        string
+	ReferenceID          uuid.UUID
+	Quantity             string
+	ConsumedQuantity     string
+	ReleasedQuantity     string
+	Status               string
+	BookingLinks         int64
+	Fulfilments          int64
+	RedeemedVouchers     int64
+	ConsumptionMovements int64
 }
 
 // Remaining is what this line still holds: what was approved less what has been
@@ -191,12 +251,13 @@ func (r AuthorizationItemRecord) Remaining() (benefitdomain.Quantity, error) {
 
 // NewAuthorizationItemRow is one approved line of a new authorization.
 type NewAuthorizationItemRow struct {
-	AuthorizationID     uuid.UUID
-	RequestItemID       uuid.UUID
-	ServiceDefinitionID uuid.UUID
-	ApprovedQuantity    benefitdomain.Quantity
-	ApprovedAmount      *benefitdomain.Quantity
-	MemberAmount        benefitdomain.Quantity
+	AuthorizationID       uuid.UUID
+	RequestItemID         uuid.UUID
+	ServiceDefinitionID   uuid.UUID
+	EntitlementUnitFactor benefitdomain.Quantity
+	ApprovedQuantity      benefitdomain.Quantity
+	ApprovedAmount        *benefitdomain.Quantity
+	MemberAmount          benefitdomain.Quantity
 }
 
 // FulfilmentRecord is one service.fulfilment row.
@@ -289,14 +350,43 @@ type NewVoucherRow struct {
 // RequestRecord is the part of a service request an authorization needs: what was
 // decided, for whom and on which day the balances are read.
 type RequestRecord struct {
-	ID               uuid.UUID
-	Reference        string
-	PersonID         uuid.UUID
-	ProgramID        uuid.UUID
-	EnrollmentID     uuid.UUID
-	ServiceDate      time.Time
-	Status           string
-	CurrentVersionNo int
+	ID                     uuid.UUID
+	Reference              string
+	PersonID               uuid.UUID
+	ProviderOrganizationID *uuid.UUID
+	ProgramID              uuid.UUID
+	EnrollmentID           uuid.UUID
+	ServiceDate            time.Time
+	Status                 string
+	CurrentVersionNo       int
+}
+
+const (
+	SystemSourceStay          = "STAY"
+	SystemSourceStayExtension = "STAY_EXTENSION"
+	SystemSourceBooking       = "BOOKING"
+)
+
+// SystemSource identifies a persisted decision owner. Worker gateways construct it
+// from their locked stay or booking, and this package checks the links independently.
+type SystemSource struct {
+	Kind                   string
+	SourceID               uuid.UUID
+	RequestID              uuid.UUID
+	PersonID               uuid.UUID
+	ProviderOrganizationID uuid.UUID
+}
+
+type SystemSourceEvidence struct {
+	RequestID              uuid.UUID
+	ParentRequestID        uuid.UUID
+	PersonID               uuid.UUID
+	ProviderOrganizationID uuid.UUID
+	ReservationID          *uuid.UUID
+	AuthorizationID        *uuid.UUID
+	ParentAuthorizationID  *uuid.UUID
+	RequestStatus          string
+	SourceStatus           string
 }
 
 // ExpiringAuthorizationRow is one authorization about to run out, with the member to tell.
@@ -319,6 +409,12 @@ type RequestItemRecord struct {
 	CurrencyCode        *string
 }
 
+// EntitlementTarget binds a service to a definition in the request's published plan.
+type EntitlementTarget struct {
+	DefinitionID uuid.UUID
+	Factor       benefitdomain.Quantity
+}
+
 // Repository is the persistence port; every method runs inside the caller's transaction,
 // which db.WithTenantTx has already bound to the tenant so RLS is active. The provider
 // boundary is a repository concern too: the scope is passed down rather than checked
@@ -327,12 +423,18 @@ type RequestItemRecord struct {
 // Nothing here writes benefit.entitlement_account or benefit.entitlement_ledger. The only
 // entitlement column this package's SQL touches is the reservation id it stores on a line.
 type Repository interface {
+	SystemSourceEvidence(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, kind string, sourceID uuid.UUID) (SystemSourceEvidence, error)
+	FindConsumption(ctx context.Context, tx pgx.Tx, tenantID, authorizationID, reservationID uuid.UUID, key, reason string) (ConsumptionRecord, bool, error)
+	RestoreConsumption(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, quantity benefitdomain.Quantity, now time.Time, actorID *uuid.UUID) error
+	ReservationRemaining(ctx context.Context, tx pgx.Tx, tenantID, reservationID uuid.UUID) (benefitdomain.Quantity, error)
+	ResolveEntitlements(ctx context.Context, tx pgx.Tx, tenantID, enrollmentID uuid.UUID, day time.Time, services []uuid.UUID) (map[uuid.UUID]EntitlementTarget, error)
 	CreateAuthorization(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewAuthorizationRow) (AuthorizationRecord, error)
 	GetAuthorization(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (AuthorizationRecord, error)
 	// LockAuthorization reads the row FOR UPDATE, so two commands on one authorization
 	// serialise instead of racing each other into two different outcomes.
 	LockAuthorization(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (AuthorizationRecord, error)
 	GetAuthorizationByKey(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, key string) (AuthorizationRecord, error)
+	BookingOrphanEvidence(ctx context.Context, tx pgx.Tx, tenantID, authorizationID, reservationID uuid.UUID) (BookingOrphanEvidence, error)
 	ListAuthorizations(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, q AuthorizationQuery) ([]AuthorizationRecord, error)
 	ExtendAuthorization(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, validTo time.Time, actorID *uuid.UUID, expected int64) error
 	CancelAuthorization(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, reasonCode string, actorID *uuid.UUID, expected int64) error
@@ -373,6 +475,7 @@ type Repository interface {
 	// reports false for a voucher that was not ISSUED, which is what makes a second
 	// revoke a no-op rather than an error.
 	MarkVoucherRevoked(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, reasonCode string) (bool, error)
+	VoucherAuthorization(ctx context.Context, tx pgx.Tx, tenantID, voucherID, fulfilmentID uuid.UUID) (uuid.UUID, error)
 
 	GetRequest(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (RequestRecord, error)
 
@@ -397,9 +500,12 @@ type Repository interface {
 }
 
 // Ledger is the movement engine this package drives and never reimplements. It is
-// benefit/ledger.Ledger, narrowed to the three movements an authorization makes, so that
+// benefit/ledger.Ledger, narrowed to the movements an authorization makes, so that
 // the compiler agrees this package cannot post a GRANT or an ADJUST.
 type Ledger interface {
+	LockReservation(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) (ledger.Reservation, error)
+	ReadReservation(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) (ledger.Reservation, error)
+	Reverse(ctx context.Context, tx pgx.Tx, in ledger.ReverseInput) (ledger.Entry, error)
 	Reserve(ctx context.Context, tx pgx.Tx, in ledger.ReserveInput) (ledger.Reservation, error)
 	Release(ctx context.Context, tx pgx.Tx, in ledger.MovementInput) (ledger.Reservation, error)
 	Consume(ctx context.Context, tx pgx.Tx, in ledger.MovementInput) (ledger.Reservation, error)

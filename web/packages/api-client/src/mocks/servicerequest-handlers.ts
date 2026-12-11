@@ -38,7 +38,6 @@ import {
   encodeCursor,
   etagOf,
   guardTenant,
-  organizationScope,
   parseLimit,
   pathParam,
   problem,
@@ -48,12 +47,12 @@ import {
   requireMergePatch,
   validationFailed,
   wait,
-  withinScope,
   type FieldError,
   type Schemas,
   ownFile,
 } from './handlers';
 import { runRules } from './rules-handlers';
+import { requestAuthorityAllows } from './request-authority';
 
 const REASON_CODE = /^[A-Z][A-Z0-9_.:-]{1,79}$/;
 const CURRENCY = /^[A-Z]{3}$/;
@@ -355,7 +354,42 @@ function runGate(
     eligibility.eligible,
   );
 
-  if (documents.length > 0) {
+  const satisfied = new Set(
+    world.documentLinks
+      .filter((link) => {
+        if (
+          link.tenantId !== tenantId ||
+          link.aggregateType !== 'SERVICE_REQUEST' ||
+          link.aggregateId !== request.id ||
+          !documents.includes(link.documentTypeCode)
+        )
+          return false;
+        const doc = world.documents.find(
+          (d) => d.tenantId === tenantId && d.id === link.documentId,
+        );
+        if (!doc || doc.scanStatus !== 'CLEAN' || doc.bucket !== 'secure' || doc.purgedAt)
+          return false;
+        if (
+          request.providerOrganizationId &&
+          doc.ownerOrganizationId &&
+          doc.ownerOrganizationId !== request.providerOrganizationId
+        )
+          return false;
+        const stored = doc.duplicateOfDocumentId
+          ? world.documents.find(
+              (d) => d.tenantId === tenantId && d.id === doc.duplicateOfDocumentId,
+            )
+          : doc;
+        return (
+          !!stored &&
+          stored.scanStatus === 'CLEAN' &&
+          stored.bucket === 'secure' &&
+          !stored.purgedAt
+        );
+      })
+      .map((link) => link.documentTypeCode),
+  );
+  if (documents.some((code) => !satisfied.has(code))) {
     return {
       status: 'PENDING_DOCUMENT',
       reasonCode: 'DOCUMENT_REQUIRED',
@@ -368,7 +402,7 @@ function runGate(
     return {
       status: 'PENDING_REVIEW',
       reasonCode: 'RULE_REVIEW_REQUIRED',
-      requiredDocumentTypes: null,
+      requiredDocumentTypes: documents,
       eligibilityEvaluationId: evaluationId,
       ruleEvaluationId,
     };
@@ -379,7 +413,7 @@ function runGate(
     return {
       status: 'PENDING_REVIEW',
       reasonCode: 'ELIGIBILITY_REVIEW_REQUIRED',
-      requiredDocumentTypes: null,
+      requiredDocumentTypes: documents,
       eligibilityEvaluationId: evaluationId,
       ruleEvaluationId,
     };
@@ -393,7 +427,7 @@ function runGate(
   return {
     status: reviewRequired ? 'PENDING_REVIEW' : 'APPROVED',
     reasonCode: reviewRequired ? 'PROGRAM_REVIEW_REQUIRED' : 'AUTO_APPROVED',
-    requiredDocumentTypes: [],
+    requiredDocumentTypes: documents,
     eligibilityEvaluationId: evaluationId,
     ruleEvaluationId,
   };
@@ -534,11 +568,20 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
     session: MockSession,
     tenantId: string,
     id: string,
+    permission: string,
   ): StoredServiceRequest | undefined => {
-    const scope = organizationScope(api, session, tenantId);
     const row = world().serviceRequests.find((r) => r.id === id && r.tenantId === tenantId);
     if (!row) return undefined;
-    return withinScope(scope, row.providerOrganizationId ?? null) ? row : undefined;
+    return requestAuthorityAllows(
+      api,
+      session,
+      tenantId,
+      [permission],
+      row.personId,
+      row.providerOrganizationId,
+    )
+      ? row
+      : undefined;
   };
 
   const answer = (request: StoredServiceRequest, status = 200): Response =>
@@ -554,7 +597,7 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
     id: string,
     expected: number,
   ): StoredServiceRequest | Response => {
-    const request = find(session, tenantId, id);
+    const request = find(session, tenantId, id, 'service_request.create');
     if (!request) return requestNotFound(api);
     // Editing anything that is not a draft is refused as an immutable version, which is
     // what it is: the version has been submitted and decisions were made against it.
@@ -583,15 +626,45 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
       if ('error' in g) return g.error;
       const missingKey = requireIdempotencyKey(api, http_);
       if (missingKey) return missingKey;
+      const body = await readJson<Schemas['ReasonCommand']>(http_);
+      const found = find(g.session, g.tenantId, pathParam(params, 'requestId'), permission);
+      if (!found) return requestNotFound(api);
+      const replayKey = `request:${g.tenantId}:${g.session.account.actorId}:${command}:${found.id}:${http_.headers.get('Idempotency-Key')}`;
+      const fingerprint = JSON.stringify(body);
+      const replay = api.replay(replayKey);
+      if (replay) {
+        const saved = replay.body as { fingerprint: string; response: Schemas['ServiceRequest'] };
+        if (saved.fingerprint !== fingerprint)
+          return problem(
+            api,
+            409,
+            'IDEMPOTENCY_KEY_REUSED',
+            'Aynı işlem anahtarı farklı bir istekle kullanıldı',
+          );
+        if (
+          saved.response.id !== found.id ||
+          saved.response.personId !== found.personId ||
+          !requestAuthorityAllows(
+            api,
+            g.session,
+            g.tenantId,
+            [permission],
+            saved.response.personId,
+            saved.response.providerOrganizationId,
+          )
+        )
+          return requestNotFound(api);
+        return HttpResponse.json(saved.response, {
+          status: replay.status,
+          headers: { ETag: replay.etag! },
+        });
+      }
       const expected = requireIfMatch(api, http_);
       if (typeof expected !== 'number') return expected;
-      const body = await readJson<Schemas['ReasonCommand']>(http_);
       // A malformed reason is refused before the transaction, so it beats the transition
       // check and the ETag check exactly as it does on the server.
       const errors = validateReason(body?.reasonCode, body?.reasonText);
       if (errors.length > 0) return validationFailed(api, errors);
-      const found = find(g.session, g.tenantId, pathParam(params, 'requestId'));
-      if (!found) return requestNotFound(api);
       if (command !== 'CANCEL') {
         const own = ownFile(api, g.session, g.tenantId, found.personId);
         if (own) return own;
@@ -610,6 +683,8 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
         to,
       );
       found.rowVersion += 1;
+      const response = structuredClone(toServiceRequest(world(), found));
+      api.rememberIdempotent(replayKey, 200, { fingerprint, response }, etagOf(found.rowVersion));
       return answer(found);
     };
 
@@ -673,7 +748,12 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
       }
       if (errors.length > 0) return validationFailed(api, errors);
 
-      const found = find(g.session, g.tenantId, pathParam(params, 'requestId'));
+      const found = find(
+        g.session,
+        g.tenantId,
+        pathParam(params, 'requestId'),
+        'service_request.review',
+      );
       if (!found) return requestNotFound(api);
       const own = ownFile(api, g.session, g.tenantId, found.personId);
       if (own) return own;
@@ -779,12 +859,18 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
       const serviceDateTo = url.searchParams.get('serviceDateTo');
       const createdFrom = url.searchParams.get('createdFrom');
       const createdTo = url.searchParams.get('createdTo');
-      const scope = organizationScope(api, g.session, g.tenantId);
       const rows = world()
         .serviceRequests.filter(
           (r) =>
             r.tenantId === g.tenantId &&
-            withinScope(scope, r.providerOrganizationId ?? null) &&
+            requestAuthorityAllows(
+              api,
+              g.session,
+              g.tenantId,
+              ['service_request.read'],
+              r.personId,
+              r.providerOrganizationId,
+            ) &&
             (!status || r.status === status) &&
             (!channel || r.channel === channel) &&
             (!personId || r.personId === personId) &&
@@ -853,8 +939,11 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
         errors.push({ field: 'providerOrganizationId', code: 'NOT_FOUND' });
       }
       if (body?.supersedesRequestId) {
-        const superseded = world().serviceRequests.find(
-          (r) => r.id === body.supersedesRequestId && r.tenantId === g.tenantId,
+        const superseded = find(
+          g.session,
+          g.tenantId,
+          body.supersedesRequestId,
+          'service_request.create',
         );
         if (!superseded) {
           errors.push({ field: 'supersedesRequestId', code: 'NOT_FOUND' });
@@ -885,6 +974,20 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
           'Plan kaydı bu kişiye veya programa ait değil',
         );
       }
+      if (body!.supersedesRequestId) {
+        const previous = find(
+          g.session,
+          g.tenantId,
+          body!.supersedesRequestId,
+          'service_request.create',
+        );
+        if (
+          !previous ||
+          previous.personId !== body!.personId ||
+          previous.programId !== enrollment.programId
+        )
+          return requestNotFound(api);
+      }
       if (body!.serviceDate < enrollment.validFrom) {
         return validationFailed(api, [{ field: 'serviceDate', code: 'RANGE' }]);
       }
@@ -893,8 +996,16 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
       }
       // A provider-scoped caller may only raise a request for an organization it holds.
       // This one is a 403, not a 404: the caller named the organization itself.
-      const scope = organizationScope(api, g.session, g.tenantId);
-      if (scope !== null && !withinScope(scope, body!.providerOrganizationId ?? null)) {
+      if (
+        !requestAuthorityAllows(
+          api,
+          g.session,
+          g.tenantId,
+          ['service_request.create'],
+          body!.personId,
+          body!.providerOrganizationId,
+        )
+      ) {
         return problem(
           api,
           403,
@@ -973,7 +1084,12 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
       await wait(api);
       const g = guardTenant(api, request, 'service_request.read', false);
       if ('error' in g) return g.error;
-      const found = find(g.session, g.tenantId, pathParam(params, 'requestId'));
+      const found = find(
+        g.session,
+        g.tenantId,
+        pathParam(params, 'requestId'),
+        'service_request.read',
+      );
       if (!found) return requestNotFound(api);
       return answer(found);
     }),
@@ -1077,8 +1193,16 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
       ) {
         return validationFailed(api, [{ field: 'requestedEndAt', code: 'RANGE' }]);
       }
-      const scope = organizationScope(api, g.session, g.tenantId);
-      if (scope !== null && !withinScope(scope, next.providerOrganizationId)) {
+      if (
+        !requestAuthorityAllows(
+          api,
+          g.session,
+          g.tenantId,
+          ['service_request.create'],
+          locked.personId,
+          next.providerOrganizationId,
+        )
+      ) {
         return problem(
           api,
           403,
@@ -1149,7 +1273,12 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
           { field: 'comment', code: 'LENGTH', message: 'en fazla 1000 karakter' },
         ]);
       }
-      const found = find(g.session, g.tenantId, pathParam(params, 'requestId'));
+      const found = find(
+        g.session,
+        g.tenantId,
+        pathParam(params, 'requestId'),
+        'service_request.submit',
+      );
       if (!found) return requestNotFound(api);
       if (!transitionTarget('SUBMIT', found.status)) return transitionInvalid(api);
       if (found.rowVersion !== expected) return etagMismatch(api);
@@ -1299,7 +1428,12 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
       await wait(api);
       const g = guardTenant(api, request, 'service_request.read', false);
       if ('error' in g) return g.error;
-      const found = find(g.session, g.tenantId, pathParam(params, 'requestId'));
+      const found = find(
+        g.session,
+        g.tenantId,
+        pathParam(params, 'requestId'),
+        'service_request.read',
+      );
       if (!found) return requestNotFound(api);
       const list: Schemas['ServiceRequestVersionList'] = {
         // Newest first, and complete: the list is what makes a correction auditable.
@@ -1319,7 +1453,12 @@ export function serviceRequestHandlers(api: MockApi): HttpHandler[] {
         if ('error' in g) return g.error;
         const number = Number(pathParam(params, 'versionNo'));
         if (!Number.isInteger(number) || number < 1) return versionNotFound(api);
-        const found = find(g.session, g.tenantId, pathParam(params, 'requestId'));
+        const found = find(
+          g.session,
+          g.tenantId,
+          pathParam(params, 'requestId'),
+          'service_request.read',
+        );
         if (!found) return requestNotFound(api);
         const version = world().serviceRequestVersions.find(
           (v) => v.serviceRequestId === found.id && v.versionNo === number,

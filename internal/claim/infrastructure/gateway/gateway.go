@@ -61,13 +61,23 @@ func (p *Pricing) PriceLines(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	// "what does it cost" sends one object to both, and the claim speaks the same vocabulary
 	// rather than inventing a second one.
 	codes := make([]any, 0, len(in.Items))
-	for _, item := range in.Items {
+	var held []*pricingapp.HeldEntitlement
+	for i, item := range in.Items {
 		definition := item.ServiceDefinitionID
 		requested := item.RequestedAmount
 		items = append(items, pricingapp.QuoteItemInput{
 			ServiceDefinitionID: &definition, Quantity: item.Quantity,
-			RequestedAmount: &requested,
+			RequestedAmount:  &requested,
+			SurgicalCriteria: item.SurgicalCriteria,
 		})
+		if item.Held != nil {
+			if held == nil {
+				held = make([]*pricingapp.HeldEntitlement, len(in.Items))
+			}
+			held[i] = &pricingapp.HeldEntitlement{
+				AccountID: item.Held.AccountID, Quantity: item.Held.Quantity, Key: item.Held.Key,
+			}
+		}
 		if item.EntitlementCode == "" {
 			codes = append(codes, nil)
 			continue
@@ -78,13 +88,14 @@ func (p *Pricing) PriceLines(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	priced, err := p.svc.PriceLines(ctx, tx, tenantID, pricingapp.LinePricingInput{
 		PersonID: in.PersonID, ProgramID: &program,
 		ProviderProfileID: in.ProviderProfileID, ServiceDate: in.ServiceDate, Items: items,
-		Context: map[string]any{"entitlementCodes": codes},
+		Context: map[string]any{"entitlementCodes": codes}, Held: held,
 	})
 	if err != nil {
 		return claimapp.PricingResult{}, fmt.Errorf("claim: price lines: %w", err)
 	}
 	return claimapp.PricingResult{
 		CurrencyCode: priced.CurrencyCode, Lines: priced.Result.Items,
+		PriceItemIDs: priced.PriceItemIDs, RuleSetVersionIDs: priced.RuleSetVersionIDs,
 	}, nil
 }
 
@@ -253,15 +264,80 @@ func (a *Authorizations) Consume(ctx context.Context, tx pgx.Tx, in claimapp.Con
 	answer, err := a.svc.Consume(ctx, tx, authorizationapp.ConsumeInput{
 		TenantID: in.TenantID, ActorID: in.ActorID, AuthorizationID: in.AuthorizationID,
 		ServiceDefinitionID: in.ServiceDefinitionID, Quantity: in.Quantity,
+		Amount: in.Amount, CurrencyCode: in.CurrencyCode,
 		Key: in.Key, ReasonCode: in.ReasonCode,
 	})
 	if err != nil {
-		return claimapp.ConsumeAnswer{}, fmt.Errorf("claim: consume authorization: %w", err)
+		return claimapp.ConsumeAnswer{}, fmt.Errorf("claim: consume authorization: %w", currencyError(err))
 	}
 	return claimapp.ConsumeAnswer{
 		Matched: answer.Matched, Remaining: answer.Remaining, Consumed: answer.Consumed,
-		OverConsumed: answer.OverConsumed,
+		OverConsumed: answer.OverConsumed, AmountExceeded: answer.AmountExceeded,
+		RemainingAmount: answer.RemainingAmount,
 	}, nil
+}
+
+// currencyError names the refusals a provider can act on in the claim's own terms, so the
+// transport can answer them without knowing the authorization module's errors: an amount in
+// another currency than the budget's, and an authorization that has expired or was cancelled.
+func currencyError(err error) error {
+	switch {
+	case errors.Is(err, authorizationapp.ErrAmountCurrency):
+		return fmt.Errorf("%w: %w", claimapp.ErrAuthorizationCurrency, err)
+	case errors.Is(err, authorizationapp.ErrAuthorizationNotActive):
+		return fmt.Errorf("%w: %w", claimapp.ErrAuthorizationNotActive, err)
+	}
+	return err
+}
+
+// ReleaseSpentMoney implements claimapp.AuthorizationPort.
+func (a *Authorizations) ReleaseSpentMoney(ctx context.Context, tx pgx.Tx, in claimapp.ReleaseSpentMoneyRequest) error {
+	if _, err := a.svc.ReleaseSpentMoney(ctx, tx, authorizationapp.ReleaseSpentMoneyInput{
+		TenantID: in.TenantID, ActorID: in.ActorID, AuthorizationID: in.AuthorizationID,
+		Key: in.Key, ReasonCode: in.ReasonCode,
+	}); err != nil {
+		return fmt.Errorf("claim: release spent money: %w", err)
+	}
+	return nil
+}
+
+// Holds implements claimapp.AuthorizationPort.
+func (a *Authorizations) Holds(ctx context.Context, tx pgx.Tx, tenantID, authorizationID uuid.UUID,
+) ([]claimapp.AuthorizationHold, error) {
+	holds, err := a.svc.HeldEntitlement(ctx, tx, tenantID, authorizationID)
+	if err != nil {
+		return nil, fmt.Errorf("claim: read authorization holds: %w", err)
+	}
+	out := make([]claimapp.AuthorizationHold, 0, len(holds))
+	for _, hold := range holds {
+		out = append(out, claimapp.AuthorizationHold{
+			ServiceDefinitionID: hold.ServiceDefinitionID, ReservationID: hold.ReservationID,
+			AccountID: hold.AccountID, Remaining: hold.Remaining,
+		})
+	}
+	return out, nil
+}
+
+// ConsumeAllocations sends a complete inpatient line to the atomic authorization consumer.
+func (a *Authorizations) ConsumeAllocations(ctx context.Context, tx pgx.Tx, in claimapp.ConsumeAllocationsRequest) (claimapp.ConsumeAllocationsAnswer, error) {
+	allocations := make([]authorizationapp.ConsumptionAllocation, 0, len(in.Allocations))
+	for _, draw := range in.Allocations {
+		allocations = append(allocations, authorizationapp.ConsumptionAllocation{
+			AuthorizationID: draw.AuthorizationID, Quantity: draw.Quantity, Key: draw.Key,
+		})
+	}
+	answer, err := a.svc.ConsumeAllocations(ctx, tx, authorizationapp.ConsumeAllocationsInput{
+		TenantID: in.TenantID, ActorID: in.ActorID, ServiceDefinitionID: in.ServiceDefinitionID,
+		Quantity: in.Quantity, ReasonCode: in.ReasonCode, Allocations: allocations,
+	})
+	if err != nil {
+		return claimapp.ConsumeAllocationsAnswer{}, fmt.Errorf("claim: consume allocations: %w", err)
+	}
+	out := claimapp.ConsumeAllocationsAnswer{OverConsumed: answer.OverConsumed, Remaining: answer.Remaining, Consumed: answer.Consumed}
+	for _, draw := range answer.Draws {
+		out.Draws = append(out.Draws, claimapp.ConsumptionAllocation{AuthorizationID: draw.AuthorizationID, Quantity: draw.Quantity, Key: draw.Key})
+	}
+	return out, nil
 }
 
 // ReleaseUnused implements claimapp.AuthorizationPort.
@@ -392,4 +468,27 @@ func dateParam(t time.Time) pgtype.Date {
 		return pgtype.Date{}
 	}
 	return pgtype.Date{Time: t, Valid: true}
+}
+
+// SettleConsumption implements claimapp.AuthorizationPort.
+func (a *Authorizations) SettleConsumption(ctx context.Context, tx pgx.Tx, in claimapp.SettleRequest,
+) (claimapp.SettleAnswer, error) {
+	answer, err := a.svc.SettleConsumption(ctx, tx, authorizationapp.SettleConsumptionInput{
+		TenantID: in.TenantID, ActorID: in.ActorID, AuthorizationID: in.AuthorizationID,
+		ServiceDefinitionID: in.ServiceDefinitionID, Key: in.Key, Drawn: in.Drawn,
+		Target: in.Target, TargetAmount: in.TargetAmount, CurrencyCode: in.CurrencyCode,
+		ReasonCode: in.ReasonCode,
+	})
+	if err != nil {
+		return claimapp.SettleAnswer{}, fmt.Errorf("claim: settle authorization: %w", currencyError(err))
+	}
+	return claimapp.SettleAnswer{
+		Matched: answer.Matched, Changed: answer.Changed, OverConsumed: answer.OverConsumed,
+		Kept: answer.Kept, AmountExceeded: answer.AmountExceeded, Remaining: answer.Remaining,
+	}, nil
+}
+
+// UndoConsumption restores this frozen claim line's actual draw before a correction.
+func (a *Authorizations) UndoConsumption(ctx context.Context, tx pgx.Tx, in claimapp.ConsumeRequest) error {
+	return a.svc.UndoConsumption(ctx, tx, authorizationapp.ConsumeInput{TenantID: in.TenantID, ActorID: in.ActorID, AuthorizationID: in.AuthorizationID, ServiceDefinitionID: in.ServiceDefinitionID, Quantity: in.Quantity, Key: in.Key, ReasonCode: in.ReasonCode})
 }

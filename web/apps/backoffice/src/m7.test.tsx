@@ -1,7 +1,7 @@
 import { createMockServer } from '@kapsora/api-client/mocks/node';
 import { formatMoney, initI18n } from '@kapsora/i18n';
 import { createMemoryHistory } from '@tanstack/react-router';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -30,6 +30,15 @@ function mount(path: string) {
   return { services, history };
 }
 
+function setDashboardPermissions(
+  services: ReturnType<typeof createServices>,
+  permissions: string[],
+) {
+  const activeTenant = services.store.getState().activeTenant;
+  if (!activeTenant) throw new Error('Expected an active tenant');
+  act(() => services.store.setState({ activeTenant: { ...activeTenant, permissions } }));
+}
+
 async function login(username: string) {
   const user = userEvent.setup();
   await user.type(await screen.findByLabelText(/Kullanıcı adı/), username);
@@ -46,6 +55,27 @@ describe('the icmal review', () => {
     const rows = within(table).getAllByTestId('batch-row');
     expect(rows.length).toBe(api.world.batches.filter((b) => b.status !== 'DRAFT').length);
     expect(table).not.toHaveTextContent('Taslak');
+  });
+
+  it('does not present the stored totals of an undecided icmal as its running result', async () => {
+    const batch = api.world.batches.find((b) => b.status === 'UNDER_REVIEW')!;
+    mount(`/billing/batches/${batch.id}`);
+    await login('financial.reviewer');
+    const totals = await screen.findByTestId('batch-totals');
+    expect(within(totals).getByTestId('total-submitted')).toHaveTextContent(
+      formatMoney(batch.submittedTotal, 'TRY'),
+    );
+    for (const id of ['total-approved', 'total-cut', 'total-returned', 'total-rejected']) {
+      expect(within(totals).getByTestId(id).textContent).toBe('—');
+    }
+    expect(within(totals).getByTestId('totals-undecided')).toHaveTextContent(
+      'icmal karara bağlandığında yazılır',
+    );
+    // The per-decision figures the server sent stay beside them.
+    expect(
+      within(totals).queryByTestId('decision-PENDING') ??
+        within(totals).getByTestId('pending-total'),
+    ).toBeInTheDocument();
   });
 
   it('takes a cut on the pending invoice and closes the icmal with the totals the server computed', async () => {
@@ -87,6 +117,22 @@ describe('the icmal review', () => {
 });
 
 describe('the settlement', () => {
+  it('links the source batch only for readers with invoice access', async () => {
+    const pending = api.world.settlements.find((s) => s.status === 'PENDING_APPROVAL')!;
+    const batch = api.world.batches.find((b) => b.id === pending.batchId)!;
+    const { services, history } = mount(`/billing/settlements/${pending.id}`);
+    const user = await login('payer.approver');
+    await screen.findByTestId('settlement-status');
+
+    setDashboardPermissions(services, ['settlement.read']);
+    expect(screen.getByText(batch.reference)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: batch.reference })).toBeNull();
+
+    setDashboardPermissions(services, ['settlement.read', 'invoice.read']);
+    await user.click(screen.getByRole('link', { name: batch.reference }));
+    expect(history.location.pathname).toBe(`/billing/batches/${batch.id}`);
+  });
+
   it('shows the payable figure the server computed, is approved, and records the payment', async () => {
     const pending = api.world.settlements.find((s) => s.status === 'PENDING_APPROVAL')!;
     mount(`/billing/settlements/${pending.id}`);
@@ -96,6 +142,12 @@ describe('the settlement', () => {
       formatMoney(pending.payableAmount, 'TRY'),
     );
     expect(screen.getByTestId('recovery-list')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'İptal et' }));
+    const cancelForm = screen.getByTestId('cancel-form');
+    expect(within(cancelForm).getByRole('button', { name: 'İptal et' })).toBeDisabled();
+    expect(screen.getByTestId('approve-settlement')).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Kapat' }));
 
     await user.click(screen.getByTestId('approve-settlement'));
     await waitFor(() =>
@@ -167,6 +219,78 @@ describe('the operations dashboard', () => {
     await waitFor(() => expect(history.location.pathname).toBe('/claims'));
     expect(history.location.search).toContain('APPROVED');
   });
+
+  it('says in a sentence that no claim waits when every aging bucket is empty', async () => {
+    // No claim is open: every waiting one is withdrawn, so each aging bucket counts zero.
+    const waiting = [
+      'SUBMITTED',
+      'AUTO_ADJUDICATED',
+      'PENDING_MEDICAL',
+      'PENDING_FINANCIAL',
+      'RETURNED',
+    ];
+    for (const claim of api.world.claims)
+      if (waiting.includes(claim.status)) claim.status = 'CANCELLED';
+    mount('/');
+    await login('financial.reviewer');
+    const aging = await screen.findByTestId('dashboard-aging');
+    expect(within(aging).getByTestId('dashboard-aging-empty')).toHaveTextContent(
+      'Karar bekleyen hasar yok.',
+    );
+    expect(aging).not.toHaveTextContent('0,00');
+  });
+
+  it.each([
+    [
+      'financial reviewer',
+      'financial.reviewer',
+      ['report.read', 'claim.read', 'worklist.read'],
+      true,
+      true,
+    ],
+    ['payer approver', 'payer.approver', ['report.read', 'worklist.read'], false, true],
+    ['report-only reader', 'financial.reviewer', ['report.read'], false, false],
+    ['report and claim reader', 'financial.reviewer', ['report.read', 'claim.read'], true, false],
+  ])(
+    'shows only permitted exact links for %s',
+    async (_role, username, permissions, hasClaimLink, hasWorklistLink) => {
+      const { services } = mount('/');
+      await login(username);
+      const dashboard = await screen.findByTestId('dashboard');
+      const approved = within(dashboard).getByTestId('claims-APPROVED');
+      const workItems = within(dashboard).getByTestId('dashboard-workitems');
+      const claimFigure = approved.textContent;
+      const worklistFigure = workItems.textContent;
+      setDashboardPermissions(services, permissions);
+
+      await waitFor(() => {
+        expect(within(approved).queryByRole('link') !== null).toBe(hasClaimLink);
+        expect(within(workItems).queryByRole('link') !== null).toBe(hasWorklistLink);
+      });
+      expect(approved.textContent).toBe(claimFigure);
+      expect(workItems.textContent).toBe(worklistFigure);
+    },
+  );
+
+  it('removes links immediately when a read grant is lost and keeps the report values', async () => {
+    const { services } = mount('/');
+    await login('financial.reviewer');
+    const dashboard = await screen.findByTestId('dashboard');
+    const approved = within(dashboard).getByTestId('claims-APPROVED');
+    const workItems = within(dashboard).getByTestId('dashboard-workitems');
+    const claimFigure = approved.textContent;
+    const worklistFigure = workItems.textContent;
+    expect(within(approved).getByRole('link')).toBeInTheDocument();
+    expect(within(workItems).getByRole('link')).toBeInTheDocument();
+
+    setDashboardPermissions(services, ['report.read']);
+    await waitFor(() => {
+      expect(within(approved).queryByRole('link')).toBeNull();
+      expect(within(workItems).queryByRole('link')).toBeNull();
+    });
+    expect(approved.textContent).toBe(claimFigure);
+    expect(workItems.textContent).toBe(worklistFigure);
+  });
 });
 
 describe('the reconciliation', () => {
@@ -198,6 +322,29 @@ describe('the reconciliation', () => {
 });
 
 describe('the exports', () => {
+  it('offers invoice providers to a financial reviewer and sends the selected ID', async () => {
+    const providerId = api.world.invoices.find(
+      (row) => row.providerOrganizationId,
+    )?.providerOrganizationId;
+    expect(providerId).toBeTruthy();
+    const before = new Set(api.world.exports.map((row) => row.id));
+    mount('/billing/exports');
+    const user = await login('financial.reviewer');
+    const form = await screen.findByTestId('export-form');
+    const picker = await screen.findByTestId('export-provider-select');
+    await waitFor(() => expect(picker.querySelector(`option[value="${providerId}"]`)).toBeTruthy());
+    await user.selectOptions(within(form).getByLabelText(/^Rapor/), 'PROVIDER_STATEMENT');
+    await user.selectOptions(picker, providerId!);
+    await user.click(screen.getByTestId('request-export'));
+    await waitFor(() => {
+      expect(
+        api.world.exports.find(
+          (row) => !before.has(row.id) && row.providerOrganizationId === providerId,
+        ),
+      ).toBeTruthy();
+    });
+  });
+
   it('queues a file, shows it ready, and opens it through an audited download with the watermark', async () => {
     const opened = vi.fn();
     window.open = opened as unknown as typeof window.open;

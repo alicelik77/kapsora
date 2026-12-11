@@ -2,12 +2,13 @@
 --
 -- Three properties shape this file.
 --
--- The provider boundary is the same one the service request queries apply: `scope_ids` is
--- a nullable uuid[], NULL means the caller is tenant-wide and a non-null array binds it to
--- those organizations. An authorization has no provider column of its own, so the boundary
--- is read from the request it was granted against; it is applied in every read, including
--- the single-row ones, so a caller outside it finds no row and is answered 404 rather than
--- 403 — that such an authorization exists at all is somebody else's business.
+-- The operation boundary is the same tenant/provider/person union used by service requests.
+-- Authorization and child ownership comes from the approved parent request, never an
+-- optional fulfilment provider profile. A zero scope denies, and predicates precede
+-- child loads and pagination.
+--
+-- A separate member-person cap binds even an accidentally broad constructed member
+-- context; a zero UUID denies every row for a member without a valid binding.
 --
 -- Quantities and amounts are read as `::text` and written as `::text::numeric`, so an
 -- exact decimal never passes through a float in either direction (handbook section 3).
@@ -41,8 +42,11 @@ SELECT a.id, a.request_id, a.authorization_reference, a.valid_from, a.valid_to, 
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE a.tenant_id = sqlc.arg('tenant_id')
    AND a.id = sqlc.arg('id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]));
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid);
 
 -- name: LockAuthorization :one
 -- The same read taken FOR UPDATE, so two commands on one authorization serialise instead
@@ -57,8 +61,11 @@ SELECT a.id, a.request_id, a.authorization_reference, a.valid_from, a.valid_to, 
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE a.tenant_id = sqlc.arg('tenant_id')
    AND a.id = sqlc.arg('id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid)
    FOR UPDATE OF a;
 
 -- name: GetAuthorizationByIdempotencyKey :one
@@ -72,6 +79,26 @@ SELECT a.id, a.request_id, a.authorization_reference, a.valid_from, a.valid_to, 
  WHERE a.tenant_id = sqlc.arg('tenant_id')
    AND a.idempotency_key = sqlc.arg('idempotency_key');
 
+-- name: BookingOrphanEvidence :one
+-- The terminal booking is already locked by the caller. Lock its original reservation
+-- while checking whether the promise ever crossed into use or another booking link.
+SELECT r.entitlement_account_id, r.reference_type, r.reference_id,
+       r.quantity::text AS quantity, r.consumed_quantity::text AS consumed_quantity,
+       r.released_quantity::text AS released_quantity, r.status,
+       (SELECT count(*) FROM accommodation.booking b
+         WHERE b.tenant_id = r.tenant_id AND b.authorization_id = sqlc.arg('authorization_id')) AS booking_links,
+       (SELECT count(*) FROM service.fulfilment f
+         WHERE f.tenant_id = r.tenant_id AND f.authorization_id = sqlc.arg('authorization_id')) AS fulfilments,
+       (SELECT count(*) FROM service.voucher v
+         WHERE v.tenant_id = r.tenant_id AND v.authorization_id = sqlc.arg('authorization_id')
+           AND v.status = 'REDEEMED') AS redeemed_vouchers,
+       (SELECT count(*) FROM benefit.entitlement_ledger l
+         WHERE l.tenant_id = r.tenant_id AND l.reservation_id = r.id
+           AND l.movement_type = 'CONSUME') AS consumption_movements
+  FROM benefit.entitlement_reservation r
+ WHERE r.tenant_id = sqlc.arg('tenant_id') AND r.id = sqlc.arg('reservation_id')
+ FOR UPDATE OF r;
+
 -- name: ListAuthorizations :many
 -- Keyset pagination on (created_at DESC, id DESC); the caller asks for limit+1 rows to
 -- learn whether a next page exists.
@@ -83,8 +110,11 @@ SELECT a.id, a.request_id, a.authorization_reference, a.valid_from, a.valid_to, 
   JOIN service.service_request r
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE a.tenant_id = sqlc.arg('tenant_id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid)
    AND (sqlc.narg('status')::text IS NULL OR a.status = sqlc.narg('status')::text)
    AND (sqlc.narg('request_id')::uuid IS NULL OR a.request_id = sqlc.narg('request_id')::uuid)
    AND (sqlc.narg('person_id')::uuid IS NULL OR r.person_id = sqlc.narg('person_id')::uuid)
@@ -164,10 +194,11 @@ UPDATE service.authorization
 -- a reference. The reservation id is written back by SetAuthorizationItemReservation.
 INSERT INTO service.authorization_item (
     tenant_id, authorization_id, request_item_id, service_definition_id,
-    approved_quantity, approved_amount, member_amount)
+    approved_quantity, approved_amount, member_amount, entitlement_unit_factor)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('authorization_id'), sqlc.arg('request_item_id'),
         sqlc.arg('service_definition_id'), sqlc.arg('approved_quantity')::text::numeric,
-        sqlc.narg('approved_amount')::text::numeric, sqlc.arg('member_amount')::text::numeric)
+        sqlc.narg('approved_amount')::text::numeric, sqlc.arg('member_amount')::text::numeric,
+        sqlc.arg('entitlement_unit_factor')::text::numeric)
 RETURNING id, created_at, row_version;
 
 -- name: SetAuthorizationItemReservation :execrows
@@ -182,11 +213,29 @@ SELECT id, authorization_id, request_item_id, service_definition_id,
        member_amount::text AS member_amount,
        entitlement_reservation_id,
        consumed_quantity::text AS consumed_quantity,
-       row_version
-  FROM service.authorization_item
- WHERE tenant_id = sqlc.arg('tenant_id')
-   AND authorization_id = sqlc.arg('authorization_id')
- ORDER BY created_at, id;
+       entitlement_unit_factor::text AS entitlement_unit_factor,
+       row_version,
+       -- The unit and currency of the entitlement the hold is on. A MONEY hold is drawn by
+       -- the amount the payer pays rather than by quantity times factor; reading it from the
+       -- reservation keeps it true without a copy on the line that could disagree.
+       COALESCE((SELECT d.unit_type FROM benefit.entitlement_reservation r
+                   JOIN benefit.entitlement_account a
+                     ON a.tenant_id = r.tenant_id AND a.id = r.entitlement_account_id
+                   JOIN benefit.entitlement_definition d
+                     ON d.tenant_id = a.tenant_id AND d.id = a.entitlement_definition_id
+                  WHERE r.tenant_id = ai.tenant_id AND r.id = ai.entitlement_reservation_id),
+                '')::text AS entitlement_unit_type,
+       COALESCE((SELECT d.currency_code::text FROM benefit.entitlement_reservation r
+                   JOIN benefit.entitlement_account a
+                     ON a.tenant_id = r.tenant_id AND a.id = r.entitlement_account_id
+                   JOIN benefit.entitlement_definition d
+                     ON d.tenant_id = a.tenant_id AND d.id = a.entitlement_definition_id
+                  WHERE r.tenant_id = ai.tenant_id AND r.id = ai.entitlement_reservation_id),
+                '')::text AS entitlement_currency_code
+  FROM service.authorization_item ai
+ WHERE ai.tenant_id = sqlc.arg('tenant_id')
+   AND ai.authorization_id = sqlc.arg('authorization_id')
+ ORDER BY ai.created_at, ai.id;
 
 -- name: LockAuthorizationItems :many
 -- The line set taken FOR UPDATE, which is what a completing fulfilment reads before it
@@ -197,11 +246,29 @@ SELECT id, authorization_id, request_item_id, service_definition_id,
        member_amount::text AS member_amount,
        entitlement_reservation_id,
        consumed_quantity::text AS consumed_quantity,
-       row_version
-  FROM service.authorization_item
- WHERE tenant_id = sqlc.arg('tenant_id')
-   AND authorization_id = sqlc.arg('authorization_id')
- ORDER BY created_at, id
+       entitlement_unit_factor::text AS entitlement_unit_factor,
+       row_version,
+       -- The unit and currency of the entitlement the hold is on. A MONEY hold is drawn by
+       -- the amount the payer pays rather than by quantity times factor; reading it from the
+       -- reservation keeps it true without a copy on the line that could disagree.
+       COALESCE((SELECT d.unit_type FROM benefit.entitlement_reservation r
+                   JOIN benefit.entitlement_account a
+                     ON a.tenant_id = r.tenant_id AND a.id = r.entitlement_account_id
+                   JOIN benefit.entitlement_definition d
+                     ON d.tenant_id = a.tenant_id AND d.id = a.entitlement_definition_id
+                  WHERE r.tenant_id = ai.tenant_id AND r.id = ai.entitlement_reservation_id),
+                '')::text AS entitlement_unit_type,
+       COALESCE((SELECT d.currency_code::text FROM benefit.entitlement_reservation r
+                   JOIN benefit.entitlement_account a
+                     ON a.tenant_id = r.tenant_id AND a.id = r.entitlement_account_id
+                   JOIN benefit.entitlement_definition d
+                     ON d.tenant_id = a.tenant_id AND d.id = a.entitlement_definition_id
+                  WHERE r.tenant_id = ai.tenant_id AND r.id = ai.entitlement_reservation_id),
+                '')::text AS entitlement_currency_code
+  FROM service.authorization_item ai
+ WHERE ai.tenant_id = sqlc.arg('tenant_id')
+   AND ai.authorization_id = sqlc.arg('authorization_id')
+ ORDER BY ai.created_at, ai.id
    FOR UPDATE;
 
 -- name: AddAuthorizationItemConsumption :execrows
@@ -230,8 +297,11 @@ SELECT f.id, f.fulfilment_reference, f.authorization_id, f.provider_profile_id, 
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE f.tenant_id = sqlc.arg('tenant_id')
    AND f.id = sqlc.arg('id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]));
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid);
 
 -- name: LockFulfilment :one
 SELECT f.id, f.fulfilment_reference, f.authorization_id, f.provider_profile_id, f.location_id,
@@ -244,8 +314,11 @@ SELECT f.id, f.fulfilment_reference, f.authorization_id, f.provider_profile_id, 
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE f.tenant_id = sqlc.arg('tenant_id')
    AND f.id = sqlc.arg('id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid)
    FOR UPDATE OF f;
 
 -- name: ListFulfilments :many
@@ -258,8 +331,11 @@ SELECT f.id, f.fulfilment_reference, f.authorization_id, f.provider_profile_id, 
   JOIN service.service_request r
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE f.tenant_id = sqlc.arg('tenant_id')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid)
    AND (sqlc.narg('status')::text IS NULL OR f.status = sqlc.narg('status')::text)
    AND (sqlc.narg('authorization_id')::uuid IS NULL
         OR f.authorization_id = sqlc.narg('authorization_id')::uuid)
@@ -333,8 +409,11 @@ SELECT v.id, v.authorization_id, v.token_masked, v.valid_from, v.valid_to, v.sta
     ON r.tenant_id = a.tenant_id AND r.id = a.request_id
  WHERE v.tenant_id = sqlc.arg('tenant_id')
    AND v.token_hash = sqlc.arg('token_hash')
-   AND (sqlc.narg('scope_ids')::uuid[] IS NULL
-        OR r.provider_tenant_organization_id = ANY(sqlc.narg('scope_ids')::uuid[]))
+   AND (sqlc.arg('allow_tenant')::boolean
+        OR r.provider_tenant_organization_id = ANY(sqlc.arg('scope_ids')::uuid[])
+        OR r.person_id = sqlc.narg('allowed_person_id')::uuid)
+   AND (sqlc.narg('member_person_id')::uuid IS NULL
+        OR r.person_id = sqlc.narg('member_person_id')::uuid)
    FOR UPDATE OF v;
 
 -- name: ListVouchers :many

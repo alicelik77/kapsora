@@ -11,6 +11,24 @@ import (
 	"github.com/celikbros/kapsora/internal/benefit/domain"
 )
 
+// ListProgramTypes implements listProgramTypes.
+func (h *Handler) ListProgramTypes(w http.ResponseWriter, r *http.Request) {
+	rc, ok := h.require(w, r, PermissionProgramRead)
+	if !ok {
+		return
+	}
+	rows, err := h.svc.ListActiveProgramTypes(r.Context(), rc)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	out := kapsorav1.ProgramTypeList{Items: make([]kapsorav1.ProgramType, 0, len(rows))}
+	for _, row := range rows {
+		out.Items = append(out.Items, kapsorav1.ProgramType{Code: row.Code, DisplayName: row.DisplayName})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 // ListPrograms implements listPrograms.
 func (h *Handler) ListPrograms(w http.ResponseWriter, r *http.Request) {
 	rc, ok := h.require(w, r, PermissionProgramRead)

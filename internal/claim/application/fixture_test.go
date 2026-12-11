@@ -57,6 +57,19 @@ const (
 	physioTwoContract = "500"
 )
 
+// The money-counted service (WP 2b). Its entitlement is a budget in lira and its mapping factor
+// is the amount an authorization reserves per session, 250 — deliberately not the tariff: the
+// contract prices a session at 300 with a 20 % member share, so the payer pays 240 a session.
+// A draw by quantity × factor and a draw by the payer amount therefore always differ, and the
+// difference between the 250 reserved and the 240 drawn is what must come back.
+const (
+	therapyFactor       = "250"
+	therapyUnitPrice    = "300"
+	therapyMemberShare  = "20"
+	therapyLabFactor    = "150"
+	therapyPayerPerUnit = "240"
+)
+
 // serviceDay is the day every claim in this file is for. It sits inside the plan version and
 // inside the contract version, so nothing below depends on a clock.
 var serviceDay = time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
@@ -84,11 +97,15 @@ type fixture struct {
 	consult      uuid.UUID
 	physio       uuid.UUID
 	lab          uuid.UUID
+	inpatient    uuid.UUID
 	caseID       uuid.UUID
 	encounterID  uuid.UUID
 	diagnosisID  uuid.UUID
 	physioAcct   uuid.UUID
 	consultAcct  uuid.UUID
+	therapy      uuid.UUID
+	therapyAcct  uuid.UUID
+	labAcct      uuid.UUID
 	medicalQueue uuid.UUID
 }
 
@@ -122,7 +139,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	pricing, err := pricingapp.New(pricingapp.Deps{
-		Pool: h.App, Repo: pricingpg.New(), Audit: auditpg.New(), Logger: logger, Now: clock,
+		Pool: h.App, Repo: pricingpg.New(), Audit: auditpg.New(), Logger: logger, Now: clock, Cursors: cursors,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -245,33 +262,43 @@ func (f *fixture) seed(t *testing.T) { //nolint:funlen // one linear fixture rea
 	f.consult = service("CONSULT", "Muayene", "COUNT")
 	f.physio = service("PHYSIO_SESSION", "Fizyoterapi seansı", "SESSION")
 	f.lab = service("LAB_TEST", "Laboratuvar tetkiki", "COUNT")
+	f.inpatient = service("INPATIENT_DAY", "Inpatient night", "NIGHT")
+	f.therapy = service("MANUAL_THERAPY", "Manuel terapi seansı", "SESSION")
 
 	// One entitlement per service, its code matching the service's own — the convention
 	// WP-I4-02 maps an authorization line onto a balance with. The mapping table beside it
 	// is WP-I5-05's, and it is what the claim's pricing reads.
-	entitlement := func(code, name string) uuid.UUID {
+	entitlement := func(code, name, unit string) uuid.UUID {
 		var id uuid.UUID
 		scan(&id, "entitlement "+code, `
 			INSERT INTO benefit.entitlement_definition (tenant_id, plan_version_id, code, name,
 			                                            unit_type, currency_code, period_type,
 			                                            initial_quantity)
-			VALUES ($1, $2, $3, $4, 'MONEY', 'TRY', 'CALENDAR_YEAR', 5000) RETURNING id`,
-			f.tenant, f.planVersion, code, name)
+			VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 = 'MONEY' THEN 'TRY' ELSE NULL END, 'CALENDAR_YEAR', 5000) RETURNING id`,
+			f.tenant, f.planVersion, code, name, unit)
 		return id
 	}
-	consultDef := entitlement("CONSULT", "Muayene bütçesi")
-	physioDef := entitlement("PHYSIO_SESSION", "Fizyoterapi bütçesi")
-	labDef := entitlement("LAB_TEST", "Laboratuvar bütçesi")
+	// The consultation and the physiotherapy sessions are counted in their own units, so the
+	// draws the settlement tests pin are service quantities. The laboratory budget and the
+	// manual therapy budget are money: a claim draws what the payer pays from them (WP 2b).
+	consultDef := entitlement("CONSULT", "Muayene hakkı", "COUNT")
+	physioDef := entitlement("PHYSIO_SESSION", "Fizyoterapi seansı", "SESSION")
+	labDef := entitlement("LAB_TEST", "Laboratuvar bütçesi", "MONEY")
+	inpatientDef := entitlement("INPATIENT_DAY", "Inpatient nights", "NIGHT")
+	therapyDef := entitlement("MANUAL_THERAPY", "Manuel terapi bütçesi", "MONEY")
 	for _, pair := range []struct {
 		service, definition uuid.UUID
+		factor              string
 	}{
-		{f.consult, consultDef}, {f.physio, physioDef}, {f.lab, labDef},
+		{f.consult, consultDef, "1"}, {f.physio, physioDef, "1"}, {f.lab, labDef, therapyLabFactor},
+		{f.inpatient, inpatientDef, "1"}, {f.therapy, therapyDef, therapyFactor},
 	} {
 		h.AdminExec(`
 			INSERT INTO benefit.service_entitlement_mapping (tenant_id, plan_version_id,
 			                                                 service_definition_id,
-			                                                 entitlement_definition_id)
-			VALUES ($1, $2, $3, $4)`, f.tenant, f.planVersion, pair.service, pair.definition)
+			                                                 entitlement_definition_id, unit_factor)
+			VALUES ($1, $2, $3, $4, $5::text::numeric)`, f.tenant, f.planVersion, pair.service,
+			pair.definition, pair.factor)
 	}
 	h.AdminExec(`
 		UPDATE benefit.plan_version SET status = 'PUBLISHED', published_at = clock_timestamp(),
@@ -295,7 +322,9 @@ func (f *fixture) seed(t *testing.T) { //nolint:funlen // one linear fixture rea
 	}
 	f.consultAcct = account(consultDef, "consult")
 	f.physioAcct = account(physioDef, "physio")
-	account(labDef, "lab")
+	f.labAcct = account(labDef, "lab")
+	account(inpatientDef, "inpatient")
+	f.therapyAcct = account(therapyDef, "therapy")
 
 	// The contract the lines are priced against. The physiotherapy price is per unit, so a
 	// claim for two sessions is twice a claim for one; the consultation is a flat price with
@@ -326,6 +355,13 @@ func (f *fixture) seed(t *testing.T) { //nolint:funlen // one linear fixture rea
 		                                 pricing_method, amount, member_share_method, valid_from)
 		VALUES ($1, $2, $3, 'SESSION', 'UNIT', $4::text::numeric, 'NONE', '2026-01-01')`,
 		f.tenant, priceList, f.physio, physioUnitPrice)
+	h.AdminExec("INSERT INTO contract.price_item (tenant_id, price_list_id, service_definition_id, unit_type, pricing_method, amount, member_share_method, valid_from) VALUES ($1, $2, $3, 'NIGHT', 'UNIT', 400, 'NONE', '2026-01-01')", f.tenant, priceList, f.inpatient)
+	h.AdminExec(`
+		INSERT INTO contract.price_item (tenant_id, price_list_id, service_definition_id, unit_type,
+		                                 pricing_method, amount, member_share_method,
+		                                 member_share_percent, valid_from)
+		VALUES ($1, $2, $3, 'SESSION', 'UNIT', $4::text::numeric, 'PERCENT', $5::text::numeric, '2026-01-01')`,
+		f.tenant, priceList, f.therapy, therapyUnitPrice, therapyMemberShare)
 	// LAB_TEST is deliberately left unpriced: a line the ladder cannot price is what sends a
 	// claim to financial review with the pricing explanation attached.
 
@@ -378,6 +414,12 @@ func (f *fixture) providerRC() identity.RequestContext {
 			Type: application.ScopeOrganization,
 			ID:   uuid.NullUUID{UUID: f.provider, Valid: true},
 		}},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:   {{Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.provider, Valid: true}}},
+			application.PermissionCreate: {{Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.provider, Valid: true}}},
+			application.PermissionSubmit: {{Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.provider, Valid: true}}},
+			application.PermissionCancel: {{Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.provider, Valid: true}}},
+		},
 	}
 }
 
@@ -390,6 +432,12 @@ func (f *fixture) medicalRC() identity.RequestContext {
 		Permissions: map[string]struct{}{
 			application.PermissionRead: {}, application.PermissionMedicalReview: {},
 			application.PermissionClinicalRead: {}, application.PermissionSensitiveRead: {},
+		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:          {{Type: "TENANT"}},
+			application.PermissionMedicalReview: {{Type: "TENANT"}},
+			application.PermissionClinicalRead:  {{Type: "TENANT"}},
+			application.PermissionSensitiveRead: {{Type: "TENANT"}},
 		},
 	}
 }
@@ -404,6 +452,10 @@ func (f *fixture) financialRC() identity.RequestContext {
 		Permissions: map[string]struct{}{
 			application.PermissionRead: {}, application.PermissionFinancialReview: {},
 		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:            {{Type: "TENANT"}},
+			application.PermissionFinancialReview: {{Type: "TENANT"}},
+		},
 	}
 }
 
@@ -412,8 +464,9 @@ func (f *fixture) financialRC() identity.RequestContext {
 func (f *fixture) sponsorHRRC() identity.RequestContext {
 	return identity.RequestContext{
 		TenantID: f.tenant, MembershipID: uuid.New(),
-		Principal:   identity.Principal{ActorID: f.actor},
-		Permissions: map[string]struct{}{application.PermissionRead: {}},
+		Principal:        identity.Principal{ActorID: f.actor},
+		Permissions:      map[string]struct{}{application.PermissionRead: {}},
+		PermissionScopes: map[string][]identity.Scope{application.PermissionRead: {{Type: "TENANT"}}},
 	}
 }
 
@@ -427,6 +480,13 @@ func (f *fixture) requestRC() identity.RequestContext {
 			servicerequestapp.PermissionRead: {}, servicerequestapp.PermissionCreate: {},
 			servicerequestapp.PermissionSubmit: {}, servicerequestapp.PermissionReview: {},
 			"authorization.manage": {},
+		},
+		PermissionScopes: map[string][]identity.Scope{
+			servicerequestapp.PermissionRead:   {{Type: "TENANT"}},
+			servicerequestapp.PermissionCreate: {{Type: "TENANT"}},
+			servicerequestapp.PermissionSubmit: {{Type: "TENANT"}},
+			servicerequestapp.PermissionReview: {{Type: "TENANT"}},
+			authorizationapp.PermissionManage:  {{Type: "TENANT"}},
 		},
 	}
 }
@@ -472,6 +532,16 @@ func (f *fixture) physioLine(lineNo int, quantity, amount string) application.Ne
 	}
 }
 
+// therapyLine is a line on the money-counted service, its amount the contract's 300 a session.
+func (f *fixture) therapyLine(lineNo int, quantity string) application.NewLineInput {
+	description := "Manuel terapi seansları"
+	return application.NewLineInput{
+		LineNo: lineNo, ServiceDefinitionID: f.therapy, UnitType: "SESSION", Quantity: quantity,
+		LineAmount:  benefitdomain.MustQuantity(quantity).Mul(benefitdomain.MustQuantity(therapyUnitPrice)).String(),
+		Description: &description, DiagnosisID: &f.diagnosisID,
+	}
+}
+
 // labLine is the line the pricing ladder cannot price, because nothing contracted it.
 func (f *fixture) labLine(lineNo int) application.NewLineInput {
 	description := "Sedimantasyon ve CRP"
@@ -486,6 +556,27 @@ func (f *fixture) labLine(lineNo int) application.NewLineInput {
 // authorization WP-I4-02 creates from it. Nothing is faked, so the consume the claim performs
 // moves a real ledger balance.
 func (f *fixture) authorizeSessions(t *testing.T, sessions string) uuid.UUID {
+	return f.authorizeService(t, f.physio, "SESSION", sessions)
+}
+
+func (f *fixture) authorizeService(t *testing.T, serviceID uuid.UUID, unitType, quantity string) uuid.UUID {
+	t.Helper()
+	return f.authorizeItems(t, servicerequestdomain.ItemInput{
+		ServiceDefinitionID: serviceID.String(), RequestedQuantity: quantity, UnitType: unitType,
+	})
+}
+
+// authorizeConsultAndSessions is one authorization covering the consultation and the given
+// number of physiotherapy sessions: the shape of a claim whose every line is on its hold.
+func (f *fixture) authorizeConsultAndSessions(t *testing.T, sessions string) uuid.UUID {
+	t.Helper()
+	return f.authorizeItems(t,
+		servicerequestdomain.ItemInput{ServiceDefinitionID: f.consult.String(), RequestedQuantity: "1", UnitType: "COUNT"},
+		servicerequestdomain.ItemInput{ServiceDefinitionID: f.physio.String(), RequestedQuantity: sessions, UnitType: "SESSION"},
+	)
+}
+
+func (f *fixture) authorizeItems(t *testing.T, items ...servicerequestdomain.ItemInput) uuid.UUID {
 	t.Helper()
 	ctx := context.Background()
 	rc := f.requestRC()
@@ -494,10 +585,7 @@ func (f *fixture) authorizeSessions(t *testing.T, sessions string) uuid.UUID {
 		RequestType: "PREAUTHORIZATION", PersonID: f.person, ProgramID: f.program,
 		EnrollmentID: f.enrollment, ProviderOrganizationID: &provider,
 		ServiceDate: serviceDay, Channel: "PROVIDER_PORTAL",
-		Items: []servicerequestdomain.ItemInput{{
-			ServiceDefinitionID: f.physio.String(), RequestedQuantity: sessions,
-			UnitType: "SESSION",
-		}},
+		Items: items,
 	})
 	if err != nil {
 		t.Fatalf("create preauthorization: %v", err)

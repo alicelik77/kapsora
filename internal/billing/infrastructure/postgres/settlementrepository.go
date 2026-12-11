@@ -63,7 +63,7 @@ func (SettlementRepository) CreateSettlement(ctx context.Context, tx pgx.Tx, ten
 		CurrencyCode:           in.CurrencyCode, ApprovedAmount: in.ApprovedAmount,
 		WithheldAmount: in.WithheldAmount, PayableAmount: in.PayableAmount,
 		DueDate: dateParam(in.DueDate), SettlementMethod: in.SettlementMethod,
-		Status: in.Status, ActorID: optUUID(in.ActorID),
+		Status: in.Status, ActorID: optUUID(in.ActorID), CreatedAt: in.CreatedAt,
 	})
 	switch {
 	case isUniqueViolation(err, constraintSettlementReference):
@@ -348,6 +348,7 @@ func (SettlementRepository) CreatePaymentRecord(ctx context.Context, tx pgx.Tx,
 		ExternalReference:      in.ExternalReference, Amount: in.Amount,
 		CurrencyCode: in.CurrencyCode, PaidAt: in.PaidAt, Source: in.Source,
 		RecordedBy: optUUID(in.RecordedBy), Notes: in.Notes, ActorID: optUUID(in.ActorID),
+		CreatedAt: in.CreatedAt,
 	})
 	if isUniqueViolation(err, constraintPaymentReference) {
 		return application.PaymentRecordRecord{}, application.ErrPaymentReferenceTaken
@@ -413,7 +414,7 @@ func (SettlementRepository) CreateReimbursement(ctx context.Context, tx pgx.Tx,
 		ProviderOrganizationID: in.ProviderOrganizationID,
 		RequestedAmount:        in.RequestedAmount, CurrencyCode: in.CurrencyCode,
 		BankAccountRefEnc: in.BankAccountRefEnc, BankAccountMasked: in.BankAccountMasked,
-		ActorID: optUUID(in.ActorID),
+		ActorID: optUUID(in.ActorID), CreatedAt: in.CreatedAt,
 	})
 	switch {
 	case isUniqueViolation(err, constraintReimbursementReference):
@@ -467,6 +468,7 @@ func (SettlementRepository) ListReimbursements(ctx context.Context, tx pgx.Tx,
 ) ([]application.ReimbursementRecord, error) {
 	params := sqlcgen.ListReimbursementsParams{
 		TenantID: tenantID, PersonID: optUUID(q.PersonID), Status: q.Status,
+		FinanceScopeIds: scopeIDs(q.FinanceScope), OwnPersonID: optUUID(q.OwnPersonID),
 		DateFrom: optDate(q.DateFrom), DateTo: optDate(q.DateTo),
 		PageSize: int32(q.PageSize), //nolint:gosec // clamped by httpx.ClampLimit
 	}
@@ -595,9 +597,26 @@ func (SettlementRepository) ReimbursementRequest(ctx context.Context, tx pgx.Tx,
 		ServiceDefinitionID: row.ServiceDefinitionID,
 		// A clean document whose bytes retention has already purged is not a receipt anybody
 		// can look at, so it is not a receipt this package will accept.
-		ReceiptClean:  row.ScanStatus == scanClean && row.PurgedAt == nil,
-		ReceiptSHA256: row.Sha256,
+		ReceiptClean:         row.ScanStatus == scanClean && row.PurgedAt == nil,
+		ReceiptOwnerPersonID: uuidPtr(row.OwnerPersonID),
+		ReceiptSHA256:        row.Sha256,
 	}, nil
+}
+
+// ReimbursementRequestPerson reads only the immutable owner of the original
+// service request for a stored create receipt.
+func (SettlementRepository) ReimbursementRequestPerson(ctx context.Context, tx pgx.Tx,
+	tenantID, requestID uuid.UUID,
+) (uuid.UUID, error) {
+	personID, err := sqlcgen.New(tx).GetReimbursementRequestPerson(ctx,
+		sqlcgen.GetReimbursementRequestPersonParams{TenantID: tenantID, ServiceRequestID: requestID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, application.ErrRequestUnusable
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("billing: reimbursement request person: %w", err)
+	}
+	return personID, nil
 }
 
 // scanClean is `document.object.scan_status` for a file the scanner passed.

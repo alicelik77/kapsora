@@ -56,6 +56,7 @@ import {
   type Schemas,
 } from './handlers';
 import { NO_STORE } from './health-handlers';
+import { batchEligibilityMockEpoch } from './batch-eligibility-handlers';
 
 const PERMISSION_READ = 'invoice.read';
 const PERMISSION_BATCH_CREATE = 'batch.create';
@@ -162,6 +163,16 @@ export function batchHandlers(api: MockApi): HttpHandler[] {
   const invoiceOf = (tenantId: string, id: string): StoredInvoice | undefined =>
     world().invoices.find((i) => i.tenantId === tenantId && i.id === id);
 
+  // The mock token is a bounded UI fixture. The Go endpoint signs its full scope and epoch.
+  const candidateCursor = (value: object) => btoa(JSON.stringify(value));
+  const parseCandidateCursor = (raw: string) => {
+    try {
+      return JSON.parse(atob(raw)) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  };
+
   /** The batch an invoice is already live in, or null. */
   const liveBatchOf = (tenantId: string, invoiceId: string): string | null =>
     world().batchInvoices.find(
@@ -223,6 +234,11 @@ export function batchHandlers(api: MockApi): HttpHandler[] {
     if (member.approvedAmount !== null) {
       view.approvedAmount = amount(toMicros(member.approvedAmount));
     }
+    // What the payer took off, as the server computes it: submitted minus approved, on an
+    // answered invoice only — zero on an approval, the whole amount on a return or a reject.
+    if (member.decision && member.approvedAmount !== null) {
+      view.cutAmount = amount(toMicros(member.submittedAmount) - toMicros(member.approvedAmount));
+    }
     if (member.reasonCode) view.reasonCode = member.reasonCode;
     if (member.reasonText) view.reasonText = member.reasonText;
     if (member.decidedBy) {
@@ -244,6 +260,9 @@ export function batchHandlers(api: MockApi): HttpHandler[] {
       ? { providerName: providerNameOf(row.tenantId, row.providerOrganizationId)! }
       : {}),
     ...(row.payerOrganizationId ? { payerOrganizationId: row.payerOrganizationId } : {}),
+    ...(row.payerOrganizationId && providerNameOf(row.tenantId, row.payerOrganizationId)
+      ? { payerName: providerNameOf(row.tenantId, row.payerOrganizationId)! }
+      : {}),
     domainCode: row.domainCode,
     currencyCode: row.currencyCode,
     periodFrom: row.periodFrom,
@@ -531,6 +550,72 @@ export function batchHandlers(api: MockApi): HttpHandler[] {
   };
 
   return [
+    http.get(`${ANY}/api/v1/batches/payer-options`, async ({ request }) => {
+      await wait(api);
+      const g = guardTenant(api, request, PERMISSION_BATCH_CREATE, false);
+      if ('error' in g) return g.error;
+      const url = new URL(request.url);
+      const providerId = url.searchParams.get('providerOrganizationId');
+      const scope = organizationScope(api, g.session, g.tenantId);
+      if (!providerId || (scope !== null && !withinScope(scope, providerId))) {
+        return problem(api, 403, 'INVOICE_PROVIDER_SCOPE', 'Provider scope denied');
+      }
+      if (!isProvider(g.tenantId, providerId)) {
+        return problem(api, 422, 'INVOICE_PROVIDER_UNKNOWN', 'Provider unknown');
+      }
+      const limit = parseLimit(url);
+      const offset = decodeCursor(url.searchParams.get('cursor'));
+      if (limit === 'invalid' || offset === null) {
+        return problem(api, 400, 'CURSOR_INVALID', 'Invalid cursor');
+      }
+      const payerIds = new Set<string>();
+      for (const invoice of world().invoices) {
+        if (
+          invoice.tenantId === g.tenantId &&
+          invoice.providerOrganizationId === providerId &&
+          invoice.payerOrganizationId
+        )
+          payerIds.add(invoice.payerOrganizationId);
+      }
+      const profileIds = new Set(
+        world()
+          .providers.filter(
+            (row) => row.tenantId === g.tenantId && row.tenantOrganizationId === providerId,
+          )
+          .map((row) => row.id),
+      );
+      for (const contract of world().contracts) {
+        if (contract.tenantId === g.tenantId && profileIds.has(contract.providerProfileId))
+          payerIds.add(contract.payerOrganizationId);
+      }
+      const programIds = new Set(
+        world()
+          .claims.filter(
+            (row) => row.tenantId === g.tenantId && row.providerOrganizationId === providerId,
+          )
+          .map((row) => row.programId),
+      );
+      for (const program of world().programs) {
+        if (program.tenantId === g.tenantId && programIds.has(program.id))
+          payerIds.add(program.payerOrganizationId);
+      }
+      const options = [...payerIds]
+        .flatMap((id) => {
+          const relationship = world().relationships.find(
+            (row) => row.id === id && row.tenantId === g.tenantId,
+          );
+          const displayName = relationship && providerNameOf(g.tenantId, id);
+          return displayName ? [{ id, displayName }] : [];
+        })
+        .sort((a, b) => a.displayName.localeCompare(b.displayName) || a.id.localeCompare(b.id));
+      return HttpResponse.json(
+        {
+          items: options.slice(offset, offset + limit),
+          nextCursor: offset + limit < options.length ? encodeCursor(offset + limit) : null,
+        },
+        { headers: NO_STORE },
+      );
+    }),
     http.get(`${ANY}/api/v1/batches`, async ({ request }) => {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_READ, false);
@@ -643,6 +728,20 @@ export function batchHandlers(api: MockApi): HttpHandler[] {
           "Bu kurum tenant'ın sağlayıcısı değil",
         );
       }
+      if (
+        body.payerOrganizationId &&
+        !world().relationships.some(
+          (row) => row.id === body.payerOrganizationId && row.tenantId === g.tenantId,
+        )
+      ) {
+        return validationFailed(api, [
+          {
+            field: 'payerOrganizationId',
+            code: 'REFERENCE',
+            message: 'Unknown payer organization',
+          },
+        ]);
+      }
 
       const row: StoredBatch = {
         id: world().nextId(),
@@ -675,6 +774,86 @@ export function batchHandlers(api: MockApi): HttpHandler[] {
         status: 201,
         headers: { ETag: etagOf(row.rowVersion), ...NO_STORE },
       });
+    }),
+
+    http.get(`${ANY}/api/v1/batches/:batchId/invoice-candidates`, async ({ request, params }) => {
+      await wait(api);
+      const g = guardTenant(api, request, PERMISSION_READ, false);
+      if ('error' in g) return g.error;
+      const row = batchOf(g.tenantId, pathParam(params, 'batchId'));
+      if (!row) return notFound();
+      const scope = organizationScope(api, g.session, g.tenantId);
+      if (scope !== null && !withinScope(scope, row.providerOrganizationId)) return notFound();
+      if (row.status !== 'DRAFT')
+        return problem(api, 409, 'BATCH_NOT_DRAFT', 'İcmal artık taslak değil');
+      const url = new URL(request.url);
+      const pageSize = Number(url.searchParams.get('pageSize') ?? '50');
+      if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100)
+        return problem(api, 400, 'VALIDATION_FAILED', 'Sayfa boyutu geçersiz');
+      const batchETag = etagOf(row.rowVersion);
+      const eligibilityEpoch = batchEligibilityMockEpoch(api, g.tenantId);
+      const binding = {
+        tenantId: g.tenantId,
+        providerId: row.providerOrganizationId,
+        batchId: row.id,
+        batchETag,
+        eligibilityEpoch,
+        pageSize,
+      };
+      const raw = url.searchParams.get('cursor');
+      const cursor = raw ? parseCandidateCursor(raw) : null;
+      if (raw && (!cursor || typeof cursor.offset !== 'number'))
+        return problem(api, 400, 'INVALID_CURSOR', 'Sayfa bilgisi geçersiz');
+      if (cursor && JSON.stringify(cursor.binding) !== JSON.stringify(binding))
+        return problem(api, 409, 'BATCH_CANDIDATE_CURSOR_STALE', 'Aday sayfası eskidi');
+      const selected = new Set(
+        membersOf(row.id)
+          .filter((m) => m.active)
+          .map((m) => m.invoiceId),
+      );
+      const items = world()
+        .invoices.filter(
+          (i) =>
+            i.tenantId === g.tenantId &&
+            i.status === 'SUBMITTED' &&
+            i.providerOrganizationId === row.providerOrganizationId &&
+            i.payerOrganizationId === row.payerOrganizationId &&
+            i.currencyCode === row.currencyCode &&
+            i.domainCode === row.domainCode &&
+            (i.batchId === null || i.batchId === row.id) &&
+            (liveBatchOf(g.tenantId, i.id) === null || liveBatchOf(g.tenantId, i.id) === row.id),
+        )
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+      const offset = (cursor?.offset as number | undefined) ?? 0;
+      if (!Number.isInteger(offset) || offset < 0 || offset > items.length)
+        return problem(api, 400, 'INVALID_CURSOR', 'Sayfa bilgisi geçersiz');
+      const page = items.slice(offset, offset + pageSize).map((i) => {
+        // Fixture annotations intentionally cover only period dates. Clinical grouping belongs to Go.
+        const eligible =
+          !eligibilityEpoch.active ||
+          (row.periodFrom <= i.invoiceDate && i.invoiceDate <= row.periodTo);
+        return {
+          invoiceId: i.id,
+          invoiceNumber: i.invoiceNumber,
+          invoiceDate: i.invoiceDate,
+          domainCode: i.domainCode,
+          currencyCode: i.currencyCode,
+          payableAmount: i.payableAmount,
+          selected: selected.has(i.id),
+          eligible,
+          ...(eligible
+            ? {}
+            : { code: 'BATCH_PERIOD_INELIGIBLE', reason: 'Fatura tarihi icmal dönemi dışında.' }),
+        };
+      });
+      const next =
+        offset + pageSize < items.length
+          ? candidateCursor({ binding, offset: offset + pageSize })
+          : null;
+      return HttpResponse.json(
+        { items: page, nextCursor: next, batchETag, eligibilityEpoch },
+        { headers: NO_STORE },
+      );
     }),
 
     http.get(`${ANY}/api/v1/batches/:batchId`, async ({ request, params }) => {

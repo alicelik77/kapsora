@@ -24,10 +24,13 @@
 -- The header, opened by the outbox handler of `batch.decided`. `payable_amount` is passed in
 -- rather than computed here so that the service and the CHECK are two independent statements
 -- of the same arithmetic; a service that got it wrong fails at the constraint.
+-- created_at is the service clock's moment when one is passed: the screens read it as the
+-- moment the settlement followed from the decision, so it is the command's time, not the
+-- database's.
 INSERT INTO billing.settlement (
     tenant_id, reference, batch_id, version_no, provider_organization_id,
     payer_organization_id, currency_code, approved_amount, withheld_amount, payable_amount,
-    due_date, settlement_method, status, created_by, updated_by)
+    due_date, settlement_method, status, created_by, updated_by, created_at, updated_at)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('reference'), sqlc.arg('batch_id'),
         sqlc.arg('version_no'), sqlc.arg('provider_organization_id'),
         sqlc.narg('payer_organization_id'), sqlc.arg('currency_code'),
@@ -35,7 +38,9 @@ VALUES (sqlc.arg('tenant_id'), sqlc.arg('reference'), sqlc.arg('batch_id'),
         sqlc.arg('withheld_amount')::text::numeric,
         sqlc.arg('payable_amount')::text::numeric,
         sqlc.arg('due_date'), sqlc.arg('settlement_method'), sqlc.arg('status'),
-        sqlc.narg('actor_id'), sqlc.narg('actor_id'))
+        sqlc.narg('actor_id'), sqlc.narg('actor_id'),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()))
 RETURNING id, reference, batch_id, version_no, provider_organization_id, payer_organization_id,
           currency_code,
           trim_scale(approved_amount)::text AS approved_amount,
@@ -286,14 +291,19 @@ DELETE FROM billing.settlement_recovery
 -- ---------------------------------------------------------------------------
 
 -- name: CreatePaymentRecord :one
+-- created_at is the service clock's moment when one is passed: the moment the payment was
+-- entered, which is never before the day the bank says it paid.
 INSERT INTO billing.payment_record (
     tenant_id, settlement_id, provider_organization_id, external_reference, amount,
-    currency_code, paid_at, source, recorded_by, notes, created_by, updated_by)
+    currency_code, paid_at, source, recorded_by, notes, created_by, updated_by,
+    created_at, updated_at)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('settlement_id'),
         sqlc.arg('provider_organization_id'), sqlc.arg('external_reference'),
         sqlc.arg('amount')::text::numeric, sqlc.arg('currency_code'), sqlc.arg('paid_at'),
         sqlc.arg('source'), sqlc.narg('recorded_by'), sqlc.narg('notes'),
-        sqlc.narg('actor_id'), sqlc.narg('actor_id'))
+        sqlc.narg('actor_id'), sqlc.narg('actor_id'),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()))
 RETURNING id, settlement_id, provider_organization_id, external_reference,
           trim_scale(amount)::text AS amount, currency_code, paid_at, source, status,
           recorded_by, notes, created_at, row_version;
@@ -331,14 +341,16 @@ INSERT INTO billing.reimbursement (
     tenant_id, reference, person_id, enrollment_id, service_request_id, receipt_document_id,
     receipt_sha256, service_definition_id, service_date, provider_organization_id,
     requested_amount, currency_code, bank_account_ref_enc, bank_account_masked,
-    created_by, updated_by)
+    created_by, updated_by, created_at, updated_at)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('reference'), sqlc.arg('person_id'),
         sqlc.arg('enrollment_id'), sqlc.arg('service_request_id'),
         sqlc.arg('receipt_document_id'), sqlc.arg('receipt_sha256'),
         sqlc.arg('service_definition_id'), sqlc.arg('service_date'),
         sqlc.arg('provider_organization_id'), sqlc.arg('requested_amount')::text::numeric,
         sqlc.arg('currency_code'), sqlc.arg('bank_account_ref_enc'),
-        sqlc.arg('bank_account_masked'), sqlc.narg('actor_id'), sqlc.narg('actor_id'))
+        sqlc.arg('bank_account_masked'), sqlc.narg('actor_id'), sqlc.narg('actor_id'),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()))
 RETURNING id, reference, person_id, enrollment_id, service_request_id, claim_id,
           receipt_document_id, service_definition_id, service_date, provider_organization_id,
           trim_scale(requested_amount)::text AS requested_amount,
@@ -348,9 +360,11 @@ RETURNING id, reference, person_id, enrollment_id, service_request_id, claim_id,
           row_version;
 
 -- name: GetReimbursement :one
--- One reimbursement. `person_id` narrows the read for the member's own screens: the PERSON
--- scope passes it and another member's row is simply not found, which is the same answer as
--- a row that does not exist -- and it is the same answer on purpose.
+-- One reimbursement. person_id may narrow the read; application authority
+-- verifies the stored person/provider before returning the row.
+-- The service's and the provider's names are read with the row, the way a settlement carries
+-- its provider's: the person deciding a refund may read the refund without being allowed to
+-- browse the catalogue or the organization directory.
 SELECT r.id, r.reference, r.person_id, r.enrollment_id, r.service_request_id, r.claim_id,
        r.receipt_document_id, r.service_definition_id, r.service_date,
        r.provider_organization_id,
@@ -359,10 +373,17 @@ SELECT r.id, r.reference, r.person_id, r.enrollment_id, r.service_request_id, r.
        r.currency_code, r.bank_account_masked, r.status, r.duplicate_of_id,
        r.decision_reason_code, r.decided_by, r.decided_at, r.submitted_at,
        r.payment_reference, r.paid_at, r.created_at, r.row_version,
-       d.reference AS duplicate_of_reference
+       d.reference AS duplicate_of_reference,
+       sd.name AS service_name,
+       po.display_name AS provider_name
   FROM billing.reimbursement r
   LEFT JOIN billing.reimbursement d
     ON d.tenant_id = r.tenant_id AND d.id = r.duplicate_of_id
+  LEFT JOIN catalog.service_definition sd
+    ON sd.tenant_id = r.tenant_id AND sd.id = r.service_definition_id
+  LEFT JOIN directory.tenant_organization pt
+    ON pt.tenant_id = r.tenant_id AND pt.id = r.provider_organization_id
+  LEFT JOIN directory.organization po ON po.id = pt.organization_id
  WHERE r.tenant_id = sqlc.arg('tenant_id')
    AND r.id = sqlc.arg('id')
    AND (sqlc.narg('person_id')::uuid IS NULL OR r.person_id = sqlc.narg('person_id')::uuid);
@@ -383,8 +404,8 @@ SELECT r.id, r.reference, r.person_id, r.enrollment_id, r.service_request_id, r.
    FOR UPDATE;
 
 -- name: ListReimbursements :many
--- One page of the keyset on (created_at DESC, id DESC). `person_id` is the member's own list
--- and the back-office list is the same statement without it.
+-- Permission-linked member and provider boundaries are applied before keyset pagination.
+-- `person_id` is only a caller filter and cannot widen either boundary.
 SELECT r.id, r.reference, r.person_id, r.enrollment_id, r.service_request_id, r.claim_id,
        r.receipt_document_id, r.service_definition_id, r.service_date,
        r.provider_organization_id,
@@ -393,11 +414,22 @@ SELECT r.id, r.reference, r.person_id, r.enrollment_id, r.service_request_id, r.
        r.currency_code, r.bank_account_masked, r.status, r.duplicate_of_id,
        r.decision_reason_code, r.decided_by, r.decided_at, r.submitted_at,
        r.payment_reference, r.paid_at, r.created_at, r.row_version,
-       d.reference AS duplicate_of_reference
+       d.reference AS duplicate_of_reference,
+       sd.name AS service_name,
+       po.display_name AS provider_name
   FROM billing.reimbursement r
   LEFT JOIN billing.reimbursement d
     ON d.tenant_id = r.tenant_id AND d.id = r.duplicate_of_id
+  LEFT JOIN catalog.service_definition sd
+    ON sd.tenant_id = r.tenant_id AND sd.id = r.service_definition_id
+  LEFT JOIN directory.tenant_organization pt
+    ON pt.tenant_id = r.tenant_id AND pt.id = r.provider_organization_id
+  LEFT JOIN directory.organization po ON po.id = pt.organization_id
  WHERE r.tenant_id = sqlc.arg('tenant_id')
+   AND ((cardinality(sqlc.arg('finance_scope_ids')::uuid[]) = 0
+         OR r.provider_organization_id = ANY(sqlc.arg('finance_scope_ids')::uuid[]))
+        OR (sqlc.narg('own_person_id')::uuid IS NOT NULL
+            AND r.person_id = sqlc.narg('own_person_id')::uuid))
    AND (sqlc.narg('person_id')::uuid IS NULL OR r.person_id = sqlc.narg('person_id')::uuid)
    AND (sqlc.narg('status')::text IS NULL OR r.status = sqlc.narg('status')::text)
    AND (sqlc.narg('date_from')::date IS NULL OR r.service_date >= sqlc.narg('date_from')::date)
@@ -499,7 +531,7 @@ SELECT r.id, r.reference, r.service_date, r.status,
 SELECT sr.id AS service_request_id, sr.person_id, sr.enrollment_id, sr.program_id,
        sr.service_date, sr.provider_tenant_organization_id, sr.request_type, sr.status,
        sr.request_reference,
-       o.id AS document_id, o.scan_status, o.sha256, o.purged_at,
+       o.id AS document_id, o.owner_person_id, o.scan_status, o.sha256, o.purged_at,
        -- The service the request's newest version names on its first line. It is COALESCEd
        -- to the nil uuid rather than left null so the column is not nullable in one shape
        -- and present in every other: a request carrying no item at all is a request nobody
@@ -514,6 +546,12 @@ SELECT sr.id AS service_request_id, sr.person_id, sr.enrollment_id, sr.program_i
          AS service_definition_id
   FROM service.service_request sr
   JOIN document.object o ON o.tenant_id = sr.tenant_id AND o.id = sqlc.arg('document_id')
+ WHERE sr.tenant_id = sqlc.arg('tenant_id') AND sr.id = sqlc.arg('service_request_id');
+
+-- name: GetReimbursementRequestPerson :one
+-- Stable create-receipt authority binding. No document, status or eligibility rule is rerun.
+SELECT sr.person_id
+  FROM service.service_request sr
  WHERE sr.tenant_id = sqlc.arg('tenant_id') AND sr.id = sqlc.arg('service_request_id');
 
 -- name: GetReimbursementCeiling :one

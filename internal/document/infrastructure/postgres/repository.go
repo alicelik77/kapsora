@@ -29,9 +29,11 @@ import (
 // PostgreSQL error codes and the constraint names this package maps to named errors.
 const (
 	uniqueViolation = "23505"
+	checkViolation  = "23514"
 
-	constraintLinkTarget = "uq_document_link_target"
-	constraintDigest     = "uq_document_object_sha256_clean"
+	constraintLinkTarget    = "uq_document_link_target"
+	constraintHeldReference = "document_held_reference"
+	constraintDigest        = "uq_document_object_sha256_clean"
 	// The three partial unique indexes over the active holds; any of them means the same
 	// thing to a caller: something already holds that target.
 	constraintHoldObject    = "uq_document_legal_hold_active_object"
@@ -56,7 +58,9 @@ func (Repository) CreateObject(ctx context.Context, tx pgx.Tx, tenantID uuid.UUI
 		Classification: in.Classification, OriginalFilename: in.OriginalFilename,
 		ContentType:               in.ContentType,
 		OwnerTenantOrganizationID: optUUID(in.OwnerOrganizationID),
+		OwnerPersonID:             optUUID(in.OwnerPersonID),
 		ActorID:                   optUUID(in.ActorID),
+		CreatedAt:                 in.CreatedAt,
 	})
 	if err != nil {
 		return application.ObjectRecord{}, fmt.Errorf("document: create object: %w", err)
@@ -69,7 +73,8 @@ func (Repository) GetObject(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UU
 	scope application.Scope,
 ) (application.ObjectRecord, error) {
 	row, err := sqlcgen.New(tx).GetDocumentObject(ctx, sqlcgen.GetDocumentObjectParams{
-		TenantID: tenantID, ID: id, ScopeIds: scope.OrganizationIDs,
+		TenantID: tenantID, ID: id, ScopeDenied: scope.Denied, ScopeIds: scope.OrganizationIDs,
+		ScopePerson: scope.Member(), ScopePersonID: optUUID(scope.PersonID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.ObjectRecord{}, application.ErrObjectNotFound
@@ -99,7 +104,8 @@ func (Repository) ListObjects(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID
 	q application.ObjectQuery,
 ) ([]application.ObjectRecord, error) {
 	params := sqlcgen.ListDocumentObjectsParams{
-		TenantID: tenantID, ScopeIds: q.Scope.OrganizationIDs,
+		TenantID: tenantID, ScopeDenied: q.Scope.Denied, ScopeIds: q.Scope.OrganizationIDs,
+		ScopePerson: q.Scope.Member(), ScopePersonID: optUUID(q.Scope.PersonID),
 		ScanStatus: optionalString(q.ScanStatus), Classification: optionalString(q.Classification),
 		AggregateType: optionalString(q.AggregateType), AggregateID: optUUID(q.AggregateID),
 		PageSize: pageSize(q.PageSize),
@@ -125,7 +131,8 @@ func (Repository) FindCleanByDigest(ctx context.Context, tx pgx.Tx, tenantID uui
 	digest []byte, scope application.Scope,
 ) (application.ObjectRecord, error) {
 	row, err := sqlcgen.New(tx).FindCleanDocumentByDigest(ctx, sqlcgen.FindCleanDocumentByDigestParams{
-		TenantID: tenantID, Sha256: digest, ScopeIds: scope.OrganizationIDs,
+		TenantID: tenantID, Sha256: digest, ScopeDenied: scope.Denied, ScopeIds: scope.OrganizationIDs,
+		ScopePerson: scope.Member(), ScopePersonID: optUUID(scope.PersonID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.ObjectRecord{}, application.ErrObjectNotFound
@@ -134,6 +141,33 @@ func (Repository) FindCleanByDigest(ctx context.Context, tx pgx.Tx, tenantID uui
 		return application.ObjectRecord{}, fmt.Errorf("document: find clean object by digest: %w", err)
 	}
 	return objectOf(digestObjectRow(row)), nil
+}
+
+func (Repository) RenderedExportLinkSourceAllowed(ctx context.Context, tx pgx.Tx,
+	tenantID, exportID, documentID uuid.UUID, kind string,
+) (bool, error) {
+	allowed, err := sqlcgen.New(tx).RenderedExportLinkSourceAllowed(ctx, sqlcgen.RenderedExportLinkSourceAllowedParams{
+		TenantID: tenantID, ExportID: exportID, DocumentID: documentID, Kind: kind,
+	})
+	if err != nil {
+		return false, fmt.Errorf("document: check rendered export source: %w", err)
+	}
+	return allowed, nil
+}
+
+func (Repository) BookingEvidenceReceiptProvider(ctx context.Context, tx pgx.Tx,
+	tenantID, bookingID uuid.UUID,
+) (uuid.UUID, error) {
+	provider, err := sqlcgen.New(tx).BookingEvidenceReceiptProvider(ctx, sqlcgen.BookingEvidenceReceiptProviderParams{
+		TenantID: tenantID, BookingID: bookingID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, application.ErrObjectNotFound
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("document: read booking evidence provider: %w", err)
+	}
+	return provider, nil
 }
 
 // MarkScanning implements application.Repository.
@@ -301,9 +335,31 @@ func (Repository) DeleteLink(ctx context.Context, tx pgx.Tx, tenantID, objectID,
 		TenantID: tenantID, ObjectID: objectID, ID: linkID,
 	})
 	if err != nil {
+		if heldReferenceViolation(err) {
+			return false, application.ErrLegalHold
+		}
 		return false, fmt.Errorf("document: delete link: %w", err)
 	}
 	return affected == 1, nil
+}
+
+func (Repository) DeleteMemberLink(ctx context.Context, tx pgx.Tx, tenantID, objectID, linkID, personID uuid.UUID) (bool, error) {
+	affected, err := sqlcgen.New(tx).DeleteMemberDocumentLink(ctx, sqlcgen.DeleteMemberDocumentLinkParams{
+		TenantID: tenantID, ObjectID: objectID, ID: linkID, PersonID: personID,
+	})
+	if err != nil {
+		if heldReferenceViolation(err) {
+			return false, application.ErrLegalHold
+		}
+		return false, fmt.Errorf("document: delete member link: %w", err)
+	}
+	return affected == 1, nil
+}
+
+func heldReferenceViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == checkViolation &&
+		pgErr.ConstraintName == constraintHeldReference
 }
 
 // ListLinks implements application.Repository.
@@ -317,6 +373,53 @@ func (Repository) ListLinks(ctx context.Context, tx pgx.Tx, tenantID, objectID u
 	out := make([]application.LinkRecord, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, linkOf(listedLinkRow(row)))
+	}
+	return out, nil
+}
+
+func (Repository) ListMemberLinks(ctx context.Context, tx pgx.Tx, tenantID, objectID, personID uuid.UUID) ([]application.LinkRecord, error) {
+	rows, err := sqlcgen.New(tx).ListMemberDocumentLinks(ctx, sqlcgen.ListMemberDocumentLinksParams{
+		TenantID: tenantID, ObjectID: objectID, PersonID: personID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("document: list member links: %w", err)
+	}
+	out := make([]application.LinkRecord, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, application.LinkRecord{
+			ID: row.ID, ObjectID: row.ObjectID, AggregateType: row.AggregateType,
+			AggregateID: row.AggregateID, DocumentTypeCode: row.DocumentTypeCode,
+			Purpose: row.Purpose, RequiredPermission: row.RequiredPermission,
+			CreatedBy: uuidPtr(row.CreatedBy), CreatedAt: row.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
+func (Repository) MemberRequestAllowed(ctx context.Context, tx pgx.Tx, tenantID, requestID, personID uuid.UUID) (bool, error) {
+	allowed, err := sqlcgen.New(tx).MemberDocumentRequestAllowed(ctx, sqlcgen.MemberDocumentRequestAllowedParams{
+		TenantID: tenantID, RequestID: requestID, PersonID: personID,
+	})
+	if err != nil {
+		return false, fmt.Errorf("document: check member request: %w", err)
+	}
+	return allowed, nil
+}
+
+// DocumentExportAuthorities uses the actual report.export.document_id relation.
+func (Repository) DocumentExportAuthorities(ctx context.Context, tx pgx.Tx, tenantID, objectID uuid.UUID) ([]application.ExportDocumentRelation, error) {
+	rows, err := sqlcgen.New(tx).DocumentExportAuthorities(ctx, sqlcgen.DocumentExportAuthoritiesParams{
+		TenantID: tenantID, DocumentID: uuid.NullUUID{UUID: objectID, Valid: true},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("document: read export relation: %w", err)
+	}
+	out := make([]application.ExportDocumentRelation, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, application.ExportDocumentRelation{
+			ID: row.ID, Kind: row.Kind, Status: row.Status,
+			ProviderOrganizationID: uuidPtr(row.ProviderOrganizationID), ExpiresAt: row.ExpiresAt,
+		})
 	}
 	return out, nil
 }
@@ -375,7 +478,7 @@ func (Repository) ReleaseLegalHold(ctx context.Context, tx pgx.Tx, tenantID, id 
 // HeldByLegalHold implements application.Repository.
 func (Repository) HeldByLegalHold(ctx context.Context, tx pgx.Tx, tenantID, objectID uuid.UUID) (bool, error) {
 	held, err := sqlcgen.New(tx).DocumentHasActiveLegalHold(ctx, sqlcgen.DocumentHasActiveLegalHoldParams{
-		TenantID: tenantID, ObjectID: uuid.NullUUID{UUID: objectID, Valid: true},
+		TenantID: tenantID, ObjectID: objectID,
 	})
 	if err != nil {
 		return false, fmt.Errorf("document: read legal holds: %w", err)
@@ -417,4 +520,19 @@ func (Repository) ActiveTenants(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, er
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// BookingEvidenceLinkAllowed implements the narrowly scoped desk attachment boundary.
+func (Repository) BookingEvidenceLinkAllowed(ctx context.Context, tx pgx.Tx,
+	tenantID, bookingID, documentID uuid.UUID, scope application.Scope,
+) (bool, error) {
+	allowed, err := sqlcgen.New(tx).BookingEvidenceLinkAllowed(ctx, sqlcgen.BookingEvidenceLinkAllowedParams{
+		TenantID: tenantID, BookingID: bookingID, DocumentID: documentID,
+		ScopeDenied: scope.Denied, ScopeTenantWide: !scope.Restricted() && !scope.Denied,
+		ScopeIds: scope.OrganizationIDs,
+	})
+	if err != nil {
+		return false, fmt.Errorf("document: check booking evidence target: %w", err)
+	}
+	return allowed, nil
 }

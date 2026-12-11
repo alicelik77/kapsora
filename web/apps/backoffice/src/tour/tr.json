@@ -1,0 +1,82 @@
+{
+  "peopleOpen": {
+    "title": "Hak sahiplerini açın",
+    "body": "Ana sayfadaki Hak Sahipleri bağlantısına tıklayın.",
+    "missing": "Ana sayfayı açıp Hak Sahipleri bağlantısını kullanın."
+  },
+  "personSearch": {
+    "title": "Bir ad yazın",
+    "body": "Arama alanına bulmak istediğiniz kişinin adını yazın.",
+    "missing": "Arama alanı yüklenmesini bekleyin."
+  },
+  "personSubmit": {
+    "title": "Aramayı çalıştırın",
+    "body": "Ara düğmesine tıklayın. Liste yazdığınız ada göre yenilenir.",
+    "missing": "Arama formunu kontrol edin."
+  },
+  "personResult": {
+    "title": "Kaydı açın",
+    "body": "Sonuç listesinden doğru kişinin adına tıklayın.",
+    "missing": "Bu aramada kişi görünmüyor. Aramayı temizleyip başka bir ad deneyin veya turu sonra yeniden başlatın."
+  },
+  "personSummary": {
+    "title": "Kişiyi doğrulayın",
+    "body": "Adı, maskeli kimliği ve durumu kontrol edin; ardından devam edin.",
+    "missing": "Kişi ayrıntısının yüklenmesini bekleyin."
+  },
+  "entitlementTab": {
+    "title": "Haklar sekmesini açın",
+    "body": "Haklar sekmesine tıklayın.",
+    "missing": "Bu kurumda hakları görüntüleme yetkiniz bulunmuyor olabilir."
+  },
+  "entitlementPanel": {
+    "title": "Hakları inceleyin",
+    "body": "Kullanılabilir ve ayrılmış miktarları kontrol edin. Liste boşsa bu kişide görüntülenecek hak yoktur.",
+    "missing": "Haklar panelinin yüklenmesini bekleyin."
+  },
+  "billingOpen": {
+    "title": "İcmalleri açın",
+    "body": "Ana sayfadaki İcmal ve Ödeme bağlantısına tıklayın.",
+    "missing": "Ana sayfayı açıp İcmal ve Ödeme bağlantısını kullanın."
+  },
+  "batchResult": {
+    "title": "İncelenecek icmali açın",
+    "body": "Gönderilmiş veya incelemedeki bir icmalin referansına tıklayın.",
+    "missing": "Şu anda incelemeye açık icmal görünmüyor. Durum filtresini temizleyin veya turu daha sonra yeniden başlatın."
+  },
+  "invoiceDecide": {
+    "title": "Bir faturayı inceleyin",
+    "body": "Karar bekleyen bir faturanın Karar Ver düğmesine tıklayın.",
+    "missing": "Bu icmalde karar bekleyen fatura yok veya icmal kapanmış. Başka bir icmal açın."
+  },
+  "invoiceDecision": {
+    "title": "Kararınızı seçin",
+    "body": "Faturayı inceleyip uygun kararı seçin. Kesintide onaylanan tutar ve gerekçe, iade veya rette gerekçe gerekir.",
+    "missing": "Fatura karar formunun açılmasını bekleyin."
+  },
+  "invoiceSave": {
+    "title": "Kararı kaydedin",
+    "body": "Gerekli alanları tamamlayıp Kaydet düğmesine tıklayın. Sunucu kaydı onayladığında devam edilir.",
+    "missing": "Karar ve gerekli gerekçe alanlarını kontrol edin; sunucu hatası varsa formdan düzeltin."
+  },
+  "batchTotals": {
+    "title": "Toplamları kontrol edin",
+    "body": "Gönderilen, onaylanan ve kesilen toplamları karşılaştırın.",
+    "missing": "Toplamların yüklenmesini bekleyin."
+  },
+  "batchFinalize": {
+    "title": "İcmal kararını gözden geçirin",
+    "body": "Bekleyen fatura kalmadığında İcmali Karara Bağla düğmesi burada görünür. Toplamları ve dört göz kuralını kontrol edip uygun olduğunda siz tıklayın.",
+    "missing": "İcmal kapanmış olabilir veya karar yetkiniz yok. Geçerli durumu kontrol edin."
+  },
+  "profileOpen": {
+    "title": "Profilinizi açın",
+    "body": "Ana sayfadaki Profilim ve Yetkilerim bağlantısına tıklayın.",
+    "missing": "Ana sayfayı açın."
+  },
+  "profilePermissions": {
+    "title": "Yetkilerinizi kontrol edin",
+    "body": "Etkin kurumunuzu ve izinlerinizi inceleyin; ardından turu bitirin.",
+    "missing": "Profil bilgilerinin yüklenmesini bekleyin."
+  }
+}

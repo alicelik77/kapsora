@@ -7,7 +7,8 @@ kılavuz `docs/runbooks/deployment-layout.md` içindeki yerleşimi uygular; dosy
 
 - Ubuntu 24.04 LTS (ya da Debian 12), 4 vCPU / 8 GB RAM / 100 GB disk pilot için yeterli.
 - Bir alan adı (`kapsora.example.com`) sunucunun IP'sine yönlendirilmiş; 80/443 açık.
-- CI artefaktı `kapsora-binaries-<sürüm>.tar.gz` (statik ikililer + `web/` derlemeleri).
+- Değişmez müşteri-test artefaktı `kapsora-customer-test-<sürüm>.tar.gz` ve operatörün bağımsız kanaldan aldığı beklenen SHA-256 özeti.
+- Python 3 (paket preflight aracı için).
 - Müşterinin SMTP aktarıcısı ve varsa S3 uyumlu deposu bilgileri.
 
 ## 1. Sistem hazırlığı
@@ -68,15 +69,24 @@ Kovalar (`quarantine`, `secure`, `exports`, `immutable`, `fiscal`) `mc` ile aç�
 ## 5. KAPSORA
 
 ```sh
-tar -xzf kapsora-binaries-<sürüm>.tar.gz deploy/ 2>/dev/null || git clone https://github.com/celikbros/kapsora /tmp/kapsora
-./deploy/install.sh kapsora-binaries-<sürüm>.tar.gz
+cd /path/to/reviewed-kapsora-source-checkout
+ARCHIVE=/path/to/kapsora-customer-test-VERSION.tar.gz
+EXPECTED_SHA256=independently-delivered-64-hex-digest
+python3 deploy/verify_customer_test_release.py "$ARCHIVE" --sha256 "$EXPECTED_SHA256"
+sudo bash deploy/install.sh "$ARCHIVE" --sha256 "$EXPECTED_SHA256"
 /opt/kapsora/bin/keygen            # iki anahtar üretir
 nano /etc/kapsora/api.env          # CHANGE_ME değerleri: DB URL (kapsora_app), anahtarlar
 nano /etc/kapsora/migrate.env      # kapsora_owner URL
-./deploy/install.sh kapsora-binaries-<sürüm>.tar.gz   # ikinci çalıştırma: migrate + servisler
+sudo bash deploy/install.sh "$ARCHIVE" --sha256 "$EXPECTED_SHA256"   # yapılandırma sonrası: migrate + servisler
 systemctl status kapsora-api kapsora-worker kapsora-scheduler
 curl -s http://127.0.0.1:8080/health/ready
 ```
+
+Doğrulayıcı ve yükleyiciyi arşivden bağımsız, incelenmiş kaynak checkout'undan veya ayrıca teslim edilmiş güvenilir araçlardan çalıştırın. Doğrulanmamış arşivden `deploy/` betikleri çıkartıp çalıştırmayın. Beklenen özeti arşivle aynı kaynaktan almayın; SHA-256 arşiv bütünlüğünü denetler, yayıncı kimliğini doğrulamaz. Bağımsız teslim edilen özet dosyası kullanılacaksa `--sha256 "$EXPECTED_SHA256"` yerine `--sha256-file /path/to/independently-delivered.sha256` verilebilir. Doğrulayıcı Python 3 standart kütüphanesini kullanır ve ağ erişimi gerektirmez. Tam manifest, arşivdeki her dosyanın boyut/hash değeri, payload kümesi, platform ve ikili dosya denetimleri yükleyiciden önce tamamlanır. Başarısız preflight'ta kurulu dosyalar ve servisler değiştirilmeden işlem durmalıdır. Aynı arşivi doğrulama ve yükleme boyunca koruyun.
+
+`--no-restart` ikili ve web dosyalarını kurar, servisleri durdurmaz, migration çalıştırmaz ve servis başlatmaz/yeniden başlatmaz. Bu seçenek kurulumla servis durumunu değiştirmek istemediğiniz bakım planlarında kullanılır; yeni dosyaların etkin olması ayrıca kontrollü operatör adımı gerektirir.
+
+Yükleyici tüm sürüm dosyalarını tek atomik işlem olarak değiştirmez ve otomatik tam rollback sağlamaz. Kurulum bir dosya değişiminden sonra hata verirse servis durumunu ve kurulu dosyaları inceleyin; önceki değişmez artefaktla kontrollü düzeltme planlayın. Şema ileri yönlüdür ve geri alınmaz.
 
 `systemd-analyze verify /etc/systemd/system/kapsora-*.service` uyarı vermemelidir.
 
@@ -106,6 +116,22 @@ nginx -t && systemctl reload nginx
 Caddy tercih ediliyorsa `deploy/caddy/Caddyfile` → `/etc/caddy/Caddyfile`, alan adını
 değiştirip `systemctl reload caddy`; sertifikayı Caddy kendisi alır.
 
+Sunulan tek sunuculu nginx veya Caddy kurulumunda API'yi yalnızca yerel vekilin erişebildiği
+`KAPSORA_HTTP_ADDR=127.0.0.1:8080` adresinde tutun. `/etc/kapsora/api.env` içinde
+`KAPSORA_TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128` ayarlayıp `kapsora-api` servisini yeniden
+başlatın. Bu ayar varsayılan olarak boştur; bu durumda bütün isteklerde TCP eşinin adresi
+kullanılır. Yalnızca vekilin gerçek kaynak adreslerini ekleyin; geçersiz CIDR veya `/0`
+uygulamanın başlamasını engeller. Her iki vekil şablonu da istemcinin gönderdiği `X-Real-IP`
+başlığını kendi doğrudan TCP eşinin adresiyle değiştirir. API bu başlıktan yalnızca tek bir IP
+değerini ve yalnızca kendi TCP eşi güvenilen listedeyse kabul eder. Başlık eksik, bozuk veya
+tekrarlıysa TCP eşinin adresi kullanılır. `X-Forwarded-For` ve `Forwarded` hız sınırı anahtarını
+ve denetim kaydındaki kaynak adresini etkilemez. Bu sözleşme tek vekil geçişi içindir; ek
+giriş vekili kullanmadan önce ayrı bir adres güven politikası doğrulanmalıdır. nginx'in kendi
+giriş hız sınırı 429 döndürür; bu yanıt API'nin problem JSON gövdesini veya `Retry-After`
+başlığını sağlamaz.
+nginx şablonu, giriş isteğinin `Origin` denetiminde açık portun karşılaştırılabilmesi için
+tarayıcıya görünen `Host` başlığını portuyla birlikte API'ye iletir.
+
 Üç uygulama tek alan adında yayınlanır: yönetim paneli `/`, sağlayıcı portalı `/portal/`, üye
 uygulaması `/uye/`. Tek alan adı tek oturum çerezi demektir; kişi hangisinden girerse girsin,
 hesabının görevli olduğu uygulamaya yeniden parola sormadan geçer (tek giriş). Derlemeler bu
@@ -125,13 +151,15 @@ koymak tek girişi bozar, çünkü oturum çerezi tek bir alan adına bağlıdı
 ## 8. Güncelleme ve geri alma
 
 ```sh
-./deploy/install.sh kapsora-binaries-<yeni sürüm>.tar.gz
+ARCHIVE=/path/to/kapsora-customer-test-VERSION.tar.gz
+EXPECTED_SHA256=independently-delivered-64-hex-digest
+sudo bash deploy/install.sh "$ARCHIVE" --sha256 "$EXPECTED_SHA256"
 ```
 
 Sıra: api/worker/scheduler durur → `kapsora-migrate` çalışır → servisler başlar. Şema
 ileri yönlüdür (ADR-016); sorun çıkarsa düzeltme yeni bir sürümle ileriye doğru yapılır.
-İkilileri geri almak gerekirse önceki artefaktla `install.sh --no-restart` ve
-`systemctl restart kapsora-api kapsora-worker kapsora-scheduler`; şema geri alınmaz.
+İkilileri geri almak gerekirse önceki doğrulanmış artefaktı `--no-restart` ile kurup, operatörün
+kontrollü servis geçişini ayrıca yapın; şema geri alınmaz. `--no-restart` migration çalıştırmaz.
 
 ## 9. Günlük işletme
 

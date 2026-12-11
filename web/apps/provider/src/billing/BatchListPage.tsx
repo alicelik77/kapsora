@@ -1,4 +1,5 @@
 import type { BatchStatus } from '@kapsora/api-client';
+import { usePermission, useSession, useTenantId } from '@kapsora/auth';
 import { formatDate, formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
@@ -21,6 +22,13 @@ import { useState } from 'react';
 
 import { problemOf } from '../problems';
 import { useBatches } from './queries';
+import { useOps } from '../services';
+import { useProviderOrganizationId } from '../queries';
+import {
+  RecordSearchFilters,
+  activeRecordFilters,
+  type RecordFilters,
+} from '../RecordSearchFilters';
 import { batchTone } from './status';
 
 const STATUSES: BatchStatus[] = [
@@ -37,8 +45,14 @@ const STATUSES: BatchStatus[] = [
 export function BatchListPage() {
   const { t } = useTranslation();
   const wide = useMinWidth(768);
+  const canCreate = usePermission('batch.create');
   const [status, setStatus] = useState('');
-  const batches = useBatches(status ? { status: status as BatchStatus } : {});
+  const [filters, setFilters] = useState<RecordFilters>({});
+  const tenantId = useTenantId();
+  const actorId = useSession((s) => s.session?.actorId ?? '');
+  const providerId = useProviderOrganizationId();
+  const ops = useOps();
+  const batches = useBatches({ ...(status ? { status: status as BatchStatus } : {}), ...filters });
   const rows = batches.data?.items ?? [];
 
   return (
@@ -46,9 +60,11 @@ export function BatchListPage() {
       <PageHeader
         title={t('billing.provider.batchesTitle')}
         actions={
-          <Link to="/billing/batches/new">
-            <Button size="sm">{t('billing.provider.newBatch')}</Button>
-          </Link>
+          canCreate ? (
+            <Link to="/billing/batches/new">
+              <Button size="sm">{t('billing.provider.newBatch')}</Button>
+            </Link>
+          ) : null
         }
       />
       <FormField label={t('billing.provider.status')}>
@@ -61,6 +77,16 @@ export function BatchListPage() {
           className="w-56"
         />
       </FormField>
+      <RecordSearchFilters
+        key={`${tenantId}:${actorId}:${providerId ?? ''}`}
+        value={filters}
+        onChange={(next) => setFilters(activeRecordFilters(next))}
+        scope={`${tenantId}:${actorId}:${providerId ?? ''}`}
+        kind="batches"
+        load={(q, cursor) =>
+          ops.billing.listBatchCreators(tenantId, { q, ...(cursor ? { cursor } : {}), limit: 50 })
+        }
+      />
       {batches.isPending ? (
         <Spinner />
       ) : batches.isError ? (
@@ -112,7 +138,7 @@ export function BatchListPage() {
             <TBody>
               {rows.map((b) => (
                 <TR key={b.id} data-testid="batch-row">
-                  <TD>
+                  <TD className="whitespace-nowrap">
                     <Link
                       to="/billing/batches/$batchId"
                       params={{ batchId: b.id }}

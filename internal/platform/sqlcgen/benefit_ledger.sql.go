@@ -51,6 +51,41 @@ func (q *Queries) ApplyEntitlementAccountDeltas(ctx context.Context, arg ApplyEn
 	return result.RowsAffected(), nil
 }
 
+const canPersonReadEntitlementAccount = `-- name: CanPersonReadEntitlementAccount :one
+SELECT EXISTS (
+    SELECT 1
+      FROM benefit.entitlement_account a
+      JOIN benefit.entitlement_definition d
+        ON d.tenant_id = a.tenant_id AND d.id = a.entitlement_definition_id
+      JOIN benefit.enrollment e
+        ON e.tenant_id = a.tenant_id AND e.id = a.enrollment_id
+      JOIN party.sponsor_membership m
+        ON m.tenant_id = e.tenant_id AND m.id = e.sponsor_membership_id
+     WHERE a.tenant_id = $1 AND a.id = $2
+       AND (m.person_id = $3
+            OR (d.family_shared AND EXISTS (
+                  SELECT 1 FROM party.sponsor_membership own
+                   WHERE own.tenant_id = a.tenant_id
+                     AND own.person_id = $3
+                     AND own.principal_membership_id = m.id)))
+) AS can_read
+`
+
+type CanPersonReadEntitlementAccountParams struct {
+	TenantID  uuid.UUID
+	AccountID uuid.UUID
+	PersonID  uuid.UUID
+}
+
+// Read lineage is independent of the current benefit period: historical
+// account details and ledger entries remain visible to the same person.
+func (q *Queries) CanPersonReadEntitlementAccount(ctx context.Context, arg CanPersonReadEntitlementAccountParams) (bool, error) {
+	row := q.db.QueryRow(ctx, canPersonReadEntitlementAccount, arg.TenantID, arg.AccountID, arg.PersonID)
+	var can_read bool
+	err := row.Scan(&can_read)
+	return can_read, err
+}
+
 const countEntitlementAccounts = `-- name: CountEntitlementAccounts :one
 SELECT count(*) FROM benefit.entitlement_account WHERE tenant_id = $1
 `
@@ -1013,21 +1048,38 @@ func (q *Queries) ListEntitlementAccountDrift(ctx context.Context, arg ListEntit
 }
 
 const listEntitlementAdjustments = `-- name: ListEntitlementAdjustments :many
-SELECT id, entitlement_account_id,
+SELECT adj.id, adj.entitlement_account_id,
        delta_quantity::text AS delta_quantity,
-       reason_code, reason_text, status, requested_by, requested_at,
-       decided_by, decided_at, decision_comment, ledger_entry_id, created_at, row_version
-  FROM benefit.entitlement_adjustment
- WHERE tenant_id = $1
-   AND ($2::text IS NULL OR status = $2::text)
-   AND ($3::timestamptz IS NULL
-        OR (created_at, id) < ($3::timestamptz, $4::uuid))
- ORDER BY created_at DESC, id DESC
- LIMIT $5
+       adj.reason_code, adj.reason_text, adj.status, adj.requested_by, adj.requested_at,
+       adj.decided_by, adj.decided_at, adj.decision_comment, adj.ledger_entry_id, adj.created_at, adj.row_version
+  FROM benefit.entitlement_adjustment adj
+ WHERE adj.tenant_id = $1
+   AND ($2::uuid IS NULL OR EXISTS (
+         SELECT 1
+           FROM benefit.entitlement_account a
+           JOIN benefit.entitlement_definition d
+             ON d.tenant_id = a.tenant_id AND d.id = a.entitlement_definition_id
+           JOIN benefit.enrollment e
+             ON e.tenant_id = a.tenant_id AND e.id = a.enrollment_id
+           JOIN party.sponsor_membership m
+             ON m.tenant_id = e.tenant_id AND m.id = e.sponsor_membership_id
+          WHERE a.tenant_id = adj.tenant_id AND a.id = adj.entitlement_account_id
+            AND (m.person_id = $2::uuid
+                 OR (d.family_shared AND EXISTS (
+                       SELECT 1 FROM party.sponsor_membership own
+                        WHERE own.tenant_id = a.tenant_id
+                          AND own.person_id = $2::uuid
+                          AND own.principal_membership_id = m.id)))))
+   AND ($3::text IS NULL OR adj.status = $3::text)
+   AND ($4::timestamptz IS NULL
+        OR (adj.created_at, adj.id) < ($4::timestamptz, $5::uuid))
+ ORDER BY adj.created_at DESC, adj.id DESC
+ LIMIT $6
 `
 
 type ListEntitlementAdjustmentsParams struct {
 	TenantID        uuid.UUID
+	BoundPersonID   uuid.NullUUID
 	Status          *string
 	CursorCreatedAt *time.Time
 	CursorID        uuid.NullUUID
@@ -1054,6 +1106,7 @@ type ListEntitlementAdjustmentsRow struct {
 func (q *Queries) ListEntitlementAdjustments(ctx context.Context, arg ListEntitlementAdjustmentsParams) ([]ListEntitlementAdjustmentsRow, error) {
 	rows, err := q.db.Query(ctx, listEntitlementAdjustments,
 		arg.TenantID,
+		arg.BoundPersonID,
 		arg.Status,
 		arg.CursorCreatedAt,
 		arg.CursorID,

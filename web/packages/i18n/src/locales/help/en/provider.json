@@ -1,1 +1,326 @@
-{}
+{
+  "newRequest": {
+    "guideSteps": [
+      { "label": "Member", "body": "Search by name and select the person receiving the service." },
+      { "label": "Service", "body": "Choose a catalog service and enter its quantity." },
+      { "label": "Submit", "body": "Check the eligibility response before sending the request." }
+    ],
+    "cautions": [
+      {
+        "label": "Submission",
+        "body": "A submitted version cannot be edited; it must be returned before correction."
+      }
+    ]
+  },
+  "request": {
+    "guideSteps": [
+      { "label": "Next step", "body": "Read what the request is waiting for." },
+      { "label": "Edit", "body": "Save changes to a draft or returned request before submission." },
+      { "label": "Submit", "body": "Send the saved draft using the same request reference." }
+    ]
+  },
+  "eligibility": {
+    "guideSteps": [
+      { "label": "Member", "body": "Search for and select the member." },
+      { "label": "Service date", "body": "Choose the date for the eligibility check." },
+      {
+        "label": "Result",
+        "body": "Read the server response and its reasons; there is no separate submit step."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Query record",
+        "body": "Each eligibility query is stored as an immutable record."
+      }
+    ]
+  },
+  "invoiceNew": {
+    "guideSteps": [
+      {
+        "label": "Invoice details",
+        "body": "Enter the invoice number, date, base amount, VAT, and total."
+      },
+      {
+        "label": "Save",
+        "body": "Create a draft; allocation and the image are added on the invoice page."
+      }
+    ]
+  },
+  "invoice": {
+    "guideSteps": [
+      { "label": "Invoice image", "body": "Add the invoice file when required by the payer." },
+      {
+        "label": "Allocation",
+        "body": "Allocate amounts to eligible claims and save the allocation."
+      },
+      { "label": "Submit", "body": "Send the completed invoice to the payer." }
+    ],
+    "cautions": [{ "label": "Submission", "body": "A submitted invoice cannot be edited." }]
+  },
+  "batchNew": {
+    "guideSteps": [
+      { "label": "Period and area", "body": "Choose one period, one area, and one currency." },
+      { "label": "Save", "body": "Create the draft; select invoices on its detail page." }
+    ]
+  },
+  "batch": {
+    "guideSteps": [
+      {
+        "label": "Invoices",
+        "body": "Select eligible submitted invoices while the batch is a draft."
+      },
+      { "label": "Save", "body": "Save the invoice selection." },
+      { "label": "Submit", "body": "Send the batch to the payer." }
+    ],
+    "cautions": [{ "label": "Submission", "body": "A submitted batch cannot be changed." }]
+  },
+  "claims": {
+    "title": "Claims",
+    "purpose": "A claim is the provider's financial statement for services delivered; it is separate from a service request. Track its status and open the record for details. Approval alone does not mean an invoice or payment exists.",
+    "sections": [
+      {
+        "label": "Status filter",
+        "body": "Select a status to narrow the list. Clear the filter to see all statuses."
+      },
+      {
+        "label": "Reference",
+        "body": "Open the claim to see its lines, decisions, and actions available to your role."
+      },
+      {
+        "label": "Status",
+        "body": "Shows whether the claim is a draft, under review, decided, or in billing."
+      },
+      {
+        "label": "Member",
+        "body": "The person who received the service. This field appears only if you have permission to view member information."
+      },
+      {
+        "label": "Service dates",
+        "body": "The period covered by the claim."
+      },
+      {
+        "label": "Lines and version",
+        "body": "The number of service lines and current version. Corrections after a return use a new version."
+      }
+    ],
+    "actions": [
+      {
+        "label": "New claim",
+        "body": "Opens a selector for your organization's cases eligible for a claim. Clinical details are not displayed in this form."
+      },
+      {
+        "label": "Next / Previous",
+        "body": "Move between result pages. The displayed count belongs only to the open page."
+      },
+      {
+        "label": "Retry",
+        "body": "Retry a failed list read. If the last loaded page is shown, those records do not belong to the page you tried to open."
+      }
+    ],
+    "statuses": [
+      {
+        "label": "Draft",
+        "body": "Saved but not submitted. Only authorized users can edit or submit it."
+      },
+      {
+        "label": "Submitted",
+        "body": "The claim was submitted; follow its current status on the detail page."
+      },
+      {
+        "label": "Auto-adjudicated",
+        "body": "The lines passed automatic review. This alone creates neither an invoice nor a payment."
+      },
+      {
+        "label": "Medical review",
+        "body": "Awaiting a medical decision."
+      },
+      {
+        "label": "Financial review",
+        "body": "Awaiting a financial decision."
+      },
+      {
+        "label": "Returned",
+        "body": "Open the return reason. If authorized, complete the correction version and submit it again."
+      },
+      {
+        "label": "Partially approved",
+        "body": "Some lines were partly approved or rejected. Check the invoice-eligible amount in the details."
+      },
+      {
+        "label": "Approved",
+        "body": "A decision was made. Check invoice readiness in the details; an invoice or payment has not necessarily been created."
+      },
+      {
+        "label": "Rejected",
+        "body": "Open the details for the reason. This claim cannot be invoiced."
+      },
+      {
+        "label": "Invoiced",
+        "body": "The claim is linked to an invoice. Follow payment separately."
+      },
+      {
+        "label": "Batched",
+        "body": "The claim's invoice entered a batch; follow payment separately."
+      },
+      {
+        "label": "Settled",
+        "body": "A payment settlement was recorded for the claim."
+      },
+      {
+        "label": "Cancelled",
+        "body": "The claim was cancelled and cannot be invoiced."
+      },
+      {
+        "label": "Closed unpaid",
+        "body": "The claim closed without payment; its decision history remains available."
+      }
+    ]
+  },
+  "claimNew": {
+    "title": "New claim",
+    "purpose": "Choose a case eligible for a claim, then enter quantities and requested amounts for its listed services. This page creates a draft; submission is a separate step on the claim page.",
+    "sections": [
+      {
+        "label": "Case to bill",
+        "body": "Select a case. Use Load more cases for older eligible records. This financial form does not show clinical details."
+      },
+      {
+        "label": "Services and amounts",
+        "body": "Services from the selected case are already listed. Enter a quantity and requested amount for each; services cannot be added or removed here."
+      },
+      {
+        "label": "Service date",
+        "body": "The date comes from the selected case and cannot be changed here."
+      }
+    ],
+    "actions": [
+      {
+        "label": "Load more cases",
+        "body": "Loads older eligible cases without changing the case you selected."
+      },
+      {
+        "label": "Create the draft",
+        "body": "Once fields are valid, saves the draft and opens its detail page. Use Submit there as a separate step to send it for review."
+      },
+      {
+        "label": "Retry",
+        "body": "Retry a failed case or service read. If the outcome of draft creation is uncertain, use Retry on the same form."
+      },
+      {
+        "label": "Edit details",
+        "body": "After a definite refusal, reloads the source information and unlocks the fields."
+      }
+    ]
+  },
+  "claim": {
+    "title": "Claim",
+    "purpose": "View the claim's lines, decisions, and invoice readiness when available. Edit, submit, and cancel controls appear only for authorized users; the financial view omits clinical details.",
+    "sections": [
+      {
+        "label": "Why it needs review",
+        "body": "Exceptions requiring review and the affected lines. These are not decisions yet."
+      },
+      {
+        "label": "Lines",
+        "body": "Compare requested amounts with approved, payer, and member amounts once decided. Visible information depends on your access."
+      },
+      {
+        "label": "Correction version",
+        "body": "After a return, the previous version remains readable and changes go into the new draft. Check the return reason."
+      },
+      {
+        "label": "Invoice readiness",
+        "body": "For approved claims, shows eligibility and any blockers. Ready means an invoice can be prepared; it does not mean one was created or paid."
+      },
+      {
+        "label": "Versions",
+        "body": "Shows submission and return history when multiple versions exist."
+      }
+    ],
+    "actions": [
+      {
+        "label": "Submit",
+        "body": "Sends a draft or corrected version for review. Saving and submitting are separate steps; follow the status on this page."
+      },
+      {
+        "label": "Save lines",
+        "body": "If authorized, saves line changes in a draft or returned version without submitting the claim."
+      },
+      {
+        "label": "Refresh readiness",
+        "body": "Checks current invoice eligibility for an approved claim. It does not create an invoice."
+      },
+      {
+        "label": "Earnings and billing",
+        "body": "Opens earnings to check whether the claim can be included in an invoice."
+      },
+      {
+        "label": "Cancel",
+        "body": "If authorized, cancels an eligible claim with a reason code. A cancelled claim cannot be invoiced."
+      },
+      {
+        "label": "Retry",
+        "body": "Retries a failed claim or readiness read; this does not submit the claim."
+      }
+    ],
+    "statuses": [
+      {
+        "label": "Draft",
+        "body": "Saved but not submitted. Only authorized users can edit or submit it."
+      },
+      {
+        "label": "Submitted",
+        "body": "The claim was submitted; follow its current status on the detail page."
+      },
+      {
+        "label": "Auto-adjudicated",
+        "body": "The lines passed automatic review. This alone creates neither an invoice nor a payment."
+      },
+      {
+        "label": "Medical review",
+        "body": "Awaiting a medical decision."
+      },
+      {
+        "label": "Financial review",
+        "body": "Awaiting a financial decision."
+      },
+      {
+        "label": "Returned",
+        "body": "Open the return reason. If authorized, complete the correction version and submit it again."
+      },
+      {
+        "label": "Partially approved",
+        "body": "Some lines were partly approved or rejected. Check the invoice-eligible amount in the details."
+      },
+      {
+        "label": "Approved",
+        "body": "A decision was made. Check invoice readiness in the details; an invoice or payment has not necessarily been created."
+      },
+      {
+        "label": "Rejected",
+        "body": "Open the details for the reason. This claim cannot be invoiced."
+      },
+      {
+        "label": "Invoiced",
+        "body": "The claim is linked to an invoice. Follow payment separately."
+      },
+      {
+        "label": "Batched",
+        "body": "The claim's invoice entered a batch; follow payment separately."
+      },
+      {
+        "label": "Settled",
+        "body": "A payment settlement was recorded for the claim."
+      },
+      {
+        "label": "Cancelled",
+        "body": "The claim was cancelled and cannot be invoiced."
+      },
+      {
+        "label": "Closed unpaid",
+        "body": "The claim closed without payment; its decision history remains available."
+      }
+    ]
+  }
+}

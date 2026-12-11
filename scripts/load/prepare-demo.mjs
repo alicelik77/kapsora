@@ -4,6 +4,11 @@ import { execFileSync } from 'node:child_process';
 import { validateFixture } from '../../tests/load/model.mjs';
 
 const baseUrl = (process.env.KAPSORA_LOAD_BASE_URL ?? 'http://127.0.0.1:8090').replace(/\/$/, '');
+// Eligibility discovery stores an evaluation, so this preparer is only for an
+// operator-designated disposable database, even though it makes no bookings.
+if (process.env.KAPSORA_LOAD_DISPOSABLE !== '1') {
+  throw new Error('Demo preparation requires KAPSORA_LOAD_DISPOSABLE=1 for a disposable database.');
+}
 const target = new URL(baseUrl);
 if (
   target.username ||
@@ -113,8 +118,8 @@ try {
     synthetic: true,
     baseUrl,
     environment: {
-      name: 'local-demo',
-      kind: 'local',
+      name: 'local-disposable-demo',
+      kind: 'disposable',
       revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     },
     dataset: { source: 'cmd/seed demo', capacityVerified: false },

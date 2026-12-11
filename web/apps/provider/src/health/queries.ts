@@ -1,6 +1,8 @@
 import type {
   CodeValue,
+  AccessContext,
   CreateEncounter,
+  EndEncounter,
   CreateHealthCase,
   CreateInpatientStay,
   CreateMedicalReport,
@@ -12,8 +14,8 @@ import type {
   PutStaySegments,
 } from '@kapsora/api-client';
 import { etagOf } from '@kapsora/api-client';
-import { useTenantId } from '@kapsora/auth';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { usePermission, useTenantId } from '@kapsora/auth';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useOps } from '../services';
 
@@ -26,13 +28,52 @@ import { useOps } from '../services';
 
 const ICD10 = 'ICD10';
 
-export function useCases(status: string) {
+export function useReportDetailSchemas(reportType: string, reportSubtype: string) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
-    queryKey: ['provider', tenantId, 'cases', status],
+    queryKey: ['provider', tenantId, 'report-detail-schemas', reportType, reportSubtype],
     queryFn: () =>
-      ops.health.listCases(tenantId, status ? { status: status as 'OPEN' | 'CLOSED' } : {}),
+      ops.reportDetailSchemas.list(tenantId, {
+        reportType,
+        ...(reportSubtype ? { reportSubtype } : {}),
+      }),
+    enabled: reportType !== '',
+    retry: false,
+  });
+}
+
+export function useCases(status: string) {
+  const ops = useOps();
+  const tenantId = useTenantId();
+  return useInfiniteQuery({
+    queryKey: ['provider', tenantId, 'cases', status],
+    initialPageParam: '' as string,
+    retry: false,
+    queryFn: ({ pageParam }) =>
+      ops.health.listCases(tenantId, {
+        limit: 50,
+        ...(status ? { status: status as 'OPEN' | 'CLOSED' } : {}),
+        ...(pageParam ? { cursor: pageParam } : {}),
+      }),
+    getNextPageParam: (last) => last.nextCursor || undefined,
+  });
+}
+
+/**
+ * One person's open cases with this provider, one page, for a request's next step: the
+ * request carries no case reference, so this is how its page learns a case is already open.
+ * A single read; a person with more open cases than one page holds is not looked for further.
+ */
+export function useOpenCasesOfPerson(personId: string | undefined, enabled: boolean) {
+  const ops = useOps();
+  const tenantId = useTenantId();
+  return useQuery({
+    queryKey: ['provider', tenantId, 'cases', 'person', personId ?? '', 'OPEN'],
+    queryFn: () =>
+      ops.health.listCases(tenantId, { personId: personId!, status: 'OPEN', limit: 50 }),
+    enabled: enabled && Boolean(personId),
+    retry: false,
   });
 }
 
@@ -86,6 +127,17 @@ export function useCreateEncounter(caseId: string) {
   const invalidate = useInvalidateCase();
   return useMutation({
     mutationFn: (body: CreateEncounter) => ops.health.createEncounter(tenantId, caseId, body),
+    onSuccess: () => invalidate(caseId),
+  });
+}
+
+export function useEndEncounter(caseId: string, encounterId: string) {
+  const ops = useOps();
+  const tenantId = useTenantId();
+  const invalidate = useInvalidateCase();
+  return useMutation({
+    mutationFn: (input: { etag: string; key: string; body: EndEncounter }) =>
+      ops.health.endEncounter(tenantId, encounterId, input.etag, input.body, input.key),
     onSuccess: () => invalidate(caseId),
   });
 }
@@ -158,12 +210,13 @@ export function useReportsOfCase(caseId: string) {
   });
 }
 
-export function useReport(reportId: string) {
+export function useReport(reportId: string, access?: AccessContext) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
-    queryKey: ['provider', tenantId, 'report', reportId],
-    queryFn: () => ops.reports.get(tenantId, reportId),
+    queryKey: ['provider', tenantId, 'report', reportId, access],
+    queryFn: () => ops.reports.get(tenantId, reportId, access),
+    retry: false,
   });
 }
 
@@ -242,21 +295,26 @@ export function useStaysOfCase(caseId: string) {
   });
 }
 
-export function useStay(stayId: string) {
+export function useStay(stayId: string, access?: AccessContext) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
-    queryKey: ['provider', tenantId, 'stay', stayId],
-    queryFn: () => ops.stays.get(tenantId, stayId),
+    queryKey: access
+      ? ['provider', tenantId, 'stay', stayId, access]
+      : ['provider', tenantId, 'stay', stayId],
+    queryFn: () => ops.stays.get(tenantId, stayId, access),
+    retry: false,
   });
 }
 
-export function useReconciliation(stayId: string, discharged: boolean) {
+export function useReconciliation(stayId: string, discharged: boolean, access?: AccessContext) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
-    queryKey: ['provider', tenantId, 'stay', stayId, 'reconciliation'],
-    queryFn: () => ops.stays.reconciliation(tenantId, stayId),
+    queryKey: access
+      ? ['provider', tenantId, 'stay', stayId, 'reconciliation', access]
+      : ['provider', tenantId, 'stay', stayId, 'reconciliation'],
+    queryFn: () => ops.stays.reconciliation(tenantId, stayId, access),
     enabled: discharged,
   });
 }
@@ -283,7 +341,7 @@ export function useAdmit() {
   });
 }
 
-export function useStayCommands(stayId: string) {
+export function useStayCommands(stayId: string, access?: AccessContext) {
   const ops = useOps();
   const tenantId = useTenantId();
   const invalidate = useInvalidateStays();
@@ -291,24 +349,45 @@ export function useStayCommands(stayId: string) {
   return {
     extend: useMutation({
       mutationFn: (input: { rowVersion: number; body: ExtendInpatientStay }) =>
-        ops.stays.extend(tenantId, stayId, etagOf(input.rowVersion), input.body),
+        ops.stays.extend(tenantId, stayId, etagOf(input.rowVersion), input.body, undefined, access),
       onSuccess: done,
     }),
     putSegments: useMutation({
       mutationFn: (input: { rowVersion: number; body: PutStaySegments }) =>
-        ops.stays.putSegments(tenantId, stayId, etagOf(input.rowVersion), input.body),
+        ops.stays.putSegments(
+          tenantId,
+          stayId,
+          etagOf(input.rowVersion),
+          input.body,
+          undefined,
+          access,
+        ),
       onSuccess: done,
     }),
     discharge: useMutation({
       mutationFn: (input: { rowVersion: number; body: DischargeInpatientStay }) =>
-        ops.stays.discharge(tenantId, stayId, etagOf(input.rowVersion), input.body),
+        ops.stays.discharge(
+          tenantId,
+          stayId,
+          etagOf(input.rowVersion),
+          input.body,
+          undefined,
+          access,
+        ),
       onSuccess: done,
     }),
     cancel: useMutation({
       mutationFn: (input: { rowVersion: number; reasonCode: string }) =>
-        ops.stays.cancel(tenantId, stayId, etagOf(input.rowVersion), {
-          reasonCode: input.reasonCode,
-        }),
+        ops.stays.cancel(
+          tenantId,
+          stayId,
+          etagOf(input.rowVersion),
+          {
+            reasonCode: input.reasonCode,
+          },
+          undefined,
+          access,
+        ),
       onSuccess: done,
     }),
   };
@@ -318,13 +397,15 @@ export function useStayCommands(stayId: string) {
 export function usePersonName(personId: string | null | undefined): string | null | undefined {
   const ops = useOps();
   const tenantId = useTenantId();
+  const canRead = usePermission('member.read');
   const q = useQuery({
     queryKey: ['provider', tenantId, 'person-name', personId ?? ''],
     queryFn: () => ops.people.get(tenantId, personId!),
-    enabled: Boolean(personId),
+    enabled: canRead && Boolean(personId),
     staleTime: 5 * 60_000,
     retry: false,
   });
+  if (!canRead) return null;
   if (q.isPending && q.fetchStatus !== 'idle') return undefined;
   return q.data?.data.displayName ?? null;
 }

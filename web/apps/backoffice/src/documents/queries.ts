@@ -1,5 +1,9 @@
-import type { DocumentClassification, DocumentListQuery } from '@kapsora/api-client';
-import { useTenantId } from '@kapsora/auth';
+import type {
+  DocumentAccessOptions,
+  DocumentClassification,
+  DocumentListQuery,
+} from '@kapsora/api-client';
+import { useSessionStore, useTenantId } from '@kapsora/auth';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useOps } from '../api';
@@ -12,10 +16,19 @@ export const documentKeys = {
 };
 
 /** Documents linked to one record. A scan in progress keeps the list refreshing. */
-export function useLinkedDocuments(aggregateType: string, aggregateId: string) {
+export function useLinkedDocuments(
+  aggregateType: string,
+  aggregateId: string,
+  access?: DocumentAccessOptions,
+) {
   const ops = useOps();
   const tenantId = useTenantId();
-  const query: DocumentListQuery = { aggregateType, aggregateId, limit: 100 };
+  const query: DocumentListQuery = {
+    aggregateType,
+    aggregateId,
+    limit: 100,
+    ...(access ? { access } : {}),
+  };
   return useQuery({
     queryKey: documentKeys.list(tenantId, query),
     queryFn: () => ops.documents.list(tenantId, query),
@@ -51,6 +64,8 @@ export interface UploadInput {
   classification: DocumentClassification;
   aggregateType: string;
   aggregateId: string;
+  requiredPermission?: string;
+  ownerOrganizationId?: string;
 }
 
 /**
@@ -62,6 +77,7 @@ export interface UploadInput {
 export function useUploadDocument() {
   const ops = useOps();
   const tenantId = useTenantId();
+  const sessionStore = useSessionStore();
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (input: UploadInput) => {
@@ -70,12 +86,21 @@ export function useUploadDocument() {
         contentType: input.file.type || 'application/octet-stream',
         byteSize: input.file.size,
         classification: input.classification,
+        ...(input.ownerOrganizationId ? { ownerOrganizationId: input.ownerOrganizationId } : {}),
       });
       const target = reserved.upload;
       if (target) {
         const put = await fetch(target.url, {
           method: target.method,
-          headers: target.headers as Record<string, string>,
+          credentials: 'same-origin',
+          headers: target.url.startsWith('/api/v1/documents/')
+            ? {
+                ...target.headers,
+                'X-Tenant-ID': tenantId,
+                'X-Kapsora-App': 'backoffice',
+                'X-CSRF-Token': sessionStore.getState().csrfToken ?? '',
+              }
+            : (target.headers as Record<string, string>),
           body: input.file,
         });
         if (!put.ok) {
@@ -90,6 +115,7 @@ export function useUploadDocument() {
         aggregateType: input.aggregateType,
         aggregateId: input.aggregateId,
         documentTypeCode: input.documentTypeCode,
+        ...(input.requiredPermission ? { requiredPermission: input.requiredPermission } : {}),
       });
       return completed.data;
     },
@@ -98,10 +124,14 @@ export function useUploadDocument() {
 }
 
 /** Asked for only when somebody wants the file: every call is audited on the server. */
-export function useDownloadDocument() {
+export function useDownloadDocument(access?: DocumentAccessOptions) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useMutation({
-    mutationFn: (documentId: string) => ops.documents.download(tenantId, documentId),
+    mutationFn: (documentId: string) =>
+      ops.documents.download(tenantId, documentId, {
+        ...(access?.purposeCode ? { purposeCode: access.purposeCode } : {}),
+        ...(access?.reasonText ? { reasonText: access.reasonText } : {}),
+      }),
   });
 }

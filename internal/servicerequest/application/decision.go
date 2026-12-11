@@ -70,7 +70,7 @@ func (s *Service) Return(ctx context.Context, rc identity.RequestContext, id uui
 			ServiceRequestID: id, VersionNo: nextNo,
 			ReturnedAt: &now, ReturnedBy: actor,
 			ReturnReasonCode: &in.ReasonCode, ReturnReasonText: trimmedPtr(in.ReasonText),
-			ActorID: actor,
+			ActorID: actor, CreatedAt: &now,
 		})
 		if err != nil {
 			return err
@@ -97,7 +97,7 @@ func (s *Service) Return(ctx context.Context, rc identity.RequestContext, id uui
 		if err := s.notifyDecided(ctx, tx, rc, current, statusReturned); err != nil {
 			return err
 		}
-		out, err = s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		out, err = s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc, PermissionReview))
 		return err
 	})
 	return out, err
@@ -159,7 +159,7 @@ func (s *Service) Reject(ctx context.Context, rc identity.RequestContext, id uui
 		if err := s.publishDecided(ctx, tx, rc, current, domain.StatusRejected); err != nil {
 			return err
 		}
-		out, err = s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		out, err = s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc, PermissionReview))
 		return err
 	})
 	return out, err
@@ -233,7 +233,7 @@ func (s *Service) decide(ctx context.Context, rc identity.RequestContext, id uui
 		if err := s.publishDecided(ctx, tx, rc, current, status); err != nil {
 			return err
 		}
-		out, err = s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		out, err = s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc, PermissionReview))
 		return err
 	})
 	return out, err
@@ -255,38 +255,50 @@ func (s *Service) Cancel(ctx context.Context, rc identity.RequestContext, id uui
 		if err != nil {
 			return err
 		}
-		version, err := s.repo.GetVersionByNo(ctx, tx, rc.TenantID, id, current.CurrentVersionNo)
-		if err != nil {
-			return err
-		}
-		items, err := s.repo.ListItems(ctx, tx, rc.TenantID, version.ID)
-		if err != nil {
-			return err
-		}
-		decisions := make([]ItemDecisionRow, 0, len(items))
-		for _, item := range items {
-			decisions = append(decisions, ItemDecisionRow{
-				LineNo: item.LineNo, Status: domain.ItemCancelled,
-				DecisionReasonCode: &in.ReasonCode,
-			})
-		}
-		if err := s.repo.DecideItems(ctx, tx, rc.TenantID, version.ID, decisions); err != nil {
-			return err
-		}
-		if err := s.repo.MarkCancelled(ctx, tx, rc.TenantID, id, CancelRow{
-			CancelledAt: s.now().UTC(), ActorID: actorPtr(rc.Principal.ActorID),
-		}, in.ExpectedVersion); err != nil {
-			return err
-		}
-		if err := s.transition(ctx, tx, rc, id, current.Status, domain.StatusCancelled,
-			domain.CommandCancel, in.ReasonCode, trimmedPtr(in.ReasonText),
-			map[string]any{"version_no": current.CurrentVersionNo}); err != nil {
-			return err
-		}
-		out, err = s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		out, err = s.cancelLocked(ctx, tx, rc, current, in, scopeOf(rc, PermissionCancel))
 		return err
 	})
 	return out, err
+}
+
+// cancelLocked preserves the public cancellation's one mutation path for a source-bound
+// booking withdrawal. Its caller has already proved authority and locked the request.
+func (s *Service) cancelLocked(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	current RequestRecord, in ReasonInput, scope Scope,
+) (RequestView, error) {
+	id := current.ID
+	if current.RowVersion != in.ExpectedVersion {
+		return RequestView{}, ErrVersionMismatch
+	}
+	version, err := s.repo.GetVersionByNo(ctx, tx, rc.TenantID, id, current.CurrentVersionNo)
+	if err != nil {
+		return RequestView{}, err
+	}
+	items, err := s.repo.ListItems(ctx, tx, rc.TenantID, version.ID)
+	if err != nil {
+		return RequestView{}, err
+	}
+	decisions := make([]ItemDecisionRow, 0, len(items))
+	for _, item := range items {
+		decisions = append(decisions, ItemDecisionRow{
+			LineNo: item.LineNo, Status: domain.ItemCancelled,
+			DecisionReasonCode: &in.ReasonCode,
+		})
+	}
+	if err := s.repo.DecideItems(ctx, tx, rc.TenantID, version.ID, decisions); err != nil {
+		return RequestView{}, err
+	}
+	if err := s.repo.MarkCancelled(ctx, tx, rc.TenantID, id, CancelRow{
+		CancelledAt: s.now().UTC(), ActorID: actorPtr(rc.Principal.ActorID),
+	}, in.ExpectedVersion); err != nil {
+		return RequestView{}, err
+	}
+	if err := s.transition(ctx, tx, rc, id, current.Status, domain.StatusCancelled,
+		domain.CommandCancel, in.ReasonCode, trimmedPtr(in.ReasonText),
+		map[string]any{"version_no": current.CurrentVersionNo}); err != nil {
+		return RequestView{}, err
+	}
+	return s.reload(ctx, tx, rc.TenantID, id, scope)
 }
 
 // lockFor takes the request FOR UPDATE and refuses a command that does not apply where the
@@ -294,7 +306,11 @@ func (s *Service) Cancel(ctx context.Context, rc identity.RequestContext, id uui
 func (s *Service) lockFor(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 	id uuid.UUID, command string, expected int64,
 ) (RequestRecord, error) {
-	current, err := s.repo.LockRequest(ctx, tx, rc.TenantID, id, scopeOf(rc))
+	permission := PermissionReview
+	if command == domain.CommandCancel {
+		permission = PermissionCancel
+	}
+	current, err := s.repo.LockRequest(ctx, tx, rc.TenantID, id, scopeOf(rc, permission))
 	if err != nil {
 		return RequestRecord{}, err
 	}

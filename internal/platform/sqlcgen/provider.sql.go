@@ -40,14 +40,14 @@ func (q *Queries) CountProviderLocationsOutsideProvider(ctx context.Context, arg
 
 const createPractitioner = `-- name: CreatePractitioner :one
 INSERT INTO provider.practitioner (tenant_id, provider_profile_id, person_id, full_name, title,
-                                   branch_code, registration_authority, registration_number_cipher,
+                                   branch_code, diploma_number, registration_authority, registration_number_cipher,
                                    registration_number_hash, registration_number_masked,
                                    valid_from, valid_to)
 VALUES ($1, $2, $3,
-        $4, $5, $6,
-        $7, $8,
-        $9, $10,
-        $11, $12)
+        $4, $5, $6, $7,
+        $8, $9,
+        $10, $11,
+        $12, $13)
 RETURNING id
 `
 
@@ -58,6 +58,7 @@ type CreatePractitionerParams struct {
 	FullName                 string
 	Title                    *string
 	BranchCode               *string
+	DiplomaNumber            *string
 	RegistrationAuthority    string
 	RegistrationNumberCipher []byte
 	RegistrationNumberHash   []byte
@@ -76,6 +77,7 @@ func (q *Queries) CreatePractitioner(ctx context.Context, arg CreatePractitioner
 		arg.FullName,
 		arg.Title,
 		arg.BranchCode,
+		arg.DiplomaNumber,
 		arg.RegistrationAuthority,
 		arg.RegistrationNumberCipher,
 		arg.RegistrationNumberHash,
@@ -250,7 +252,7 @@ func (q *Queries) FindPractitionerByRegistrationHash(ctx context.Context, arg Fi
 }
 
 const getPractitioner = `-- name: GetPractitioner :one
-SELECT r.id, r.provider_profile_id, r.person_id, r.full_name, r.title, r.branch_code,
+SELECT r.id, r.provider_profile_id, r.person_id, r.full_name, r.title, r.branch_code, r.diploma_number,
        r.registration_authority, r.registration_number_masked, r.valid_from, r.valid_to,
        r.status, r.created_at, r.row_version
   FROM provider.practitioner r
@@ -274,6 +276,7 @@ type GetPractitionerRow struct {
 	FullName                 string
 	Title                    *string
 	BranchCode               *string
+	DiplomaNumber            *string
 	RegistrationAuthority    string
 	RegistrationNumberMasked string
 	ValidFrom                pgtype.Date
@@ -293,6 +296,7 @@ func (q *Queries) GetPractitioner(ctx context.Context, arg GetPractitionerParams
 		&i.FullName,
 		&i.Title,
 		&i.BranchCode,
+		&i.DiplomaNumber,
 		&i.RegistrationAuthority,
 		&i.RegistrationNumberMasked,
 		&i.ValidFrom,
@@ -401,7 +405,7 @@ func (q *Queries) GetProviderOrganization(ctx context.Context, arg GetProviderOr
 
 const getProviderProfile = `-- name: GetProviderProfile :one
 SELECT p.id, p.tenant_organization_id, p.provider_type, p.status, p.network_tier,
-       p.contracted_from, p.contracted_to, p.notes, p.created_at, p.row_version,
+       p.contracted_from, p.contracted_to, p.notes, p.require_practitioner_diploma_number, p.created_at, p.row_version,
        o.display_name AS organization_name
   FROM provider.provider_profile p
   JOIN directory.tenant_organization t
@@ -420,17 +424,18 @@ type GetProviderProfileParams struct {
 }
 
 type GetProviderProfileRow struct {
-	ID                   uuid.UUID
-	TenantOrganizationID uuid.UUID
-	ProviderType         string
-	Status               string
-	NetworkTier          *string
-	ContractedFrom       pgtype.Date
-	ContractedTo         pgtype.Date
-	Notes                *string
-	CreatedAt            time.Time
-	RowVersion           int64
-	OrganizationName     string
+	ID                               uuid.UUID
+	TenantOrganizationID             uuid.UUID
+	ProviderType                     string
+	Status                           string
+	NetworkTier                      *string
+	ContractedFrom                   pgtype.Date
+	ContractedTo                     pgtype.Date
+	Notes                            *string
+	RequirePractitionerDiplomaNumber bool
+	CreatedAt                        time.Time
+	RowVersion                       int64
+	OrganizationName                 string
 }
 
 func (q *Queries) GetProviderProfile(ctx context.Context, arg GetProviderProfileParams) (GetProviderProfileRow, error) {
@@ -445,6 +450,7 @@ func (q *Queries) GetProviderProfile(ctx context.Context, arg GetProviderProfile
 		&i.ContractedFrom,
 		&i.ContractedTo,
 		&i.Notes,
+		&i.RequirePractitionerDiplomaNumber,
 		&i.CreatedAt,
 		&i.RowVersion,
 		&i.OrganizationName,
@@ -507,7 +513,7 @@ func (q *Queries) ListPractitionerLocations(ctx context.Context, arg ListPractit
 }
 
 const listPractitioners = `-- name: ListPractitioners :many
-SELECT r.id, r.provider_profile_id, r.person_id, r.full_name, r.title, r.branch_code,
+SELECT r.id, r.provider_profile_id, r.person_id, r.full_name, r.title, r.branch_code, r.diploma_number,
        r.registration_authority, r.registration_number_masked, r.valid_from, r.valid_to,
        r.status, r.created_at, r.row_version
   FROM provider.practitioner r
@@ -544,6 +550,7 @@ type ListPractitionersRow struct {
 	FullName                 string
 	Title                    *string
 	BranchCode               *string
+	DiplomaNumber            *string
 	RegistrationAuthority    string
 	RegistrationNumberMasked string
 	ValidFrom                pgtype.Date
@@ -579,6 +586,7 @@ func (q *Queries) ListPractitioners(ctx context.Context, arg ListPractitionersPa
 			&i.FullName,
 			&i.Title,
 			&i.BranchCode,
+			&i.DiplomaNumber,
 			&i.RegistrationAuthority,
 			&i.RegistrationNumberMasked,
 			&i.ValidFrom,
@@ -758,7 +766,7 @@ func (q *Queries) ListProviderLocations(ctx context.Context, arg ListProviderLoc
 
 const listProviderProfiles = `-- name: ListProviderProfiles :many
 SELECT p.id, p.tenant_organization_id, p.provider_type, p.status, p.network_tier,
-       p.contracted_from, p.contracted_to, p.notes, p.created_at, p.row_version,
+       p.contracted_from, p.contracted_to, p.notes, p.require_practitioner_diploma_number, p.created_at, p.row_version,
        o.display_name AS organization_name
   FROM provider.provider_profile p
   JOIN directory.tenant_organization t
@@ -792,17 +800,18 @@ type ListProviderProfilesParams struct {
 }
 
 type ListProviderProfilesRow struct {
-	ID                   uuid.UUID
-	TenantOrganizationID uuid.UUID
-	ProviderType         string
-	Status               string
-	NetworkTier          *string
-	ContractedFrom       pgtype.Date
-	ContractedTo         pgtype.Date
-	Notes                *string
-	CreatedAt            time.Time
-	RowVersion           int64
-	OrganizationName     string
+	ID                               uuid.UUID
+	TenantOrganizationID             uuid.UUID
+	ProviderType                     string
+	Status                           string
+	NetworkTier                      *string
+	ContractedFrom                   pgtype.Date
+	ContractedTo                     pgtype.Date
+	Notes                            *string
+	RequirePractitionerDiplomaNumber bool
+	CreatedAt                        time.Time
+	RowVersion                       int64
+	OrganizationName                 string
 }
 
 // Keyset pagination on (created_at DESC, id DESC); the caller asks for limit+1 rows to
@@ -835,6 +844,7 @@ func (q *Queries) ListProviderProfiles(ctx context.Context, arg ListProviderProf
 			&i.ContractedFrom,
 			&i.ContractedTo,
 			&i.Notes,
+			&i.RequirePractitionerDiplomaNumber,
 			&i.CreatedAt,
 			&i.RowVersion,
 			&i.OrganizationName,
@@ -1085,32 +1095,34 @@ UPDATE provider.practitioner
        full_name = $2,
        title = $3,
        branch_code = $4,
-       valid_from = $5,
-       valid_to = $6,
-       status = $7
- WHERE practitioner.tenant_id = $8
-   AND practitioner.id = $9
-   AND practitioner.row_version = $10
+       diploma_number = $5,
+       valid_from = $6,
+       valid_to = $7,
+       status = $8
+ WHERE practitioner.tenant_id = $9
+   AND practitioner.id = $10
+   AND practitioner.row_version = $11
    AND EXISTS (SELECT 1 FROM provider.provider_profile p
                 WHERE p.tenant_id = practitioner.tenant_id
                   AND p.id = practitioner.provider_profile_id
-                  AND ($11::uuid[] IS NULL
-                       OR p.tenant_organization_id = ANY($11::uuid[])))
+                  AND ($12::uuid[] IS NULL
+                       OR p.tenant_organization_id = ANY($12::uuid[])))
 RETURNING row_version
 `
 
 type UpdatePractitionerParams struct {
-	PersonID   uuid.NullUUID
-	FullName   string
-	Title      *string
-	BranchCode *string
-	ValidFrom  pgtype.Date
-	ValidTo    pgtype.Date
-	Status     string
-	TenantID   uuid.UUID
-	ID         uuid.UUID
-	RowVersion int64
-	ScopeIds   []uuid.UUID
+	PersonID      uuid.NullUUID
+	FullName      string
+	Title         *string
+	BranchCode    *string
+	DiplomaNumber *string
+	ValidFrom     pgtype.Date
+	ValidTo       pgtype.Date
+	Status        string
+	TenantID      uuid.UUID
+	ID            uuid.UUID
+	RowVersion    int64
+	ScopeIds      []uuid.UUID
 }
 
 // The registration columns are absent: a wrong number is ended and re-registered, never
@@ -1121,6 +1133,7 @@ func (q *Queries) UpdatePractitioner(ctx context.Context, arg UpdatePractitioner
 		arg.FullName,
 		arg.Title,
 		arg.BranchCode,
+		arg.DiplomaNumber,
 		arg.ValidFrom,
 		arg.ValidTo,
 		arg.Status,
@@ -1207,25 +1220,27 @@ UPDATE provider.provider_profile
        network_tier = $2,
        contracted_from = $3,
        contracted_to = $4,
-       notes = $5
- WHERE tenant_id = $6
-   AND id = $7
-   AND row_version = $8
-   AND ($9::uuid[] IS NULL
-        OR tenant_organization_id = ANY($9::uuid[]))
+       notes = $5,
+       require_practitioner_diploma_number = $6
+ WHERE tenant_id = $7
+   AND id = $8
+   AND row_version = $9
+   AND ($10::uuid[] IS NULL
+        OR tenant_organization_id = ANY($10::uuid[]))
 RETURNING row_version
 `
 
 type UpdateProviderProfileParams struct {
-	ProviderType   string
-	NetworkTier    *string
-	ContractedFrom pgtype.Date
-	ContractedTo   pgtype.Date
-	Notes          *string
-	TenantID       uuid.UUID
-	ID             uuid.UUID
-	RowVersion     int64
-	ScopeIds       []uuid.UUID
+	ProviderType                     string
+	NetworkTier                      *string
+	ContractedFrom                   pgtype.Date
+	ContractedTo                     pgtype.Date
+	Notes                            *string
+	RequirePractitionerDiplomaNumber bool
+	TenantID                         uuid.UUID
+	ID                               uuid.UUID
+	RowVersion                       int64
+	ScopeIds                         []uuid.UUID
 }
 
 // platform.tg_touch_row bumps row_version and updated_at, so this statement never assigns
@@ -1237,6 +1252,7 @@ func (q *Queries) UpdateProviderProfile(ctx context.Context, arg UpdateProviderP
 		arg.ContractedFrom,
 		arg.ContractedTo,
 		arg.Notes,
+		arg.RequirePractitionerDiplomaNumber,
 		arg.TenantID,
 		arg.ID,
 		arg.RowVersion,

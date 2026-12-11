@@ -63,19 +63,15 @@ type sessionResponse struct {
 
 // Login authenticates a user name and password and starts a session.
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
-	var in loginRequest
-	if !decodeJSON(w, r, &in) {
+	in, ok := h.decodeLoginRequest(w, r)
+	if !ok {
 		return
-	}
-	// An existing session is replaced, not reused: logging in again must never widen an
-	// old session's lifetime or keep its step-up window.
-	if old := h.cookies.read(r); old != "" {
-		_ = h.svc.Logout(r.Context(), old)
 	}
 
 	result, err := h.svc.Login(r.Context(), application.LoginInput{
-		Username: in.Username,
-		Password: in.Password,
+		Username:          in.Username,
+		Password:          in.Password,
+		PreviousSessionID: h.cookies.read(r),
 		Meta: application.SessionMeta{
 			UserAgentHash: userAgentHash(r),
 			SourceIP:      clientAddr(r),

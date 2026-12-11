@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -43,7 +44,8 @@ func (s *Service) ExpireExports(ctx context.Context, now time.Time) (ExpiryRepor
 		report.Held += tenantReport.Held
 		if err != nil {
 			s.logger.Error("report: export expiry failed for a tenant",
-				"tenant_id", tenantID, "error", err)
+				"operation", "report.export.expire", "tenant_id", tenantID,
+				"error_type", fmt.Sprintf("%T", err))
 		}
 	}
 	return report, nil

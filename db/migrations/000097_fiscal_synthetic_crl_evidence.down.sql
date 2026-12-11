@@ -1,0 +1,3 @@
+DROP TABLE fiscal.revocation_evidence;
+ALTER TABLE fiscal.signature_evidence DROP CONSTRAINT uq_fiscal_signature_evidence_tenant_id;
+ALTER TABLE fiscal.signature_evidence DROP CONSTRAINT uq_fiscal_signature_evidence_bound;

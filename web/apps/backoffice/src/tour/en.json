@@ -1,0 +1,82 @@
+{
+  "peopleOpen": {
+    "title": "Open people",
+    "body": "Click People on the home page.",
+    "missing": "Open the home page and use the People link."
+  },
+  "personSearch": {
+    "title": "Enter a name",
+    "body": "Type the name of the person you want to find.",
+    "missing": "Wait for the search field to load."
+  },
+  "personSubmit": {
+    "title": "Run the search",
+    "body": "Click Search to update the list.",
+    "missing": "Check the search form."
+  },
+  "personResult": {
+    "title": "Open a record",
+    "body": "Click the correct person's name in the results.",
+    "missing": "No person appears for this search. Clear it and try another name, or restart the tour later."
+  },
+  "personSummary": {
+    "title": "Verify the person",
+    "body": "Check the name, masked identifier, and status, then continue.",
+    "missing": "Wait for the person record to load."
+  },
+  "entitlementTab": {
+    "title": "Open entitlements",
+    "body": "Click the Entitlements tab.",
+    "missing": "Your role may not allow you to view entitlements."
+  },
+  "entitlementPanel": {
+    "title": "Review entitlements",
+    "body": "Check available and reserved amounts. An empty list means this person has no displayed entitlements.",
+    "missing": "Wait for the entitlements panel to load."
+  },
+  "billingOpen": {
+    "title": "Open batches",
+    "body": "Click Billing on the home page.",
+    "missing": "Open the home page and use the Billing link."
+  },
+  "batchResult": {
+    "title": "Open a reviewable batch",
+    "body": "Click the reference of a submitted or under-review batch.",
+    "missing": "No reviewable batch is visible. Clear the status filter or restart the tour later."
+  },
+  "invoiceDecide": {
+    "title": "Review an invoice",
+    "body": "Click Decide on an invoice awaiting a decision.",
+    "missing": "This batch has no pending invoice or is closed. Open another batch."
+  },
+  "invoiceDecision": {
+    "title": "Choose your decision",
+    "body": "Review the invoice and select a decision. A cut requires an approved amount and reason; return or reject requires a reason.",
+    "missing": "Wait for the invoice decision form to open."
+  },
+  "invoiceSave": {
+    "title": "Save the decision",
+    "body": "Complete the required fields and click Save. Continue after the server confirms the record.",
+    "missing": "Check the decision and required reason fields; correct any server error in the form."
+  },
+  "batchTotals": {
+    "title": "Check the totals",
+    "body": "Compare submitted, approved, and cut totals.",
+    "missing": "Wait for totals to load."
+  },
+  "batchFinalize": {
+    "title": "Review batch finalization",
+    "body": "When no invoices remain pending, the Decide Batch button appears here. Check totals and the four-eyes rule, then click it when appropriate.",
+    "missing": "The batch may be closed or you may lack review permission. Check its current status."
+  },
+  "profileOpen": {
+    "title": "Open your profile",
+    "body": "Click Profile and permissions on the home page.",
+    "missing": "Open the home page."
+  },
+  "profilePermissions": {
+    "title": "Check permissions",
+    "body": "Review your active organization and permissions, then finish the tour.",
+    "missing": "Wait for profile information to load."
+  }
+}

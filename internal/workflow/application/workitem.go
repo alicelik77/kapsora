@@ -82,7 +82,7 @@ func (s *Service) GetItem(ctx context.Context, rc identity.RequestContext, id uu
 	var record ItemRecord
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		record, err = s.repo.GetItem(ctx, tx, rc.TenantID, id, scope)
+		record, err = s.getItemScoped(ctx, tx, rc, id, scope)
 		return err
 	})
 	if err != nil {
@@ -104,13 +104,58 @@ func (s *Service) ListItems(ctx context.Context, rc identity.RequestContext,
 		AggregateType: filter.AggregateType, AggregateID: filter.AggregateID,
 		Overdue: filter.Overdue, AsOf: s.now(), After: after, PageSize: pageSize + 1,
 	}
+	if s.fiscalVisibility != nil && filter.Overdue != nil {
+		query.Overdue = nil
+	}
 	if filter.AssignedToMe {
 		query.AssigneeActorID = actorPtr(rc.Principal.ActorID)
 	}
 	var rows []ItemRecord
 	if err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err = s.repo.ListItems(ctx, tx, rc.TenantID, query)
-		return err
+		for len(rows) < pageSize+1 {
+			query.PageSize = 100
+			batch, listErr := s.repo.ListItems(ctx, tx, rc.TenantID, query)
+			if listErr != nil {
+				return listErr
+			}
+			if len(batch) == 0 {
+				break
+			}
+			for _, item := range batch {
+				active := item.Status == domain.StatusOpen || item.Status == domain.StatusClaimed || item.Status == domain.StatusEscalated
+				overdue := active && item.DueAt != nil && item.DueAt.Before(query.AsOf)
+				if item.AggregateType == fiscalAggregateType {
+					if s.fiscalVisibility == nil {
+						continue
+					}
+					visible, fiscalOverdue, gateErr := s.fiscalVisibility.VisibleFiscalResponseTx(ctx, tx, rc, item.AggregateID)
+					if gateErr != nil {
+						return gateErr
+					}
+					if !visible {
+						continue
+					}
+					overdue = active && fiscalOverdue
+					value := active && fiscalOverdue
+					item.SyntheticOverdue = &value
+					kind := "SYNTHETIC_MAILBOX"
+					item.ClockKind = &kind
+				}
+				if filter.Overdue != nil && overdue != *filter.Overdue {
+					continue
+				}
+				rows = append(rows, item)
+				if len(rows) == pageSize+1 {
+					break
+				}
+			}
+			if len(batch) < 100 {
+				break
+			}
+			position := itemCursor(batch[len(batch)-1])
+			query.After = &position
+		}
+		return nil
 	}); err != nil {
 		return ItemPage{}, err
 	}
@@ -143,7 +188,7 @@ func (s *Service) ClaimItem(ctx context.Context, rc identity.RequestContext,
 		// all. Its status is deliberately not consulted: a pre-read that decided
 		// claimability would be a second, weaker guard, and a race that slipped past it
 		// would be decided by whichever caller happened to read last.
-		if _, err := s.repo.GetItem(ctx, tx, rc.TenantID, id, scope); err != nil {
+		if _, err := s.getItemScoped(ctx, tx, rc, id, scope); err != nil {
 			return err
 		}
 		took, err := s.repo.ClaimItem(ctx, tx, rc.TenantID, id, rc.Principal.ActorID, scope, expected)
@@ -153,7 +198,7 @@ func (s *Service) ClaimItem(ctx context.Context, rc identity.RequestContext,
 		if !took {
 			return s.claimLost(ctx, tx, rc, id, scope)
 		}
-		claimed, err = s.repo.GetItem(ctx, tx, rc.TenantID, id, scope)
+		claimed, err = s.getItemScoped(ctx, tx, rc, id, scope)
 		if err != nil {
 			return err
 		}
@@ -188,7 +233,7 @@ func (s *Service) ClaimItem(ctx context.Context, rc identity.RequestContext,
 func (s *Service) claimLost(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 	id uuid.UUID, scope Scope,
 ) error {
-	latest, err := s.repo.GetItem(ctx, tx, rc.TenantID, id, scope)
+	latest, err := s.getItemScoped(ctx, tx, rc, id, scope)
 	if err != nil {
 		return err
 	}
@@ -224,7 +269,7 @@ func (s *Service) ReleaseItem(ctx context.Context, rc identity.RequestContext,
 	scope := scopeOf(rc)
 	var released ItemRecord
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		current, err := s.repo.GetItem(ctx, tx, rc.TenantID, id, scope)
+		current, err := s.getItemScoped(ctx, tx, rc, id, scope)
 		if err != nil {
 			return err
 		}
@@ -241,7 +286,7 @@ func (s *Service) ReleaseItem(ctx context.Context, rc identity.RequestContext,
 		if !done {
 			return ErrVersionMismatch
 		}
-		released, err = s.repo.GetItem(ctx, tx, rc.TenantID, id, scope)
+		released, err = s.getItemScoped(ctx, tx, rc, id, scope)
 		if err != nil {
 			return err
 		}
@@ -275,7 +320,7 @@ func (s *Service) ReassignItem(ctx context.Context, rc identity.RequestContext,
 	scope := scopeOf(rc)
 	var reassigned ItemRecord
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		current, err := s.repo.GetItem(ctx, tx, rc.TenantID, id, scope)
+		current, err := s.getItemScoped(ctx, tx, rc, id, scope)
 		if err != nil {
 			return err
 		}
@@ -290,7 +335,7 @@ func (s *Service) ReassignItem(ctx context.Context, rc identity.RequestContext,
 		if !done {
 			return ErrVersionMismatch
 		}
-		reassigned, err = s.repo.GetItem(ctx, tx, rc.TenantID, id, scope)
+		reassigned, err = s.getItemScoped(ctx, tx, rc, id, scope)
 		if err != nil {
 			return err
 		}
@@ -329,9 +374,16 @@ func (s *Service) CompleteItem(ctx context.Context, rc identity.RequestContext,
 	scope := scopeOf(rc)
 	var completed ItemRecord
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		current, err := s.repo.GetItem(ctx, tx, rc.TenantID, id, scope)
+		current, err := s.getItemScoped(ctx, tx, rc, id, scope)
 		if err != nil {
 			return err
+		}
+		// These tasks are closed only by their producing module's terminal decision.
+		// Reconciliation has a separate acknowledgement command with finance authority
+		// and mandatory investigation evidence.
+		switch current.AggregateType {
+		case "BATCH", "REIMBURSEMENT", "MEDICAL_REPORT", "RECONCILIATION_RUN", fiscalAggregateType:
+			return ErrTransitionInvalid
 		}
 		if _, ok := domain.Target(domain.CommandComplete, current.Status); !ok {
 			return ErrTransitionInvalid
@@ -347,7 +399,7 @@ func (s *Service) CompleteItem(ctx context.Context, rc identity.RequestContext,
 		if !done {
 			return ErrVersionMismatch
 		}
-		completed, err = s.repo.GetItem(ctx, tx, rc.TenantID, id, scope)
+		completed, err = s.getItemScoped(ctx, tx, rc, id, scope)
 		if err != nil {
 			return err
 		}

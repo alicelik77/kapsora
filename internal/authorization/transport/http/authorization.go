@@ -69,6 +69,7 @@ func (h *Handler) CreateAuthorization(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
+	h.recordAuthorizationReceipt(r, view, "authorization.create")
 	w.Header().Set("ETag", etag(view.Authorization.RowVersion))
 	writeJSON(w, http.StatusCreated, authorizationView(view))
 }
@@ -84,7 +85,7 @@ func (h *Handler) GetAuthorization(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.svc.Get(r.Context(), rc, id)
-	h.answerAuthorization(w, r, view, err, http.StatusOK)
+	h.answerAuthorization(w, r, view, err, http.StatusOK, "")
 }
 
 // ExtendAuthorization implements extendAuthorization.
@@ -112,7 +113,7 @@ func (h *Handler) ExtendAuthorization(w http.ResponseWriter, r *http.Request) {
 		in.ReasonCode = *body.ReasonCode
 	}
 	view, err := h.svc.Extend(r.Context(), rc, id, in)
-	h.answerAuthorization(w, r, view, err, http.StatusOK)
+	h.answerAuthorization(w, r, view, err, http.StatusOK, "authorization.extend")
 }
 
 // CancelAuthorization implements cancelAuthorization.
@@ -136,17 +137,20 @@ func (h *Handler) CancelAuthorization(w http.ResponseWriter, r *http.Request) {
 	view, err := h.svc.Cancel(r.Context(), rc, id, application.ReasonInput{
 		ReasonCode: body.ReasonCode, ReasonText: body.ReasonText, ExpectedVersion: expected,
 	})
-	h.answerAuthorization(w, r, view, err, http.StatusOK)
+	h.answerAuthorization(w, r, view, err, http.StatusOK, "authorization.cancel")
 }
 
 // answerAuthorization writes the authorization with its new ETag, or the problem the
 // command produced.
 func (h *Handler) answerAuthorization(w http.ResponseWriter, r *http.Request,
-	view application.AuthorizationView, err error, status int,
+	view application.AuthorizationView, err error, status int, command string,
 ) {
 	if err != nil {
 		h.writeError(w, r, err)
 		return
+	}
+	if command != "" {
+		h.recordAuthorizationReceipt(r, view, command)
 	}
 	w.Header().Set("ETag", etag(view.Authorization.RowVersion))
 	writeJSON(w, status, authorizationView(view))

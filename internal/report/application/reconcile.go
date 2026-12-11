@@ -25,7 +25,8 @@ import (
 //     something twice;
 //   - **each run is one transaction.** The run, its work item and the settlements it marked commit
 //     together or not at all, which is what makes "a difference produces exactly one work item"
-//     true rather than likely.
+//     true rather than likely. The item is the tenant-wide run's; a provider run and a repeat
+//     sweep of a day whose item is still open raise none.
 //
 // A tenant whose sweep fails does not stop the others: the error is logged with the tenant and the
 // sweep carries on, because one tenant's misconfigured work queue is not a reason nobody else's
@@ -49,7 +50,8 @@ func (s *Service) Reconcile(ctx context.Context, day time.Time) (ReconcileReport
 		report.WorkItems += tenantReport.WorkItems
 		if err != nil {
 			s.logger.Error("report: reconciliation failed for a tenant",
-				"tenant_id", tenantID, "period", period.Format(time.DateOnly), "error", err)
+				"operation", "report.reconcile", "tenant_id", tenantID,
+				"period", period.Format(time.DateOnly), "error_type", fmt.Sprintf("%T", err))
 		}
 	}
 	return report, nil
@@ -156,19 +158,34 @@ func (s *Service) runOne(ctx context.Context, tenantID uuid.UUID, provider *uuid
 		}
 		report.Runs++
 
-		// **Exactly one work item per differing run.** It is raised here, inside the run's own
-		// transaction, so it cannot exist without the run and the run cannot exist without it.
+		// **One work item per difference, not one per run.** A provider run repeats the part of
+		// the tenant-wide run that is its own, so the item is raised by the tenant-wide run and
+		// the provider runs stay the drill-down that answers "which provider is the reason". A
+		// second sweep of a day whose item is still open records its run and raises nothing:
+		// the open item is already that work. The item is raised inside the run's own
+		// transaction, so it cannot exist without the run.
 		if status == domain.RunDifferences {
 			report.Differing++
-			if err := s.workItems.Raise(ctx, tx, tenantID, RaiseWorkItem{
-				QueueCode:     domain.QueueReconciliationDifference,
-				AggregateType: domain.AggregateReconciliationRun,
-				AggregateID:   run.ID,
-				Title:         reconciliationWorkItemTitle(run),
-			}); err != nil {
-				return err
+			raise := scope == domain.ScopeTenantWide
+			if raise {
+				open, err := s.repo.OpenDifferenceItemExists(ctx, tx, tenantID, period, period,
+					currency)
+				if err != nil {
+					return err
+				}
+				raise = !open
 			}
-			report.WorkItems++
+			if raise {
+				if err := s.workItems.Raise(ctx, tx, tenantID, RaiseWorkItem{
+					QueueCode:     domain.QueueReconciliationDifference,
+					AggregateType: domain.AggregateReconciliationRun,
+					AggregateID:   run.ID,
+					Title:         reconciliationWorkItemTitle(run),
+				}); err != nil {
+					return err
+				}
+				report.WorkItems++
+			}
 		}
 
 		// **The run marks what it found settled.** A settlement is RECONCILED here and nowhere
@@ -196,10 +213,15 @@ func (s *Service) runOne(ctx context.Context, tenantID uuid.UUID, provider *uuid
 // reconciliationWorkItemTitle is what a person sees in the finance queue. It names the period, the
 // currency and how many settlements disagreed, because "reconciliation difference" on its own is a
 // title that tells whoever picks it up nothing they did not already know from the queue's name.
+// It is read by a person in Turkish, so the date is the Turkish day.month.year and the sentence
+// reads "Mutabakat farkı: 01.12.2026 – 1 kayıt (TRY)".
 func reconciliationWorkItemTitle(run ReconciliationRun) string {
-	return fmt.Sprintf("Mutabakat farkı: %s %s, %d kayıt",
-		run.PeriodFrom.Format(time.DateOnly), run.CurrencyCode, run.DifferenceCount)
+	return fmt.Sprintf("Mutabakat farkı: %s – %d kayıt (%s)",
+		run.PeriodFrom.Format(turkishDate), run.DifferenceCount, run.CurrencyCode)
 }
+
+// turkishDate is the layout a Turkish reader writes a day in.
+const turkishDate = "02.01.2006"
 
 // GetReconciliationRun reads one run. A run outside the caller's provider scope is not found
 // rather than refused: that it exists at all is somebody else's business.
@@ -209,7 +231,7 @@ func (s *Service) GetReconciliationRun(ctx context.Context, rc identity.RequestC
 	var out ReconciliationRun
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		out, err = s.repo.GetRun(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		out, err = s.repo.GetRun(ctx, tx, rc.TenantID, id, readScope(rc))
 		return err
 	})
 	if err != nil {
@@ -232,7 +254,7 @@ func (s *Service) ListReconciliationRuns(ctx context.Context, rc identity.Reques
 	if f.Status != "" && !domain.ValidRunStatus(f.Status) {
 		return RunPage{}, fieldError("status", "ENUM", "geçerli bir mutabakat durumu olmalı")
 	}
-	scope := scopeOf(rc)
+	scope := readScope(rc)
 	if f.ProviderOrganizationID != nil && !scope.Allows(*f.ProviderOrganizationID) {
 		return RunPage{}, ErrProviderScope
 	}

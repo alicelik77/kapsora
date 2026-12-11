@@ -69,6 +69,27 @@ describe('the demo account list', () => {
     expect(within(list).getAllByRole('heading', { level: 3 })).toHaveLength(1);
     expect(within(list).getByRole('heading', { level: 3 })).toHaveTextContent('Üye uygulaması');
   });
+
+  it('marks the selected account and describes the next step in password mode', async () => {
+    const onPick = vi.fn();
+    const { rerender } = render(
+      <DemoAccounts accounts={DEMO_ACCOUNTS} passwordRequired onPick={onPick} />,
+    );
+    const account = screen.getByRole('button', { name: /admin\.a/, pressed: false });
+    await userEvent.click(account);
+    expect(onPick).toHaveBeenCalledWith('admin.a');
+    rerender(
+      <DemoAccounts
+        accounts={DEMO_ACCOUNTS}
+        passwordRequired
+        selectedUsername="admin.a"
+        onPick={onPick}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /admin\.a/, pressed: true })).toBe(account);
+    expect(screen.getByText(/parolasını girin/)).toBeInTheDocument();
+  });
+
   it("puts the screen's own app first", () => {
     render(<DemoAccounts accounts={DEMO_ACCOUNTS} app="member" onPick={() => {}} />);
     const groups = within(screen.getByTestId('demo-accounts'))

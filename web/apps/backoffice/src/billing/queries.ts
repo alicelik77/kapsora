@@ -11,31 +11,41 @@ import type {
   ReviewBatchInvoice,
   SettlementListQuery,
 } from '@kapsora/api-client';
-import { useTenantId } from '@kapsora/auth';
+import { useSession, useTenantId } from '@kapsora/auth';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { useOps } from '../api';
+import { directoryContextKey, useOps } from '../api';
 
 /**
  * The payer's half of billing: the icmal it decides invoice by invoice, the settlement it
  * approves and pays, the member's reimbursement it decides. Every figure is the server's
  * string; the screens add nothing up.
  */
+function useActorId() {
+  return useSession((s) => s.session?.actorId ?? null);
+}
 
-export function useBatches(query: BatchListQuery) {
+function useReadContext() {
+  return useSession(directoryContextKey);
+}
+
+export function useBatches(query: BatchListQuery, enabled = true) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const context = useReadContext();
   return useQuery({
-    queryKey: ['billing', tenantId, 'batches', query],
+    queryKey: ['billing', tenantId, 'batches', context, query],
     queryFn: () => ops.billing.listBatches(tenantId, { limit: 100, ...query }),
+    enabled,
   });
 }
 
 export function useBatch(batchId: string) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const context = useReadContext();
   return useQuery({
-    queryKey: ['billing', tenantId, 'batch', batchId],
+    queryKey: ['billing', tenantId, 'batch', batchId, context],
     queryFn: () => ops.billing.getBatch(tenantId, batchId),
   });
 }
@@ -43,8 +53,9 @@ export function useBatch(batchId: string) {
 export function useBatchSummary(batchId: string) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const context = useReadContext();
   return useQuery({
-    queryKey: ['billing', tenantId, 'batch-summary', batchId],
+    queryKey: ['billing', tenantId, 'batch-summary', batchId, context],
     queryFn: () => ops.billing.getBatchSummary(tenantId, batchId),
   });
 }
@@ -82,20 +93,23 @@ export function useDecideBatch(batchId: string) {
   });
 }
 
-export function useSettlements(query: SettlementListQuery) {
+export function useSettlements(query: SettlementListQuery, enabled = true) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const context = useReadContext();
   return useQuery({
-    queryKey: ['billing', tenantId, 'settlements', query],
+    queryKey: ['billing', tenantId, 'settlements', context, query],
     queryFn: () => ops.billing.listSettlements(tenantId, { limit: 100, ...query }),
+    enabled,
   });
 }
 
 export function useSettlement(settlementId: string) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const actorId = useActorId();
   return useQuery({
-    queryKey: ['billing', tenantId, 'settlement', settlementId],
+    queryKey: ['billing', tenantId, 'settlement', settlementId, actorId],
     queryFn: () => ops.billing.getSettlement(tenantId, settlementId),
   });
 }
@@ -142,20 +156,23 @@ export function useCreatePaymentRecord(settlementId: string) {
   });
 }
 
-export function useReimbursements(query: ReimbursementListQuery) {
+export function useReimbursements(query: ReimbursementListQuery, enabled = true) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const context = useReadContext();
   return useQuery({
-    queryKey: ['billing', tenantId, 'reimbursements', query],
+    queryKey: ['billing', tenantId, 'reimbursements', context, query],
     queryFn: () => ops.billing.listReimbursements(tenantId, { limit: 100, ...query }),
+    enabled,
   });
 }
 
 export function useReimbursement(reimbursementId: string) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const actorId = useActorId();
   return useQuery({
-    queryKey: ['billing', tenantId, 'reimbursement', reimbursementId],
+    queryKey: ['billing', tenantId, 'reimbursement', reimbursementId, actorId],
     queryFn: () => ops.billing.getReimbursement(tenantId, reimbursementId),
   });
 }
@@ -196,20 +213,23 @@ export function useRecordReimbursementPayment(reimbursementId: string) {
 
 // --- WP-I7-05: reconciliation, the dashboard, exports ----------------------------------
 
-export function useReconciliationRuns(query: ReconciliationRunListQuery) {
+export function useReconciliationRuns(query: ReconciliationRunListQuery, enabled = true) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const context = useReadContext();
   return useQuery({
-    queryKey: ['billing', tenantId, 'reconciliation-runs', query],
+    queryKey: ['billing', tenantId, 'reconciliation-runs', context, query],
     queryFn: () => ops.report.listRuns(tenantId, { limit: 100, ...query }),
+    enabled,
   });
 }
 
 export function useReconciliationRun(runId: string) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const context = useReadContext();
   return useQuery({
-    queryKey: ['billing', tenantId, 'reconciliation-run', runId],
+    queryKey: ['billing', tenantId, 'reconciliation-run', runId, context],
     queryFn: () => ops.report.getRun(tenantId, runId),
   });
 }
@@ -230,8 +250,9 @@ const EXPORT_POLL_MS = 4_000;
 export function useExports(query: ExportListQuery) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const context = useReadContext();
   return useQuery({
-    queryKey: ['billing', tenantId, 'exports', query],
+    queryKey: ['billing', tenantId, 'exports', context, query],
     // A pending export is looked at one by one: the list is a snapshot, and the row the
     // worker is rendering answers its own state.
     queryFn: async () => {
@@ -284,8 +305,9 @@ export function useDownloadExport() {
 export function useInvoice(invoiceId: string) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const context = useReadContext();
   return useQuery({
-    queryKey: ['billing', tenantId, 'invoice', invoiceId],
+    queryKey: ['billing', tenantId, 'invoice', invoiceId, context],
     queryFn: () => ops.billing.getInvoice(tenantId, invoiceId),
   });
 }

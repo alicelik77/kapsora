@@ -12,6 +12,12 @@ SELECT code, display_name, status
   FROM benefit.program_type
  WHERE tenant_id = $1 AND code = $2;
 
+-- name: ListActiveProgramTypes :many
+SELECT code, display_name, status
+  FROM benefit.program_type
+ WHERE tenant_id = $1 AND status = 'ACTIVE'
+ ORDER BY display_name, code;
+
 -- name: GetBenefitOrganization :one
 SELECT t.id, t.relationship_role, t.status, o.display_name
   FROM directory.tenant_organization t

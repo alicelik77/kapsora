@@ -17,10 +17,14 @@ test('the reviewer takes a cut, closes the icmal, and reads the settlements', as
   await page.goto('/billing/batches');
   await login(page, 'financial.reviewer');
   await expect(page.getByRole('heading', { name: 'İcmal incelemesi' })).toBeVisible();
-  await page.getByLabel('Durum').selectOption('UNDER_REVIEW');
+  await page.getByRole('combobox', { name: 'Durum', exact: true }).selectOption('UNDER_REVIEW');
   const table = page.getByTestId('batch-table');
   await expect(table.getByTestId('batch-row').first()).toContainText('İncelemede');
-  await table.getByTestId('batch-row').first().getByRole('link').click();
+  await table
+    .getByTestId('batch-row')
+    .first()
+    .getByRole('link', { name: 'İncele', exact: true })
+    .click();
   await expect(page).toHaveURL(/\/billing\/batches\/[0-9a-f-]+$/);
   await expect(page.getByTestId('pending-count')).toContainText('1 fatura karar bekliyor');
   await expect(page.getByTestId('decide-batch')).toHaveCount(0);

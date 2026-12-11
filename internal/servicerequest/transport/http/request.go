@@ -32,6 +32,9 @@ func (h *Handler) ListServiceRequests(w http.ResponseWriter, r *http.Request) {
 		ServiceDateTo:          queryDate(r, "serviceDateTo", &fields),
 		CreatedFrom:            queryTimestamp(r, "createdFrom", &fields),
 		CreatedTo:              queryTimestamp(r, "createdTo", &fields),
+		CreatedDateFrom:        queryDate(r, "createdDateFrom", &fields),
+		CreatedDateTo:          queryDate(r, "createdDateTo", &fields),
+		CreatorID:              queryUUID(r, "creatorId", &fields),
 	}
 	if len(fields) > 0 {
 		writeValidation(w, r, fields)
@@ -77,6 +80,7 @@ func (h *Handler) CreateServiceRequest(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
+	recordRequestReceipt(r, view, "service_request.create")
 	w.Header().Set("ETag", etag(view.Request.RowVersion))
 	w.Header().Set("Location", "/api/v1/service-requests/"+view.Request.ID.String())
 	writeJSON(w, http.StatusCreated, requestView(view))
@@ -273,6 +277,7 @@ func itemViews(items []application.ItemRecord) []kapsorav1.ServiceRequestItem {
 			Status:           kapsorav1.ServiceRequestItemStatus(item.Status),
 			ApprovedQuantity: item.ApprovedQuantity, ApprovedAmount: item.ApprovedAmount,
 			DecisionReasonCode: item.DecisionReasonCode,
+			ServiceCode:        item.ServiceCode, ServiceName: item.ServiceName,
 		})
 	}
 	return out

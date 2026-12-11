@@ -222,7 +222,7 @@ export function ContractVersionPage() {
         }
         actions={
           <>
-            <Badge tone={statusTone(row.status)}>
+            <Badge tone={statusTone(row.status)} data-tour="contract-version-status">
               {t(`contracts.versions.statuses.${row.status}`)}
             </Badge>
             {isDraft && canManage ? (
@@ -231,7 +231,11 @@ export function ContractVersionPage() {
               </Button>
             ) : null}
             {isUnderReview && canPublish && !submittedByMe ? (
-              <Button onClick={() => setConfirming('publish')} disabled={busy}>
+              <Button
+                onClick={() => setConfirming('publish')}
+                disabled={busy}
+                data-tour="contract-publish-open"
+              >
                 {t('contracts.versions.publish')}
               </Button>
             ) : null}
@@ -302,11 +306,13 @@ export function ContractVersionPage() {
           </Card>
         ) : null}
 
-        <LodgingTermsEditor
-          contractVersionId={contractVersionId}
-          versionEtag={version.data.etag}
-          editable={isDraft && canManage}
-        />
+        {contract.data?.data.domainCode === 'ACCOMMODATION' ? (
+          <LodgingTermsEditor
+            contractVersionId={contractVersionId}
+            versionEtag={version.data.etag}
+            editable={isDraft && canManage}
+          />
+        ) : null}
 
         <Card>
           <div className="flex flex-wrap items-end justify-between gap-3">
@@ -355,6 +361,9 @@ export function ContractVersionPage() {
                   definitions.data?.find((d) => d.value === item.serviceDefinitionId)?.label ??
                   categories.data?.find((c) => c.value === item.serviceCategoryId)?.label ??
                   packageOptions.find((p) => p.value === item.packageDefinitionId)?.label ??
+                  item.serviceDefinitionCode ??
+                  item.serviceCategoryCode ??
+                  item.packageDefinitionCode ??
                   t('common.none')
                 }
               />
@@ -381,13 +390,19 @@ export function ContractVersionPage() {
       >
         <div className="grid gap-4">
           <FormField label={t('contracts.versions.fields.reviewComment')}>
-            <Textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={3} />
+            <Textarea
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              rows={3}
+              data-tour="contract-review-comment"
+            />
           </FormField>
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setConfirming(null)}>
               {t('common.cancel')}
             </Button>
             <Button
+              data-tour={confirming === 'publish' ? 'contract-publish-confirm' : undefined}
               loading={busy}
               onClick={() => {
                 if (confirming === 'publish') void publish();

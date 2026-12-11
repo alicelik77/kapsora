@@ -61,14 +61,25 @@ func (s *Service) ListVersions(ctx context.Context, rc identity.RequestContext, 
 
 // visibleTo decides whether a caller may see a version at all. A published or retired
 // version is the agreement itself and anyone who may read contracts may read it. A draft
-// or a version under review is an unagreed negotiation, and a read-only caller has no
-// business knowing the terms are being renegotiated — so it is hidden entirely rather
-// than refused, which would confirm it exists.
+// is an unagreed negotiation, and a read-only caller has no business knowing the terms
+// are being renegotiated. A submitted version is visible to its publisher so that the
+// checker can inspect the sheet and obtain its current ETag before deciding.
 func visibleTo(rc identity.RequestContext, status string) bool {
 	if status == domain.VersionPublished || status == domain.VersionRetired {
 		return true
 	}
-	return rc.Has(PermissionManage)
+	return rc.Has(PermissionManage) || status == domain.VersionUnderReview && rc.Has(PermissionPublish)
+}
+
+func (s *Service) readableVersion(ctx context.Context, tx pgx.Tx, rc identity.RequestContext, versionID uuid.UUID) (VersionRecord, error) {
+	version, err := s.repo.GetVersion(ctx, tx, rc.TenantID, versionID)
+	if err != nil {
+		return VersionRecord{}, err
+	}
+	if !visibleTo(rc, version.Status) {
+		return VersionRecord{}, ErrVersionNotFound
+	}
+	return version, nil
 }
 
 // GetVersion returns one version with its price lists.

@@ -1,7 +1,9 @@
 import http from 'k6/http';
 import crypto from 'k6/crypto';
 import exec from 'k6/execution';
+import { sleep } from 'k6';
 import { Counter, Rate, Trend } from 'k6/metrics';
+import { boundedRetryAfterSeconds, rethrowAfterAuthCleanup } from './model.mjs';
 
 export const authenticatedContexts = new Counter('authenticated_contexts');
 export const latency = new Trend('operation_latency', true);
@@ -12,6 +14,7 @@ export const cleanupFailures = new Counter('cleanup_failures');
 export const reconciliationFailures = new Counter('reconciliation_failures');
 export const measuredRequests = new Counter('measured_api_requests');
 export const successfulHolds = new Rate('successful_holds');
+export const preflightRateLimits = new Counter('preflight_rate_limits');
 
 export function measuredPhase(mode) {
   if (mode === 'smoke') return true;
@@ -96,38 +99,61 @@ export function authenticate(baseUrl, account, password) {
   const session = { app: account.app };
   // Do not let a cookie from another setup account replace that user's session.
   http.cookieJar().clear(baseUrl);
-  const response = request(
-    baseUrl,
-    session,
-    'POST',
-    '/api/v1/session/login',
-    {
-      username: account.username,
-      password,
-    },
-    { name: 'session.login' },
-  );
-  const state = json(response);
-  if (state.mustChangePassword || !state.csrfToken)
-    throw new Error('The load account is not ready.');
-  const cookies = Object.entries(response.cookies);
-  if (cookies.length !== 1 || !cookies[0][1][0]?.value)
-    throw new Error('Expected one session cookie.');
-  session.cookie = `${cookies[0][0]}=${cookies[0][1][0].value}`;
-  session.csrf = state.csrfToken;
-  session.tenantId = account.tenantId;
-  const context = json(
-    request(
+  let response;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    response = request(
       baseUrl,
       session,
       'POST',
-      '/api/v1/session/switch-tenant',
-      { tenantId: account.tenantId },
-      { name: 'session.switch-tenant' },
-    ),
+      '/api/v1/session/login',
+      { username: account.username, password },
+      { name: 'session.login', accepted: [200, 429] },
+    );
+    if (response.status !== 429) break;
+    if (response.json().code !== 'RATE_LIMITED') throw new Error('Unexpected login refusal.');
+    preflightRateLimits.add(1);
+    if (attempt === 2)
+      throw new Error('Login remains rate limited after bounded preflight retries.');
+    sleep(boundedRetryAfterSeconds(header(response, 'Retry-After')));
+  }
+  const cookies = Object.entries(response.cookies);
+  const sessionCookie = cookies.find(
+    ([name]) => name === 'kapsora_session' || name === '__Host-kapsora_session',
   );
-  session.permissions = context.permissions;
-  return session;
+  if (sessionCookie?.[1][0]?.value)
+    session.cookie = `${sessionCookie[0]}=${sessionCookie[1][0].value}`;
+  try {
+    const state = json(response);
+    session.csrf = state.csrfToken;
+    if (state.mustChangePassword || !session.csrf)
+      throw new Error('The load account is not ready.');
+    if (cookies.length !== 1 || !session.cookie) throw new Error('Expected one session cookie.');
+    session.tenantId = account.tenantId;
+    const context = json(
+      request(
+        baseUrl,
+        session,
+        'POST',
+        '/api/v1/session/switch-tenant',
+        { tenantId: account.tenantId },
+        { name: 'session.switch-tenant' },
+      ),
+    );
+    session.permissions = context.permissions;
+    return session;
+  } catch (error) {
+    rethrowAfterAuthCleanup(
+      error,
+      Boolean(session.cookie),
+      () => {
+        request(baseUrl, session, 'POST', '/api/v1/session/logout', undefined, {
+          name: 'session.logout-after-auth-failure',
+          accepted: [204],
+        });
+      },
+      () => cleanupFailures.add(1),
+    );
+  }
 }
 
 export function elevate(baseUrl, session, password) {

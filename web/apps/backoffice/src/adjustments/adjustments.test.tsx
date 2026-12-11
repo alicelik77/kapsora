@@ -106,8 +106,9 @@ describe('adjustment approval queue', () => {
     const table = await screen.findByTestId('adjustment-table');
     await waitFor(() => expect(table.textContent).toContain(account.definition.name));
     const row = await rowOf('both.ab');
-    // The delta is decimal text with its sign spelled out, never a parsed number.
-    expect(row.textContent).toContain('-1.5');
+    // The delta is the exact decimal grouped by the shared formatter, its sign spelled out.
+    expect(row.textContent).toContain('-1,5');
+    expect(row.textContent).not.toContain('-1.500000');
     expect(row.textContent).toContain('CORRECTION');
     expect(row.textContent).toContain('Onay bekliyor');
     expect(within(row).getByRole('button', { name: 'Onayla' })).toBeInTheDocument();
@@ -144,7 +145,7 @@ describe('adjustment approval queue', () => {
     await user.click(within(row).getByRole('button', { name: 'Onayla' }));
     const dialog = await screen.findByRole('dialog', { name: 'Onayla' });
     // The confirmation restates the delta and the account before anything moves.
-    expect(dialog.textContent).toContain('-1.5');
+    expect(dialog.textContent).toContain('-1,5');
     await user.type(within(dialog).getByLabelText('Karar notu'), 'Tutanak ekli');
     await user.click(within(dialog).getByRole('button', { name: 'Onayla' }));
 

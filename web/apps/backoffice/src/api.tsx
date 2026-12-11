@@ -10,6 +10,38 @@ export interface AppServices {
   queryClient: QueryClient;
 }
 
+/** A command and its cached reads belong to one exact authorization context. */
+function sessionFingerprint(token: string | null): string {
+  if (!token) return '';
+  let hash = 0xcbf29ce484222325n;
+  for (let i = 0; i < token.length; i += 1) {
+    hash ^= BigInt(token.charCodeAt(i));
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash.toString(16).padStart(16, '0');
+}
+
+export function directoryContextKey(state: ReturnType<SessionStore['getState']>): string {
+  return [
+    state.session?.actorId ?? '',
+    sessionFingerprint(state.csrfToken),
+    state.session?.expiresAt ?? '',
+    state.activeTenant?.tenant.id ?? '',
+    state.activeTenant?.canReadTenantUsers === true ? 'allowed' : 'denied',
+    state.activeTenant?.canManageTenantUsers === true ? 'manage' : 'read',
+    state.activeTenant?.canManageTenantRoles === true ? 'roles' : 'no-roles',
+    state.activeTenant?.canReadTenantSettings === true ? 'settings-read' : 'settings-denied',
+    state.activeTenant?.canManageTenantSettings === true ? 'settings-manage' : 'settings-view',
+    state.activeTenant?.canReadHealthFinancePolicy === true ? 'policy-read' : 'policy-denied',
+    state.activeTenant?.canDraftHealthFinancePolicy === true ? 'policy-draft' : 'policy-no-draft',
+    state.activeTenant?.canPublishHealthFinancePolicy === true
+      ? 'policy-publish'
+      : 'policy-no-publish',
+    state.activeTenant?.permissions.join('|') ?? '',
+    JSON.stringify(state.activeTenant?.scopes ?? []),
+  ].join(':');
+}
+
 /** Builds the client, the session store and the query client wired together. */
 export function createServices(
   options: { baseUrl?: string; fetch?: typeof fetch } = {},
@@ -27,6 +59,39 @@ export function createServices(
     defaultOptions: {
       queries: { retry: 1, staleTime: 15_000, refetchOnWindowFocus: false },
     },
+  });
+  let previousDirectoryContext = directoryContextKey(store.getState());
+  store.subscribe((state) => {
+    const current = directoryContextKey(state);
+    if (current === previousDirectoryContext) return;
+    previousDirectoryContext = current;
+    const accessLog = (query: { queryKey: readonly unknown[] }) =>
+      query.queryKey[0] === 'person-access-log' ||
+      (query.queryKey[0] === 'health' && query.queryKey.includes('access-log'));
+    void queryClient.cancelQueries({ predicate: accessLog });
+    queryClient.removeQueries({ predicate: accessLog });
+    void queryClient.cancelQueries({ queryKey: ['admin-users'] });
+    queryClient.removeQueries({ queryKey: ['admin-users'] });
+    void queryClient.cancelQueries({ queryKey: ['admin-invitations'] });
+    queryClient.removeQueries({ queryKey: ['admin-invitations'] });
+    void queryClient.cancelQueries({ queryKey: ['admin-member-invitations'] });
+    queryClient.removeQueries({ queryKey: ['admin-member-invitations'] });
+    void queryClient.cancelQueries({ queryKey: ['admin-role-grants'] });
+    queryClient.removeQueries({ queryKey: ['admin-role-grants'] });
+    void queryClient.cancelQueries({ queryKey: ['admin-role-options'] });
+    queryClient.removeQueries({ queryKey: ['admin-role-options'] });
+    void queryClient.cancelQueries({ queryKey: ['admin-role-organizations'] });
+    queryClient.removeQueries({ queryKey: ['admin-role-organizations'] });
+    void queryClient.cancelQueries({ queryKey: ['admin-role-changes'] });
+    queryClient.removeQueries({ queryKey: ['admin-role-changes'] });
+    void queryClient.cancelQueries({ queryKey: ['admin-role-change-options'] });
+    queryClient.removeQueries({ queryKey: ['admin-role-change-options'] });
+    void queryClient.cancelQueries({ queryKey: ['admin-role-change-eligibility'] });
+    queryClient.removeQueries({ queryKey: ['admin-role-change-eligibility'] });
+    void queryClient.cancelQueries({ queryKey: ['admin-tenant-settings'] });
+    queryClient.removeQueries({ queryKey: ['admin-tenant-settings'] });
+    void queryClient.cancelQueries({ queryKey: ['admin-health-finance-policy'] });
+    queryClient.removeQueries({ queryKey: ['admin-health-finance-policy'] });
   });
   return { ops, store, queryClient };
 }

@@ -3,22 +3,93 @@
 package dbtests
 
 import (
+	"context"
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
+	"github.com/celikbros/kapsora/db/migrations"
 	"github.com/celikbros/kapsora/internal/platform/dbmigrate"
 	"github.com/celikbros/kapsora/internal/platform/dbtest"
 )
 
-// expectedSchemaVersion is the number of the newest migration file.
-const expectedSchemaVersion = 48
+func TestInvitationMigration56To57PreservesAcceptedExisting(t *testing.T) {
+	h := dbtest.NewAtVersion(t, 56)
+	ctx := context.Background()
+	tenantID := h.CreateTenant("INV_UPGRADE")
+	var actorID, memberID, invitationID uuid.UUID
+	if err := h.Admin.QueryRow(ctx, `INSERT INTO iam.actor(identity_issuer,identity_subject,actor_type,display_name,status)
+	 VALUES('kapsora','migration-existing','HUMAN','Existing','ACTIVE') RETURNING id`).Scan(&actorID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Admin.QueryRow(ctx, `INSERT INTO iam.tenant_membership(tenant_id,actor_id,created_by)
+	 VALUES($1,$2,$2) RETURNING id`, tenantID, actorID).Scan(&memberID); err != nil {
+		t.Fatal(err)
+	}
+	proof := make([]byte, 32)
+	if err := h.Admin.QueryRow(ctx, `INSERT INTO iam.tenant_invitation(tenant_id,masked_recipient,proof_digest,
+	 expires_at,status,accepted_actor_id,accepted_membership_id,accept_key,terminal_at)
+	 VALUES($1,'e***@***',$2,clock_timestamp()+interval '1 day','ACCEPTED',$3,$4,'existing-key-0001',clock_timestamp()) RETURNING id`,
+		tenantID, proof, actorID, memberID).Scan(&invitationID); err != nil {
+		t.Fatal(err)
+	}
+	st, err := dbmigrate.UpTo(h.AdminURL, 57)
+	if err != nil || st.Version != 57 || st.Dirty {
+		t.Fatalf("upgrade: %+v %v", st, err)
+	}
+	var mode string
+	var fingerprint []byte
+	var preservedActor, preservedMember uuid.UUID
+	if err := h.Admin.QueryRow(ctx, `SELECT accepted_mode,accept_new_fingerprint,accepted_actor_id,accepted_membership_id
+	 FROM iam.tenant_invitation WHERE id=$1`, invitationID).Scan(&mode, &fingerprint, &preservedActor, &preservedMember); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "EXISTING" || fingerprint != nil || preservedActor != actorID || preservedMember != memberID {
+		t.Fatal("B1 accepted outcome changed by B2 migration")
+	}
+	if _, err := h.Admin.Exec(ctx, `UPDATE iam.tenant_invitation SET accepted_mode=NULL WHERE id=$1`, invitationID); err == nil {
+		t.Fatal("accepted invitation allowed a NULL acceptance mode")
+	}
+}
+
+// The embedded migration set is the schema shipped by this binary. Discover its
+// highest version so adding a migration cannot leave this assertion stale.
+func latestEmbeddedMigrationVersion(t *testing.T) uint64 {
+	t.Helper()
+	files, err := migrations.FS.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var latest uint64
+	for _, file := range files {
+		if file.IsDir() || !strings.HasSuffix(file.Name(), ".up.sql") {
+			continue
+		}
+		prefix, _, found := strings.Cut(file.Name(), "_")
+		version, err := strconv.ParseUint(prefix, 10, 64)
+		if !found || err != nil || version == 0 {
+			t.Fatalf("invalid embedded migration filename %q", file.Name())
+		}
+		if version > latest {
+			latest = version
+		}
+	}
+	if latest == 0 {
+		t.Fatal("no embedded forward migration found")
+	}
+	return latest
+}
 
 func TestMigrateUpFromEmptyDatabase(t *testing.T) {
+	expectedSchemaVersion := latestEmbeddedMigrationVersion(t)
 	h := dbtest.New(t)
 
 	if h.Migration.Dirty {
 		t.Fatalf("schema is dirty after migrate up")
 	}
-	if h.Migration.Version != expectedSchemaVersion {
+	if uint64(h.Migration.Version) != expectedSchemaVersion {
 		t.Fatalf("schema version = %d, want %d", h.Migration.Version, expectedSchemaVersion)
 	}
 
@@ -27,7 +98,7 @@ func TestMigrateUpFromEmptyDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second migrate up: %v", err)
 	}
-	if again.Version != expectedSchemaVersion || again.Dirty {
+	if uint64(again.Version) != expectedSchemaVersion || again.Dirty {
 		t.Fatalf("second run: version=%d dirty=%t", again.Version, again.Dirty)
 	}
 }
@@ -43,6 +114,12 @@ func TestEveryTenantTableHasRLSAndTenantColumn(t *testing.T) {
 		"system.outbox_event": true, // worker processes all tenants
 		"audit.event":         true, // platform-written, permission-filtered reads
 		"audit.access_event":  true,
+		// Migration 000095: a platform-scoped installation registry, not tenant business
+		// data. It is empty on normal installations, written only by the explicit
+		// panel-demo startup (internal/demo/panelfiscal.go), append-only, holds
+		// identifiers but no business data, and is read before any tenant context exists
+		// (the row tells startup which tenant the extension belongs to).
+		"platform.panel_demo_extension": true,
 	}
 
 	rows, err := h.Admin.Query(ctx, `

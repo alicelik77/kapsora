@@ -6,11 +6,13 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/celikbros/kapsora/api/generated/kapsorav1"
 	"github.com/celikbros/kapsora/internal/billing/application"
 	"github.com/celikbros/kapsora/internal/billing/domain"
+	policyapp "github.com/celikbros/kapsora/internal/healthfinancepolicy/application"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
 )
@@ -46,14 +48,59 @@ type BatchMiddlewares struct {
 // BatchRoutes mounts everything below /batches.
 func (h *Handler) BatchRoutes(r chi.Router, mw BatchMiddlewares) {
 	r.Get("/", h.ListBatches)
+	r.Get("/creators", h.ListBatchCreators)
 	r.With(wrap(mw.CreateBatch)).Post("/", h.CreateBatch)
+	r.Get("/payer-options", h.ListBatchPayerOptions)
 	r.Get("/{batchId}", h.GetBatch)
+	r.Get("/{batchId}/invoice-candidates", h.ListBatchInvoiceCandidates)
 	r.Get("/{batchId}/summary", h.GetBatchSummary)
+	r.Get("/{batchId}/summary.pdf", h.PrintBatchSummary)
 	r.With(wrap(mw.PutBatchInvoices)).Put("/{batchId}/invoices", h.PutBatchInvoices)
 	r.With(wrap(mw.SubmitBatch)).Post("/{batchId}/submit", h.SubmitBatch)
 	r.With(wrap(mw.ReviewBatchInvoice)).
 		Post("/{batchId}/invoices/{invoiceId}/review", h.ReviewBatchInvoice)
 	r.With(wrap(mw.DecideBatch)).Post("/{batchId}/decide", h.DecideBatch)
+}
+
+// ListBatchPayerOptions serves creation references under batch.create authority.
+func (h *Handler) ListBatchPayerOptions(w http.ResponseWriter, r *http.Request) {
+	rc, ok := h.require(w, r, PermissionBatchCreate)
+	if !ok {
+		return
+	}
+	var fields []domain.FieldError
+	providerID := queryUUID(r, "providerOrganizationId", &fields)
+	if providerID == nil && len(fields) == 0 {
+		fields = append(fields, domain.FieldError{Field: "providerOrganizationId", Code: "REQUIRED", Message: "sağlayıcı gerekli"})
+	}
+	if len(fields) != 0 {
+		writeValidation(w, r, fields)
+		return
+	}
+	page, err := h.svc.ListBatchPayerOptions(r.Context(), rc, *providerID, r.URL.Query().Get("cursor"), queryLimit(r))
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (h *Handler) ListBatchInvoiceCandidates(w http.ResponseWriter, r *http.Request) {
+	rc, ok := h.require(w, r, PermissionRead)
+	if !ok {
+		return
+	}
+	id, ok := h.batchID(w, r)
+	if !ok {
+		return
+	}
+	page, err := h.svc.ListBatchInvoiceCandidates(r.Context(), rc, id, r.URL.Query().Get("cursor"), queryLimit(r))
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	w.Header().Set("ETag", page.BatchETag)
+	writeJSON(w, http.StatusOK, page)
 }
 
 // ListBatches serves GET /batches.
@@ -72,6 +119,9 @@ func (h *Handler) ListBatches(w http.ResponseWriter, r *http.Request) {
 		CurrencyCode:           r.URL.Query().Get("currencyCode"),
 		DateFrom:               queryDate(r, "from", &fields),
 		DateTo:                 queryDate(r, "to", &fields),
+		CreatedDateFrom:        queryDate(r, "createdDateFrom", &fields),
+		CreatedDateTo:          queryDate(r, "createdDateTo", &fields),
+		CreatorID:              queryUUID(r, "creatorId", &fields),
 	}
 	if len(fields) > 0 {
 		writeValidation(w, r, fields)
@@ -330,6 +380,7 @@ func batchBody(v application.BatchView) kapsorav1.Batch {
 		name := rec.ProviderName
 		out.ProviderName = &name
 	}
+	out.PayerName = rec.PayerName
 	for _, member := range v.Invoices {
 		out.Invoices = append(out.Invoices, batchInvoiceBody(member))
 	}
@@ -366,6 +417,9 @@ func batchInvoiceBody(member application.BatchInvoiceRecord) kapsorav1.BatchInvo
 		code := member.ReasonCode
 		out.ReasonCode = &code
 	}
+	if cut, ok := member.CutAmount(); ok {
+		out.CutAmount = &cut
+	}
 	out.DecidedByDisplayName = member.DecidedByDisplayName
 	return out
 }
@@ -377,10 +431,39 @@ func batchInvoiceBody(member application.BatchInvoiceRecord) kapsorav1.BatchInvo
 // It is a separate function from writeError only so that the invoice's switch does not grow to
 // thirty arms; writeError calls it first and falls through to its own when nothing matches.
 func writeBatchError(w http.ResponseWriter, r *http.Request, err error) bool {
+	var sqlErr *pgconn.PgError
+	if errors.As(err, &sqlErr) && (sqlErr.Code == "40001" || sqlErr.Code == "40P01") {
+		problem(w, r, http.StatusConflict, "batches/concurrent-change", "BATCH_CONCURRENT_CHANGE", "Icmal bilgileri degisti", "Islemi yeniden deneyin.")
+		return true
+	}
+	var eligibility *application.BatchEligibilityError
+	if errors.As(err, &eligibility) {
+		extensions := map[string]any{"invoiceId": eligibility.InvoiceID.String()}
+		if eligibility.InvoiceNumber != "" {
+			extensions["invoiceNumber"] = eligibility.InvoiceNumber
+		}
+		httpx.WriteProblem(w, r, httpx.Problem{Type: httpx.ProblemTypeBase + "batches/eligibility", Title: "Fatura icmale uygun değil", Status: http.StatusUnprocessableEntity,
+			Code: eligibility.Code, Detail: batchEligibilityReason(eligibility.Code), Extensions: extensions})
+		return true
+	}
 	var size *application.BatchSizeError
 	var mixed *application.MixedBatchError
 	var batched *application.InvoiceBatchedError
 	switch {
+	case errors.Is(err, application.ErrBatchCandidateCursorStale):
+		problem(w, r, http.StatusConflict, "batches/candidate-cursor-stale", "BATCH_CANDIDATE_CURSOR_STALE", "Fatura listesi değişti", "Listeyi ilk sayfadan yeniden yükleyin.")
+		return true
+	case errors.Is(err, policyapp.ErrBatchEligibilityConfiguration):
+		problem(w, r, http.StatusConflict, "batches/eligibility-policy-configuration-invalid", "BATCH_ELIGIBILITY_POLICY_CONFIGURATION_INVALID", "İcmal uygunluk politikası uygulanamıyor", "")
+		return true
+	case errors.Is(err, policyapp.ErrBatchCountConfiguration):
+		problem(w, r, http.StatusConflict, "batches/count-policy-configuration-invalid",
+			"BATCH_COUNT_POLICY_CONFIGURATION_INVALID", "Icmal fatura sayisi politikasi uygulanamiyor", "")
+		return true
+	case errors.Is(err, policyapp.ErrMonthlyCountConfiguration):
+		problem(w, r, http.StatusConflict, "batches/monthly-count-configuration-invalid",
+			"BATCH_MONTHLY_COUNT_CONFIGURATION_INVALID", "Aylik fatura sayisi istisnasi uygulanamiyor", "")
+		return true
 	case errors.As(err, &size):
 		httpx.WriteProblem(w, r, httpx.Problem{
 			Type:   httpx.ProblemTypeBase + "batches/size-out-of-range",
@@ -477,4 +560,17 @@ func writeBatchError(w http.ResponseWriter, r *http.Request, err error) bool {
 		return true
 	}
 	return false
+}
+
+func batchEligibilityReason(code string) string {
+	switch code {
+	case "BATCH_PERIOD_INELIGIBLE":
+		return "Fatura tarihi icmal dönemine veya tanımlı taşma aralığına uymuyor."
+	case "BATCH_GROUPING_UNSUPPORTED":
+		return "Faturanın grup uygunluğu doğrulanamadı."
+	case "BATCH_GROUPING_MIXED":
+		return "Faturalar aynı sağlık grubuna uymuyor."
+	default:
+		return "İcmal uygunluğu doğrulanamadı."
+	}
 }

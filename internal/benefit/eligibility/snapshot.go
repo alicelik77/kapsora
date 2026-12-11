@@ -29,7 +29,13 @@ type ExplanationView struct {
 
 // ItemView is the verdict on one requested line, in request order.
 type ItemView struct {
-	Index             int               `json:"index"`
+	Index int `json:"index"`
+	// AccountID is an in-process handoff to commands that reserve the evaluated
+	// balance. It is deliberately absent from public and persisted JSON snapshots.
+	AccountID         uuid.UUID         `json:"-"`
+	DefinitionID      uuid.UUID         `json:"-"`
+	UnitType          string            `json:"-"`
+	UnitFactor        domain.Quantity   `json:"-"`
 	EntitlementCode   *string           `json:"entitlementCode,omitempty"`
 	Outcome           string            `json:"outcome"`
 	RequestedQuantity json.Number       `json:"requestedQuantity"`
@@ -57,16 +63,17 @@ type BalanceView struct {
 
 // ResultView is the contract's EligibilityCheckResult.
 type ResultView struct {
-	EvaluationID      uuid.UUID         `json:"evaluationId"`
-	EnrollmentID      *uuid.UUID        `json:"enrollmentId,omitempty"`
-	Items             []ItemView        `json:"items"`
-	Eligible          bool              `json:"eligible"`
-	Outcome           string            `json:"outcome"`
-	EvaluatedAt       time.Time         `json:"evaluatedAt"`
-	PlanVersionID     *uuid.UUID        `json:"planVersionId,omitempty"`
-	RuleSetVersionIDs []uuid.UUID       `json:"ruleSetVersionIds"`
-	Explanations      []ExplanationView `json:"explanations"`
-	Balances          []BalanceView     `json:"balances"`
+	HistoricalPolicy  *HistoricalDecision `json:"historicalPolicy,omitempty"`
+	EvaluationID      uuid.UUID           `json:"evaluationId"`
+	EnrollmentID      *uuid.UUID          `json:"enrollmentId,omitempty"`
+	Items             []ItemView          `json:"items"`
+	Eligible          bool                `json:"eligible"`
+	Outcome           string              `json:"outcome"`
+	EvaluatedAt       time.Time           `json:"evaluatedAt"`
+	PlanVersionID     *uuid.UUID          `json:"planVersionId,omitempty"`
+	RuleSetVersionIDs []uuid.UUID         `json:"ruleSetVersionIds"`
+	Explanations      []ExplanationView   `json:"explanations"`
+	Balances          []BalanceView       `json:"balances"`
 	// EnrollmentCandidates is present only alongside an ENROLLMENT_MULTIPLE explanation.
 	EnrollmentCandidates []EnrollmentCandidateView `json:"enrollmentCandidates,omitempty"`
 }
@@ -111,7 +118,8 @@ type EvaluationView struct {
 func newResultView(id uuid.UUID, evaluatedAt time.Time, r Result) ResultView {
 	out := ResultView{
 		EvaluationID: id, Eligible: r.Eligible, Outcome: r.Outcome,
-		EvaluatedAt: evaluatedAt.UTC(), RuleSetVersionIDs: []uuid.UUID{},
+		HistoricalPolicy: r.HistoricalPolicy,
+		EvaluatedAt:      evaluatedAt.UTC(), RuleSetVersionIDs: []uuid.UUID{},
 		Explanations: explanationViews(r.Explanations),
 		Items:        make([]ItemView, 0, len(r.Items)),
 		Balances:     make([]BalanceView, 0, len(r.Balances)),
@@ -126,7 +134,8 @@ func newResultView(id uuid.UUID, evaluatedAt time.Time, r Result) ResultView {
 	}
 	for _, item := range r.Items {
 		view := ItemView{
-			Index: item.Index, Outcome: item.Outcome,
+			Index: item.Index, AccountID: item.AccountID, DefinitionID: item.DefinitionID,
+			UnitType: item.UnitType, UnitFactor: item.UnitFactor, Outcome: item.Outcome,
 			RequestedQuantity: json.Number(item.RequestedQuantity.String()),
 			Explanations:      explanationViews(item.Explanations),
 		}

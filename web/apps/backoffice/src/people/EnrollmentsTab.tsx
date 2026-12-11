@@ -1,6 +1,6 @@
 import { ApiError, randomId, type Enrollment } from '@kapsora/api-client';
 import { usePermission } from '@kapsora/auth';
-import { formatDate, useTranslation } from '@kapsora/i18n';
+import { formatDate, localToday, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Button,
@@ -62,7 +62,7 @@ export function EnrollmentsTab({ personId }: { personId: string }) {
     defaultValues: {
       sponsorMembershipId: '',
       planId: '',
-      validFrom: new Date().toISOString().slice(0, 10),
+      validFrom: localToday(),
       validTo: '',
       enrollmentReason: '',
     },

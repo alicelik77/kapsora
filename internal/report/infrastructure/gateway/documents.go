@@ -29,11 +29,6 @@ func NewDocuments(svc *documentapp.Service) *Documents { return &Documents{svc: 
 
 var _ application.Documents = (*Documents)(nil)
 
-// exportDocumentType is the `document.link.document_type_code` every export file is linked under.
-// It is what makes an export findable from the document side: "show me every export this tenant
-// produced in March" is a question the document list answers, and it answers it by this code.
-const exportDocumentType = "EXPORT"
-
 // exportPurpose is the link's purpose. It says in one line what the file is for, which is what a
 // person reading the document's own screen sees instead of a uuid.
 const exportPurpose = "Rapor dışa aktarma dosyası"
@@ -43,7 +38,7 @@ const exportPurpose = "Rapor dışa aktarma dosyası"
 // document and the row that owns it can each be found from the other.
 func (d *Documents) Store(ctx context.Context, tenantID uuid.UUID, in application.RenderedFile,
 ) (uuid.UUID, error) {
-	doc, err := d.svc.StoreRendered(ctx, tenantID, documentapp.RenderedFile{
+	source, err := d.svc.StoreRenderedExport(ctx, tenantID, in.ExportID, in.Kind, documentapp.RenderedFile{
 		Filename: in.Filename, ContentType: in.ContentType,
 		Classification: in.Classification, Body: in.Body,
 		OwnerOrganizationID: in.OwnerOrganizationID,
@@ -61,15 +56,10 @@ func (d *Documents) Store(ctx context.Context, tenantID uuid.UUID, in applicatio
 	// download refuse an export to somebody who may read documents in general but may not take
 	// numbers out of the building. The export's own download checks it too; this is the half
 	// that holds when the file is reached from the document screen instead.
-	if _, err := d.svc.LinkDocument(ctx, systemContext(tenantID), doc.Object.ID,
-		documentapp.NewLinkInput{
-			AggregateType: exportAggregate, AggregateID: in.ExportID,
-			DocumentTypeCode: exportDocumentType, Purpose: exportPurpose,
-			RequiredPermission: application.PermissionExport,
-		}); err != nil {
+	if _, err := d.svc.LinkRenderedExport(ctx, source, exportPurpose); err != nil {
 		return uuid.Nil, err
 	}
-	return doc.Object.ID, nil
+	return source.DocumentID(), nil
 }
 
 // Download implements application.Documents.
@@ -85,14 +75,4 @@ func (d *Documents) Download(ctx context.Context, rc identity.RequestContext, do
 // Purge implements application.Documents.
 func (d *Documents) Purge(ctx context.Context, tenantID, documentID uuid.UUID) (bool, error) {
 	return d.svc.PurgeObject(ctx, tenantID, documentID)
-}
-
-// exportAggregate is the aggregate type an export file's link points at.
-const exportAggregate = "EXPORT"
-
-// systemContext is the caller a worker acts as: a tenant and nothing else. The link is written by
-// the process that rendered the file, and attributing it to the person who asked for the export
-// would say they did something they did not.
-func systemContext(tenantID uuid.UUID) identity.RequestContext {
-	return identity.RequestContext{TenantID: tenantID}
 }

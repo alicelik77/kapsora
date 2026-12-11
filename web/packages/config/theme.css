@@ -7,23 +7,28 @@
 @import 'tailwindcss';
 
 @theme {
-  --font-sans: 'Inter', ui-sans-serif, system-ui, 'Segoe UI', Roboto, sans-serif;
+  --font-sans: 'Segoe UI', Inter, ui-sans-serif, system-ui, Roboto, sans-serif;
   --font-mono: ui-monospace, 'Cascadia Mono', 'Consolas', monospace;
 
-  --color-surface: #f7f8fa; /* page ground and sidebar */
+  --color-surface: #f3f6fb; /* cool page ground */
   --color-surface-raised: #ffffff; /* cards, panels, inputs, header */
-  --color-surface-sunken: #eef1f5; /* table headers, hover fills, code chips */
-  --color-surface-deep: #dfe4eb;
-  --color-fg: #14202e;
-  --color-fg-muted: #4b5a6b;
-  --color-fg-subtle: #8a97a8;
-  --color-line: #dce2ea;
-  --color-line-strong: #b9c3d0;
+  --color-surface-sunken: #eaf0f8; /* table headers, hover fills, code chips */
+  --color-surface-deep: #d9e3f1;
+  --color-fg: #13243b;
+  --color-fg-muted: #52647b;
+  --color-fg-subtle: #71839b;
+  --color-line: #dbe4ef;
+  --color-line-strong: #b4c4d7;
 
-  --color-primary: #1f5fa8;
-  --color-primary-strong: #184c88;
+  --color-nav: #10243e;
+  --color-nav-fg: #f5f8ff;
+  --color-nav-muted: #b4c5dc;
+  --color-nav-active: #294668;
+
+  --color-primary: #2454c5;
+  --color-primary-strong: #1c43a0;
   --color-primary-fg: #ffffff;
-  --color-primary-soft: #e3edf8;
+  --color-primary-soft: #e7edfc;
 
   --color-success: #1e7f4f;
   --color-success-soft: #e4f4eb;
@@ -31,17 +36,17 @@
   --color-warning-soft: #fbf1d6;
   --color-danger: #b42318;
   --color-danger-soft: #fbe7e4;
-  --color-info: #1f5fa8;
-  --color-info-soft: #e3edf8;
+  --color-info: #2454c5;
+  --color-info-soft: #e7edfc;
 
   --color-focus: #3b82f6;
 
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
-  --radius-xl: 0.75rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.875rem;
 
-  --shadow-card: 0 1px 2px rgb(20 32 46 / 0.06), 0 1px 3px rgb(20 32 46 / 0.08);
+  --shadow-card: 0 1px 2px rgb(16 36 62 / 0.04), 0 8px 24px rgb(16 36 62 / 0.045);
 }
 
 /* The one authored moment of the help surfaces: a card that settles in from a hair below,
@@ -83,53 +88,61 @@
      dark machine: :not([data-theme='light']) refuses to match their choice. */
   :root[data-theme='dark'] {
     color-scheme: dark;
-    --color-surface: #0f1620;
-    --color-surface-raised: #172130;
-    --color-surface-sunken: #1f2b3d;
-    --color-surface-deep: #2a3850;
+    --color-surface: #0d1727;
+    --color-surface-raised: #17253a;
+    --color-surface-sunken: #22344d;
+    --color-surface-deep: #2c415e;
     --color-fg: #eef2f7;
-    --color-fg-muted: #a6b3c4;
-    --color-fg-subtle: #6e7e93;
-    --color-line: #2a3850;
-    --color-line-strong: #3b4c66;
-    --color-primary: #6fa3e8;
-    --color-primary-strong: #8db8f0;
+    --color-fg-muted: #b6c5d8;
+    --color-fg-subtle: #91a4bc;
+    --color-line: #30435d;
+    --color-line-strong: #526882;
+    --color-nav: #081426;
+    --color-nav-fg: #f5f8ff;
+    --color-nav-muted: #b4c5dc;
+    --color-nav-active: #223d60;
+    --color-primary: #8eaaff;
+    --color-primary-strong: #a8beff;
     --color-primary-fg: #0b1a2c;
-    --color-primary-soft: #1e3552;
+    --color-primary-soft: #263e66;
     --color-success: #4cc38a;
     --color-success-soft: #14382a;
     --color-warning: #e5b546;
     --color-warning-soft: #3a2f10;
     --color-danger: #f0736a;
     --color-danger-soft: #3f1c19;
-    --color-info: #6fa3e8;
-    --color-info-soft: #1e3552;
+    --color-info: #8eaaff;
+    --color-info-soft: #263e66;
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme='light']) {
       color-scheme: dark;
-      --color-surface: #0f1620;
-      --color-surface-raised: #172130;
-      --color-surface-sunken: #1f2b3d;
-      --color-surface-deep: #2a3850;
+      --color-surface: #0d1727;
+      --color-surface-raised: #17253a;
+      --color-surface-sunken: #22344d;
+      --color-surface-deep: #2c415e;
       --color-fg: #eef2f7;
-      --color-fg-muted: #a6b3c4;
-      --color-fg-subtle: #6e7e93;
-      --color-line: #2a3850;
-      --color-line-strong: #3b4c66;
-      --color-primary: #6fa3e8;
-      --color-primary-strong: #8db8f0;
+      --color-fg-muted: #b6c5d8;
+      --color-fg-subtle: #91a4bc;
+      --color-line: #30435d;
+      --color-line-strong: #526882;
+      --color-nav: #081426;
+      --color-nav-fg: #f5f8ff;
+      --color-nav-muted: #b4c5dc;
+      --color-nav-active: #223d60;
+      --color-primary: #8eaaff;
+      --color-primary-strong: #a8beff;
       --color-primary-fg: #0b1a2c;
-      --color-primary-soft: #1e3552;
+      --color-primary-soft: #263e66;
       --color-success: #4cc38a;
       --color-success-soft: #14382a;
       --color-warning: #e5b546;
       --color-warning-soft: #3a2f10;
       --color-danger: #f0736a;
       --color-danger-soft: #3f1c19;
-      --color-info: #6fa3e8;
-      --color-info-soft: #1e3552;
+      --color-info: #8eaaff;
+      --color-info-soft: #263e66;
       --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
     }
   }

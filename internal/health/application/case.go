@@ -11,6 +11,7 @@ import (
 	"github.com/celikbros/kapsora/internal/audit"
 	"github.com/celikbros/kapsora/internal/health/domain"
 	"github.com/celikbros/kapsora/internal/identity"
+	"github.com/celikbros/kapsora/internal/platform/idempotency"
 )
 
 // NewCaseInput is the create command.
@@ -68,7 +69,7 @@ func (s *Service) ListCases(ctx context.Context, rc identity.RequestContext, f L
 			return err
 		}
 		rows, err := s.repo.ListCases(ctx, tx, rc.TenantID, CaseQuery{
-			Scope: scopeOf(rc), PersonID: f.PersonID, ProgramID: f.ProgramID,
+			Scope: caseScopeFor(rc, PermissionCaseRead), PersonID: f.PersonID, ProgramID: f.ProgramID,
 			ProviderOrganizationID: f.ProviderOrganizationID, Status: f.Status,
 			CaseType: f.CaseType, OpenedFrom: f.OpenedFrom, OpenedTo: f.OpenedTo,
 			After: after, PageSize: pageSize + 1,
@@ -110,7 +111,7 @@ func (s *Service) GetCase(ctx context.Context, rc identity.RequestContext, id uu
 		if err := s.validateAccess(ctx, tx, req); err != nil {
 			return err
 		}
-		record, err := s.repo.GetCase(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		record, err := s.repo.GetCase(ctx, tx, rc.TenantID, id, caseScopeFor(rc, PermissionCaseRead))
 		if err != nil {
 			return err
 		}
@@ -138,7 +139,14 @@ func (s *Service) GetCase(ctx context.Context, rc identity.RequestContext, id uu
 func (s *Service) viewCase(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 	record CaseRecord, req AccessRequest, accessType audit.AccessType, mode readMode,
 ) (CaseView, error) {
-	d, err := decide(rc, record.Sensitivity, req)
+	d, err := decide(rc, record.Sensitivity, req, ClinicalResource{
+		PersonID: record.PersonID, ProviderOrganizationID: record.ProviderOrganizationID,
+	})
+	idempotency.RecordClinicalAuthority(ctx, idempotency.ClinicalAuthority{
+		Kind: "CASE", ResourceID: record.ID, PersonID: record.PersonID,
+		ProviderOrganizationID: record.ProviderOrganizationID,
+		Projection:             string(d.projection), Sensitive: record.Sensitivity == domain.SensitivitySensitive,
+	})
 	if err != nil && mode.demandPurpose {
 		return CaseView{}, err
 	}
@@ -191,7 +199,7 @@ func (s *Service) CreateCase(ctx context.Context, rc identity.RequestContext, in
 		if err != nil {
 			return err
 		}
-		if err := s.checkProvider(ctx, tx, rc, in.ProviderOrganizationID); err != nil {
+		if err := s.checkCaseProvider(ctx, tx, rc, in.ProviderOrganizationID); err != nil {
 			return err
 		}
 		if err := s.checkServiceRequest(ctx, tx, rc, in); err != nil {
@@ -250,13 +258,15 @@ func (s *Service) resolveEnrollment(ctx context.Context, tx pgx.Tx, rc identity.
 	return enrollment.ProgramID, nil
 }
 
-// checkProvider keeps a case inside the caller's provider boundary. A provider-scoped actor
-// naming somebody else's organization is refused rather than quietly writing a row it would
-// then not be able to read.
-func (s *Service) checkProvider(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+func (s *Service) checkCaseProvider(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 	orgID *uuid.UUID,
 ) error {
-	scope := scopeOf(rc)
+	return s.checkProviderWithScope(ctx, tx, rc, orgID, caseScopeFor(rc, PermissionCaseManage))
+}
+
+func (s *Service) checkProviderWithScope(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	orgID *uuid.UUID, scope Scope,
+) error {
 	if orgID == nil {
 		if scope.Restricted() {
 			return ErrProviderScope
@@ -320,7 +330,7 @@ func (s *Service) CloseCase(ctx context.Context, rc identity.RequestContext, id 
 		if err := s.validateAccess(ctx, tx, req); err != nil {
 			return err
 		}
-		record, err := s.repo.LockCase(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		record, err := s.repo.LockCase(ctx, tx, rc.TenantID, id, caseScopeFor(rc, PermissionCaseManage))
 		if err != nil {
 			return err
 		}
@@ -352,7 +362,7 @@ func (s *Service) CloseCase(ctx context.Context, rc identity.RequestContext, id 
 		if err := s.record(ctx, tx, rc, "health_case.close", domain.AggregateCase, id, detail); err != nil {
 			return err
 		}
-		reloaded, err := s.repo.GetCase(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		reloaded, err := s.repo.GetCase(ctx, tx, rc.TenantID, id, caseScopeFor(rc, PermissionCaseManage))
 		if err != nil {
 			return err
 		}

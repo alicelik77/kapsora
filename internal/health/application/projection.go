@@ -35,6 +35,41 @@ type AccessRequest struct {
 	FinancialOnly bool
 }
 
+// ClinicalResource is the stored identity of the record being projected. The
+// provider may be absent, but a PERSON grant always needs an exact person.
+type ClinicalResource struct {
+	PersonID               uuid.UUID
+	ProviderOrganizationID *uuid.UUID
+}
+
+// ClinicalGrantFor requires permission and valid app-eligible scope on the same
+// grant. A PERSON grant additionally needs the resolver's unambiguous binding.
+func ClinicalGrantFor(rc identity.RequestContext, permission string, resource ClinicalResource) bool {
+	if !rc.Has(permission) {
+		return false
+	}
+	for _, grant := range rc.PermissionScopes[permission] {
+		switch grant.Type {
+		case "TENANT":
+			if !grant.ID.Valid && grant.ID.UUID == uuid.Nil {
+				return true
+			}
+		case "ORGANIZATION":
+			if grant.ID.Valid && grant.ID.UUID != uuid.Nil && resource.ProviderOrganizationID != nil &&
+				*resource.ProviderOrganizationID == grant.ID.UUID {
+				return true
+			}
+		case "PERSON":
+			bound, ok := rc.PersonScope()
+			if ok && resource.PersonID != uuid.Nil && grant.ID.Valid && grant.ID.UUID == resource.PersonID &&
+				bound == resource.PersonID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // decision is what one read was allowed to be.
 type decision struct {
 	projection Projection
@@ -93,17 +128,17 @@ var (
 // the financial projection. It is not a refusal and it is not a narrowing — the caller asked
 // for less than it is entitled to, which nothing here has any reason to argue with. A
 // STANDARD case asked for financial-only is answered financially too, for the same reason.
-func decide(rc identity.RequestContext, sensitivity string, req AccessRequest) (decision, error) {
+func decide(rc identity.RequestContext, sensitivity string, req AccessRequest, resource ClinicalResource) (decision, error) {
 	if req.FinancialOnly {
 		return decision{projection: ProjectionFinancial}, nil
 	}
-	if !rc.Has(PermissionClinicalRead) {
+	if !ClinicalGrantFor(rc, PermissionClinicalRead, resource) {
 		return decision{projection: ProjectionFinancial}, nil
 	}
 	if sensitivity != domain.SensitivitySensitive {
 		return decision{projection: ProjectionClinical}, nil
 	}
-	if !rc.Has(PermissionSensitiveRead) {
+	if !ClinicalGrantFor(rc, PermissionSensitiveRead, resource) {
 		return decision{projection: ProjectionFinancial, refusedSensitive: true}, nil
 	}
 	if req.PurposeCode == "" {
@@ -190,6 +225,9 @@ func projectReport(rec ReportRecord, p Projection) ReportRecord {
 	}
 	rec.ReportType = ""
 	rec.ReportSubtype = nil
+	rec.ExternalReportNumber = nil
+	rec.PreparationType = nil
+	rec.SpecialtyDetails = nil
 	rec.ClinicalSummary = nil
 	rec.ReviewComment = nil
 	return rec
@@ -261,6 +299,7 @@ func projectStay(rec StayRecord, p Projection) StayRecord {
 		return rec
 	}
 	rec.AdmissionDiagnosisID = nil
+	rec.MedicalReportID = nil
 	return rec
 }
 
@@ -339,7 +378,7 @@ type ClinicalDecision struct {
 // is STANDARD, which is the only honest answer for a record with no episode of care behind
 // it. The error is ErrAccessPurposeRequired and nothing else, and the caller owes the same
 // DENIED access event this package writes for its own reads.
-func DecideProjection(rc identity.RequestContext, sensitivity string, req AccessRequest) (ClinicalDecision, error) {
-	d, err := decide(rc, sensitivity, req)
+func DecideProjection(rc identity.RequestContext, sensitivity string, req AccessRequest, resource ClinicalResource) (ClinicalDecision, error) {
+	d, err := decide(rc, sensitivity, req, resource)
 	return ClinicalDecision{Projection: d.projection, RefusedSensitive: d.refusedSensitive}, err
 }

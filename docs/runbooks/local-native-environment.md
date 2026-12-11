@@ -17,6 +17,13 @@ Tüm bağımlılıklar doğal süreç olarak çalışır; Docker, Kubernetes, Va
 MinIO, `mc` ve Mailpit'i `install` betiği indirir; sürüm ve SHA-256 değerleri
 `scripts/native/versions.json` içinde sabittir, eşleşmeyen dosya kurulmaz.
 
+Go lint için `make lint` veya Windows'ta `.\scripts\dev.ps1 lint` kullanılır.
+Sürüm `.golangci-version` dosyasından okunur; ilk çalıştırmada proje için seçilen
+Go derleyicisiyle oluşturulup `tmp/tools/golangci-lint/` altında saklanır. Global
+kurulum gerekmez. `scripts/lint.sh` ve `scripts/lint.ps1` aynı sürümü kullanır;
+örneğin `powershell -File scripts/lint.ps1 run ./internal/healthfinancepolicy/...`
+yalnız belirtilen paketleri denetler. CI da aynı sürüm dosyasını okur.
+
 ## 2. Kurulum (bir kez)
 
 ```powershell

@@ -10,6 +10,37 @@ import (
 	"github.com/celikbros/kapsora/internal/billing/domain"
 )
 
+// ListInvoicePayerOptions serves invoice creation references under invoice.manage.
+func (h *Handler) ListInvoicePayerOptions(w http.ResponseWriter, r *http.Request) {
+	rc, ok := h.require(w, r, PermissionManage)
+	if !ok {
+		return
+	}
+	var fields []domain.FieldError
+	providerID := queryUUID(r, "providerOrganizationId", &fields)
+	if providerID == nil && len(fields) == 0 {
+		fields = append(fields, domain.FieldError{Field: "providerOrganizationId", Code: "REQUIRED", Message: "sağlayıcı gerekli"})
+	}
+	if len(fields) != 0 {
+		writeValidation(w, r, fields)
+		return
+	}
+	page, err := h.svc.ListInvoicePayerOptions(r.Context(), rc, *providerID, r.URL.Query().Get("cursor"), queryLimit(r))
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	items := make([]kapsorav1.BatchPayerOption, 0, len(page.Items))
+	for _, item := range page.Items {
+		items = append(items, kapsorav1.BatchPayerOption{Id: item.ID, DisplayName: item.DisplayName})
+	}
+	body := kapsorav1.InvoicePayerOptionPage{Items: items}
+	if page.NextCursor != "" {
+		body.NextCursor = &page.NextCursor
+	}
+	writeJSON(w, http.StatusOK, body)
+}
+
 // ListInvoices serves GET /invoices.
 func (h *Handler) ListInvoices(w http.ResponseWriter, r *http.Request) {
 	rc, ok := h.require(w, r, PermissionRead)
@@ -25,6 +56,9 @@ func (h *Handler) ListInvoices(w http.ResponseWriter, r *http.Request) {
 		DateFrom:               queryDate(r, "from", &fields),
 		DateTo:                 queryDate(r, "to", &fields),
 		BatchID:                queryUUID(r, "batchId", &fields),
+		CreatedDateFrom:        queryDate(r, "createdDateFrom", &fields),
+		CreatedDateTo:          queryDate(r, "createdDateTo", &fields),
+		CreatorID:              queryUUID(r, "creatorId", &fields),
 	}
 	if len(fields) > 0 {
 		writeValidation(w, r, fields)
@@ -295,6 +329,7 @@ func invoiceView(v application.InvoiceView) kapsorav1.Invoice {
 		name := rec.ProviderName
 		out.ProviderName = &name
 	}
+	out.PayerName = rec.PayerName
 	for _, row := range v.Allocations {
 		out.Allocations = append(out.Allocations, kapsorav1.InvoiceAllocation{
 			ClaimId: row.ClaimID, ClaimReference: row.ClaimReference,
@@ -337,5 +372,6 @@ func invoiceSummary(rec application.InvoiceSummaryRecord) kapsorav1.InvoiceSumma
 		name := rec.ProviderName
 		out.ProviderName = &name
 	}
+	out.PayerName = rec.PayerName
 	return out
 }

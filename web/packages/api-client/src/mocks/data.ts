@@ -45,6 +45,8 @@ export function makeIdFactory(
 
 export interface MockAccount {
   actorId: string;
+  actorType?: Schemas['TenantUser']['actorType'];
+  actorStatus?: Schemas['TenantUser']['actorStatus'];
   username: string;
   displayName: string;
   email: string;
@@ -56,9 +58,18 @@ export interface MockAccount {
    * slice is on the server.
    */
   memberships: {
+    /** IAM grant identity and system role for role-management mock projections. */
+    grantId?: string;
+    roleCode?: string;
+    isSystemRole?: boolean;
+    /** Membership without any role assignment, created only by explicit invitation consent. */
+    membershipOnly?: boolean;
     tenantCode: string;
     permissions: string[];
     scopes?: { type: string; id: string | null }[];
+    validFrom?: string | null;
+    validTo?: string | null;
+    validityEmpty?: boolean;
   }[];
 }
 
@@ -588,6 +599,7 @@ export interface StoredProvider {
   contractedFrom: string | null;
   contractedTo: string | null;
   notes: string | null;
+  requirePractitionerDiplomaNumber?: boolean;
   rowVersion: number;
 }
 
@@ -638,6 +650,7 @@ export interface StoredPractitioner {
   fullName: string;
   title: string | null;
   branchCode: string | null;
+  diplomaNumber?: string | null;
   registrationAuthority: Schemas['RegistrationAuthority'];
   /**
    * Plain registration number, kept only inside the mock so the blind-index search can be
@@ -855,6 +868,8 @@ export type StoredApprovalPolicy = Schemas['ApprovalPolicy'] & { tenantId: strin
 export type StoredDocument = Omit<Schemas['Document'], 'links' | 'downloadable'> & {
   tenantId: string;
   objectKey: string;
+  /** Immutable logical owner, set by the server for new member reservations only. */
+  ownerPersonId: string | null;
 };
 
 export type StoredDocumentLink = Schemas['DocumentLink'] & { tenantId: string };
@@ -966,6 +981,7 @@ export interface StoredMedicalReport {
   reviewedAt: string | null;
   submittedAt: string | null;
   submittedBy: string | null;
+  createdBy?: string | null;
   createdAt: string;
   rowVersion: number;
 }
@@ -1014,6 +1030,7 @@ export interface StoredInpatientStay {
   authorizationId: string | null;
   /** Clinical: that an admission has a recorded diagnosis at all is a fact about the patient. */
   admissionDiagnosisId: string | null;
+  medicalReportId?: string | null;
   authorizedDays: string | null;
   actualDays: string | null;
   releasedDays: string | null;
@@ -1187,6 +1204,10 @@ export interface StoredBooking {
   status: Schemas['BookingStatus'];
   holdExpiresAt: string | null;
   entitlementReservationId: string | null;
+  /** Frozen service quantity adopted by authorization; a test may set a smaller approval. */
+  approvedServiceNights?: string;
+  /** The entitlement conversion frozen when the hold was placed. */
+  entitlementUnitFactor?: string;
   serviceRequestId: string | null;
   authorizationId: string | null;
   voucherId: string | null;
@@ -1273,6 +1294,7 @@ export interface StoredCancellation {
   free: boolean;
   penaltyNights: number;
   releasedNights: number;
+  entitlementEffect?: Schemas['CancellationQuote']['entitlementEffect'];
   feeAmount: Decimal;
   payerFee: Decimal;
   memberFee: Decimal;
@@ -1301,6 +1323,7 @@ export interface StoredNoShow {
   reviewedAt: string | null;
   reviewComment: string | null;
   consumedNights: number;
+  entitlementEffect?: Schemas['CancellationQuote']['entitlementEffect'];
   rowVersion: number;
 }
 
@@ -1431,6 +1454,7 @@ const ADMIN_PERMISSIONS = [
   'rule.draft',
   'rule.publish',
   'pricing.quote',
+  // admin.a also holds PROGRAM_MANAGER on the real server; bulk membership is its job.
   'import.execute',
   // M4 (migrations 000027-000029).
   'worklist.read',
@@ -1447,6 +1471,8 @@ const ADMIN_PERMISSIONS = [
   'identity.user.read',
   'identity.user.manage',
   'identity.role.manage',
+  'platform.tenant_settings.read',
+  'platform.tenant_settings.manage',
   'audit.read',
   'report.read',
   'integration.manage',
@@ -1459,6 +1485,7 @@ const ADMIN_PERMISSIONS = [
   // The back office books for a member who telephoned. `booking.manage` and not
   // `booking.create`: the first is holding a room for somebody else, which is exactly what a
   // desk does, and the second is a member booking for themselves.
+  'accommodation.no_show.review',
   'accommodation.booking.manage',
 ];
 const REVIEWER_PERMISSIONS = [
@@ -1497,12 +1524,16 @@ const REVIEWER_PERMISSIONS = [
 const PROVIDER_PERMISSIONS = [
   'member.read',
   'eligibility.check',
+  'catalog.read',
+  'provider.read',
   'service_request.read',
   'service_request.create',
   'service_request.submit',
   'service_request.cancel',
   'fulfilment.record',
   'voucher.redeem',
+  'provision.generate',
+  'provision.sign',
   'health.case.read',
   'health.case.manage',
   'health.clinical.read',
@@ -1511,14 +1542,6 @@ const PROVIDER_PERMISSIONS = [
   'document.read',
   'document.link',
   'pricing.quote',
-  'organization.read',
-  'catalog.read',
-  'provider.read',
-  // The provider's billing side (WP-I5-04): raise, send, and take back a claim.
-  'claim.read',
-  'claim.create',
-  'claim.submit',
-  'claim.cancel',
 ];
 
 /**
@@ -1553,6 +1576,7 @@ const MEDICAL_REVIEWER_PERMISSIONS = [
   'member.read',
   'service_request.read',
   'service_request.review',
+  'authorization.manage',
   'health.case.read',
   'health.clinical.read',
   'health.sensitive.read',
@@ -1561,9 +1585,9 @@ const MEDICAL_REVIEWER_PERMISSIONS = [
   'claim.read',
   'claim.medical.review',
   'document.read',
+  'document.link',
   'worklist.read',
   'worklist.claim',
-  'audit.read',
 ];
 
 /**
@@ -1589,6 +1613,9 @@ const FINANCIAL_REVIEWER_PERMISSIONS = [
   'settlement.record_payment',
   'fiscal.edocument.read',
   'fiscal.edocument.match',
+  'fiscal.edocument.import',
+  'provider.read',
+  'document.upload',
   'accounting.posting.read',
   'document.read',
   'document.link',
@@ -1647,6 +1674,7 @@ const PROVIDER_BILLING_PERMISSIONS = [
   'batch.submit',
   'settlement.read',
   'fiscal.edocument.read',
+  'document.upload',
   'document.read',
   // WP-I7-05 §2.2 and WP-I7-06 §2.1.4: the provider reads its own cari ekstre and exports
   // it — scoped to its organization, watermarked, audited per download. Never
@@ -1691,6 +1719,7 @@ const PROVIDER_RESERVATION_PERMISSIONS = [
   // The desk reports a no-show with evidence, so it uploads and reads documents.
   'document.read',
   'document.upload',
+  'document.booking_evidence.link',
 ];
 
 const ORG_PREFIXES = [
@@ -1813,7 +1842,7 @@ export interface StoredClaim {
    * What the claim came from (migration 000043). Null together with `sourceId` on a claim
    * raised by hand against nothing, which is an ordinary claim.
    */
-  sourceType: Schemas['ClaimSourceType'] | null;
+  sourceType: Schemas['ClaimSourceType'] | 'INPATIENT_STAY' | null;
   sourceId: string | null;
   caseId: string | null;
   fulfilmentId: string | null;
@@ -1849,6 +1878,7 @@ export interface StoredClaimVersion {
    * What the submit decided about routing and what it found, frozen. `financialRequired` is
    * what makes "medical first, then financial" survive the medical stage.
    */
+  contractAmounts?: Record<number, string | null>;
   financialRequired: boolean;
   exceptions: Schemas['ClaimException'][];
   createdAt: string;
@@ -1925,12 +1955,24 @@ export interface StoredClaimAdjustment {
 }
 
 /**
- * The hold a claim draws on, as much of it as the claim needs. WP-I4-02 has no mock surface of
- * its own — nothing in this file serves /api/v1/authorizations — so this is the smallest honest
+ * The hold a claim draws on, as much of it as the claim needs. The request authorization mock is separate from
+ * these historical claim fixtures, which retain their own small consumption
  * stand-in: an approved quantity per service and what has been drawn from it. It exists so the
  * one rule the claim owns can be exercised, which is that an over-consumption is an exception
  * and **nothing moves**, not even the part that was left.
  */
+/** Frozen mock receipt for one inpatient claim line and authorization. */
+export interface StoredClaimLineAllocation {
+  tenantId: string;
+  versionId: string;
+  lineId: string;
+  authorizationId: string;
+  order: number;
+  plannedQuantity: string;
+  appliedQuantity: string;
+  idempotencyKey: string;
+}
+
 export interface StoredClaimAuthorization {
   id: string;
   tenantId: string;
@@ -2287,6 +2329,12 @@ export interface MockWorld {
   personRelationships: StoredPersonRelationship[];
   memberships: StoredMembership[];
   programs: StoredProgram[];
+  programTypes: {
+    tenantId: string;
+    code: string;
+    displayName: string;
+    status: 'ACTIVE' | 'INACTIVE';
+  }[];
   plans: StoredPlan[];
   planVersions: StoredPlanVersion[];
   enrollments: StoredEnrollment[];
@@ -2342,6 +2390,7 @@ export interface MockWorld {
    */
   healthAccessEvents: StoredHealthAccessEvent[];
   medicalReports: StoredMedicalReport[];
+  medicalReportRequirements: Schemas['MedicalReportRequirement'][];
   medicalReportServices: StoredMedicalReportService[];
   /**
    * The trace v1.2 10.5 step 6 asks for: which request, authorization or claim leaned on
@@ -2368,6 +2417,7 @@ export interface MockWorld {
   claimLineDecisions: StoredClaimLineDecision[];
   claimAdjustments: StoredClaimAdjustment[];
   claimAuthorizations: StoredClaimAuthorization[];
+  claimLineAllocations: StoredClaimLineAllocation[];
   // M6.
   /**
    * The accommodation vertical (WP-I6-01): the buildings, the kinds of room in them and the
@@ -2482,7 +2532,13 @@ export function buildWorld(
       username: 'admin.a',
       displayName: 'Ayşe Yönetici',
       email: 'admin.a@example.invalid',
-      memberships: [{ tenantCode: 'DEMO_A', permissions: ADMIN_PERMISSIONS }],
+      memberships: [
+        {
+          tenantCode: 'DEMO_A',
+          permissions: ADMIN_PERMISSIONS,
+          scopes: [{ type: 'TENANT', id: null }],
+        },
+      ],
     },
     {
       actorId: nextId(),
@@ -2496,7 +2552,13 @@ export function buildWorld(
       username: 'admin.b',
       displayName: 'Bora Yönetici',
       email: 'admin.b@example.invalid',
-      memberships: [{ tenantCode: 'DEMO_B', permissions: ADMIN_PERMISSIONS }],
+      memberships: [
+        {
+          tenantCode: 'DEMO_B',
+          permissions: ADMIN_PERMISSIONS,
+          scopes: [{ type: 'TENANT', id: null }],
+        },
+      ],
     },
     {
       actorId: nextId(),
@@ -2512,7 +2574,11 @@ export function buildWorld(
       displayName: 'Belgin Çift',
       email: 'both.ab@example.invalid',
       memberships: [
-        { tenantCode: 'DEMO_A', permissions: ADMIN_PERMISSIONS },
+        {
+          tenantCode: 'DEMO_A',
+          permissions: ADMIN_PERMISSIONS,
+          scopes: [{ type: 'TENANT', id: null }],
+        },
         { tenantCode: 'DEMO_B', permissions: REVIEWER_PERMISSIONS },
       ],
     },
@@ -2819,6 +2885,21 @@ export function buildWorld(
     rowVersion: 1,
   };
   const programs: StoredProgram[] = [programHealth, programPhysio];
+  const programTypes: MockWorld['programTypes'] = tenants
+    .map((tenant) => tenant.id)
+    .flatMap((tenantId) => [
+      { tenantId, code: 'EMPLOYEE_BENEFIT', displayName: 'Çalışan Faydası', status: 'ACTIVE' },
+      { tenantId, code: 'MEMBER_PROGRAM', displayName: 'Üye Programı', status: 'ACTIVE' },
+      { tenantId, code: 'SOCIAL_SUPPORT', displayName: 'Sosyal Destek', status: 'ACTIVE' },
+      { tenantId, code: 'CUSTOMER_PRIVILEGE', displayName: 'Müşteri Ayrıcalığı', status: 'ACTIVE' },
+      {
+        tenantId,
+        code: 'INSURANCE_ASSISTANCE',
+        displayName: 'Sigorta Asistansı',
+        status: 'ACTIVE',
+      },
+      { tenantId, code: 'STUDENT_SUPPORT', displayName: 'Öğrenci Desteği', status: 'ACTIVE' },
+    ]);
 
   const planFamilyHealth: StoredPlan = {
     id: nextId(),
@@ -4470,6 +4551,7 @@ export function buildWorld(
       sha256: scanned ? pseudoHash(`${filename}:${id}`) : null,
       scanStatus,
       ownerOrganizationId: providerRel.id,
+      ownerPersonId: null,
       duplicateOfDocumentId: null,
       uploadedBy: providerActorId,
       uploadedAt: isoDaysAgo(base, 7),
@@ -4830,7 +4912,13 @@ export function buildWorld(
       username: 'financial.reviewer',
       displayName: 'Fuat Mali Değerlendirici',
       email: 'financial.reviewer@example.invalid',
-      memberships: [{ tenantCode: 'DEMO_A', permissions: FINANCIAL_REVIEWER_PERMISSIONS }],
+      memberships: [
+        {
+          tenantCode: 'DEMO_A',
+          permissions: FINANCIAL_REVIEWER_PERMISSIONS,
+          scopes: [{ type: 'TENANT', id: null }],
+        },
+      ],
     },
     {
       actorId: nextId(),
@@ -5070,6 +5158,7 @@ export function buildWorld(
       reviewedAt: decided ? isoDaysAgo(base, daysAgo - 1) : null,
       submittedAt: status === 'DRAFT' ? null : isoDaysAgo(base, daysAgo),
       submittedBy: status === 'DRAFT' ? null : providerActorId,
+      createdBy: providerActorId,
       createdAt: isoDaysAgo(base, daysAgo),
       rowVersion: status === 'DRAFT' ? 1 : 3,
       ...rest,
@@ -5241,8 +5330,9 @@ export function buildWorld(
   const claimLineDecisions: StoredClaimLineDecision[] = [];
   const claimAdjustments: StoredClaimAdjustment[] = [];
 
-  // The hold two of the claims draw on. WP-I4-02 has no mock surface, so this is the claim's
-  // own minimal stand-in; see StoredClaimAuthorization.
+  // Historical hold used by two claim fixtures, independent of the request-screen mock;
+  // see StoredClaimAuthorization.
+  const claimLineAllocations: StoredClaimLineAllocation[] = [];
   const claimAuthorizations: StoredClaimAuthorization[] = [
     {
       id: nextId(-30 * 86_400_000),
@@ -7048,7 +7138,12 @@ export function buildWorld(
       status: status === 'DRAFT' ? 'DRAFT' : 'PENDING_REVIEW',
       lines: [line(defGpVisit.id, 'MONEY', 1, Number(requested) * 100)],
     });
-    const receipt = documentOf('fis-' + String(daysAgo) + '.pdf', 'PERSONAL', 'CLEAN');
+    // These are the verified member-upload receipts in this fixture. Other old rows stay
+    // unbound; a current grant or an arbitrary link cannot establish their ownership.
+    const receipt = documentOf('fis-' + String(daysAgo) + '.pdf', 'PERSONAL', 'CLEAN', {
+      ownerOrganizationId: null,
+      ownerPersonId: boundMember.id,
+    });
     const submitted = status !== 'DRAFT' && status !== 'CANCELLED';
     const decided =
       status === 'APPROVED' ||
@@ -7271,6 +7366,53 @@ export function buildWorld(
     ],
   });
 
+  // Synthetic policy-only personas for UI/API mock verification; no live role grants.
+  accounts.push(
+    {
+      actorId: nextId(),
+      username: 'policy.reader',
+      displayName: 'Politika Okuyucu',
+      email: 'policy.reader@example.invalid',
+      memberships: [{ tenantCode: 'DEMO_A', permissions: ['health_finance_policy.read'] }],
+    },
+    {
+      actorId: nextId(),
+      username: 'policy.author',
+      displayName: 'Politika Hazırlayan',
+      email: 'policy.author@example.invalid',
+      memberships: [
+        {
+          tenantCode: 'DEMO_A',
+          permissions: ['health_finance_policy.read', 'health_finance_policy.draft'],
+        },
+      ],
+    },
+    {
+      actorId: nextId(),
+      username: 'policy.publisher',
+      displayName: 'Politika Onaylayan',
+      email: 'policy.publisher@example.invalid',
+      memberships: [
+        {
+          tenantCode: 'DEMO_A',
+          permissions: ['health_finance_policy.read', 'health_finance_policy.publish'],
+        },
+      ],
+    },
+    {
+      actorId: nextId(),
+      username: 'policy.author.b',
+      displayName: 'Diğer Kurum Hazırlayan',
+      email: 'policy.author.b@example.invalid',
+      memberships: [
+        {
+          tenantCode: 'DEMO_B',
+          permissions: ['health_finance_policy.read', 'health_finance_policy.draft'],
+        },
+      ],
+    },
+  );
+
   return {
     tenants,
     accounts,
@@ -7281,6 +7423,7 @@ export function buildWorld(
     personRelationships,
     memberships,
     programs,
+    programTypes,
     plans,
     planVersions,
     enrollments,
@@ -7329,6 +7472,7 @@ export function buildWorld(
     diagnoses,
     healthAccessEvents,
     medicalReports,
+    medicalReportRequirements: [],
     medicalReportServices,
     medicalReportUsages,
     inpatientStays,
@@ -7340,6 +7484,7 @@ export function buildWorld(
     claimLineDecisions,
     claimAdjustments,
     claimAuthorizations,
+    claimLineAllocations,
     properties,
     roomTypes,
     inventoryDays,
@@ -8063,6 +8208,7 @@ export function toProvider(world: MockWorld, p: StoredProvider): Schemas['Provid
     contractedFrom: p.contractedFrom,
     contractedTo: p.contractedTo,
     notes: p.notes,
+    requirePractitionerDiplomaNumber: p.requirePractitionerDiplomaNumber ?? false,
     rowVersion: p.rowVersion,
   };
 }
@@ -8136,6 +8282,7 @@ export function toPractitioner(world: MockWorld, p: StoredPractitioner): Schemas
     fullName: p.fullName,
     title: p.title,
     branchCode: p.branchCode,
+    ...(p.diplomaNumber ? { diplomaNumber: p.diplomaNumber } : {}),
     registrationAuthority: p.registrationAuthority,
     maskedRegistrationNumber: maskIdentifier('OTHER', p.registrationNumber),
     validFrom: p.validFrom,
@@ -8421,6 +8568,22 @@ export function organizationDisplayName(
   return world.organizations.get(rel.organizationId)?.displayName ?? null;
 }
 
+/**
+ * The catalogue code and name of a service definition, read from the record's own tenant on
+ * the way out, as the server reads them: a reader who may not browse the catalogue still sees
+ * which service a line names. Absent — not empty — when the definition cannot be read.
+ */
+export function serviceLabelOf(
+  world: MockWorld,
+  tenantId: string,
+  serviceDefinitionId: string,
+): { serviceCode?: string; serviceName?: string } {
+  const definition = world.serviceDefinitions.find(
+    (d) => d.id === serviceDefinitionId && d.tenantId === tenantId,
+  );
+  return definition ? { serviceCode: definition.code, serviceName: definition.name } : {};
+}
+
 export function toServiceRequest(
   world: MockWorld,
   request: StoredServiceRequest,
@@ -8430,7 +8593,10 @@ export function toServiceRequest(
     ...rest,
     personDisplayName: personDisplayName(world, request.personId),
     providerDisplayName: organizationDisplayName(world, request.providerOrganizationId),
-    items: currentVersionOf(world, request)?.items ?? [],
+    items: (currentVersionOf(world, request)?.items ?? []).map((item) => ({
+      ...item,
+      ...serviceLabelOf(world, request.tenantId, item.serviceDefinitionId),
+    })),
   };
 }
 
@@ -8588,13 +8754,50 @@ export function toDocumentLink(link: StoredDocumentLink): Schemas['DocumentLink'
   return rest;
 }
 
-export function toDocument(world: MockWorld, doc: StoredDocument): Schemas['Document'] {
-  const { tenantId: _tenantId, objectKey: _objectKey, ...rest } = doc;
+export function memberDocumentLinkAllowed(
+  world: MockWorld,
+  link: StoredDocumentLink,
+  tenantId: string,
+  personId: string,
+): boolean {
+  if (
+    link.tenantId !== tenantId ||
+    link.aggregateType !== 'SERVICE_REQUEST' ||
+    link.documentTypeCode !== 'RECEIPT' ||
+    link.requiredPermission !== null
+  )
+    return false;
+  return world.serviceRequests.some(
+    (request) =>
+      request.tenantId === tenantId &&
+      request.id === link.aggregateId &&
+      request.personId === personId,
+  );
+}
+
+export function toDocument(
+  world: MockWorld,
+  doc: StoredDocument,
+  memberPersonId: string | null = null,
+): Schemas['Document'] {
+  const {
+    tenantId: _tenantId,
+    objectKey: _objectKey,
+    ownerPersonId: _ownerPersonId,
+    duplicateOfDocumentId,
+    ...rest
+  } = doc;
   return {
     ...rest,
+    ...(memberPersonId === null ? { duplicateOfDocumentId } : {}),
     downloadable: documentDownloadable(doc),
     links: world.documentLinks
-      .filter((l) => l.documentId === doc.id)
+      .filter(
+        (l) =>
+          l.documentId === doc.id &&
+          (memberPersonId === null ||
+            memberDocumentLinkAllowed(world, l, doc.tenantId, memberPersonId)),
+      )
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .map(toDocumentLink),
   };

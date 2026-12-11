@@ -55,6 +55,19 @@ func (Repository) GetProgramType(ctx context.Context, tx pgx.Tx, tenantID uuid.U
 	return application.CatalogRow{Code: row.Code, DisplayName: row.DisplayName, Status: row.Status}, nil
 }
 
+// ListActiveProgramTypes implements application.Repository.
+func (Repository) ListActiveProgramTypes(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) ([]application.CatalogRow, error) {
+	rows, err := sqlcgen.New(tx).ListActiveProgramTypes(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("benefit: list program types: %w", err)
+	}
+	out := make([]application.CatalogRow, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, application.CatalogRow{Code: row.Code, DisplayName: row.DisplayName, Status: row.Status})
+	}
+	return out, nil
+}
+
 // GetOrganization implements application.Repository.
 func (Repository) GetOrganization(ctx context.Context, tx pgx.Tx, tenantID, organizationID uuid.UUID) (application.OrganizationRow, error) {
 	row, err := sqlcgen.New(tx).GetBenefitOrganization(ctx, sqlcgen.GetBenefitOrganizationParams{TenantID: tenantID, ID: organizationID})

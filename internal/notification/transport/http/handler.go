@@ -177,9 +177,9 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		problem(w, r, http.StatusBadRequest, "generic/cursor-invalid", "CURSOR_INVALID",
 			"Sayfa imleci geçersiz", "")
 	default:
-		// A notification error carries no personal data: this module stores ids, codes,
-		// safe variables and statuses, and a rendered body never reaches an error at all.
-		h.logger.Error("notification command failed", "error", err)
+		// Unexpected database or provider errors may contain arbitrary details. Keep
+		// the request correlation and error class, never the wrapped message.
+		h.logger.Error("notification command failed", "request_id", httpx.RequestIDFrom(r.Context()), "error_type", fmt.Sprintf("%T", err))
 		problem(w, r, http.StatusInternalServerError, "generic/internal-error", "INTERNAL_ERROR",
 			"Beklenmeyen hata", "")
 	}

@@ -115,8 +115,9 @@ SELECT i.id, i.queue_id, i.aggregate_type, i.aggregate_id, i.title, i.priority,
 
 -- name: ListWorkItems :many
 -- `assigned_to_me` and `overdue` are the two questions the morning list is: what is mine,
--- and what is late. `overdue` is answered from the item's own due_at, never from the
--- queue's SLA, so an item is late by the clock it was given.
+-- and what unresolved work is late. The overdue filter uses the item's own due_at,
+-- never the queue's current SLA. Finished work remains available through the unfiltered
+-- history/status view, but cannot appear in the operational overdue=true view.
 SELECT i.id, i.queue_id, i.aggregate_type, i.aggregate_id, i.title, i.priority,
        i.assignee_actor_id, i.assigned_at, i.due_at, i.sla_minutes_snapshot, i.status,
        i.outcome_code, i.completed_at, i.completed_by, i.escalated_at,
@@ -139,10 +140,9 @@ SELECT i.id, i.queue_id, i.aggregate_type, i.aggregate_id, i.title, i.priority,
         OR i.aggregate_type = sqlc.narg('aggregate_type')::text)
    AND (sqlc.narg('aggregate_id')::uuid IS NULL OR i.aggregate_id = sqlc.narg('aggregate_id')::uuid)
    AND (sqlc.narg('overdue')::boolean IS NULL
-        OR (sqlc.narg('overdue')::boolean
-            AND i.due_at IS NOT NULL AND i.due_at < sqlc.arg('as_of'))
-        OR (NOT sqlc.narg('overdue')::boolean
-            AND (i.due_at IS NULL OR i.due_at >= sqlc.arg('as_of'))))
+        OR sqlc.narg('overdue')::boolean =
+           (i.status IN ('OPEN','CLAIMED','ESCALATED')
+            AND i.due_at IS NOT NULL AND i.due_at < sqlc.arg('as_of')))
    AND (sqlc.narg('cursor_created_at')::timestamptz IS NULL
         OR (i.created_at, i.id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
  ORDER BY i.created_at DESC, i.id DESC
@@ -216,6 +216,7 @@ SELECT i.id, i.queue_id, i.status, q.escalation_queue_id
   JOIN workflow.work_queue q ON q.tenant_id = i.tenant_id AND q.id = i.queue_id
  WHERE i.tenant_id = sqlc.arg('tenant_id')
    AND i.status IN ('OPEN','CLAIMED')
+   AND i.aggregate_type <> 'FISCAL_MOCK_RESPONSE'
    AND i.escalated_at IS NULL
    AND i.due_at IS NOT NULL
    AND i.due_at < sqlc.arg('as_of')
@@ -381,14 +382,32 @@ UPDATE workflow.work_item
 -- The other half: the module that raised the work says it is finished, because the thing the
 -- work was about has been decided. OPEN as well as CLAIMED, so a decision taken by somebody
 -- who never picked the item up still closes it rather than leaving a queue full of work
--- nobody has to do.
-UPDATE workflow.work_item
-   SET status       = 'COMPLETED',
-       outcome_code = sqlc.arg('outcome_code'),
-       completed_at = now(),
-       completed_by = sqlc.narg('completed_by'),
-       updated_by   = sqlc.narg('actor_id')
- WHERE tenant_id = sqlc.arg('tenant_id')
-   AND aggregate_type = sqlc.arg('aggregate_type')
-   AND aggregate_id = sqlc.arg('aggregate_id')
-   AND status IN ('OPEN', 'CLAIMED');
+-- nobody has to do. ESCALATED is also closed only here, by the module that owns the
+-- source decision; the generic worklist Complete command must not decide that source.
+WITH prior AS (
+    SELECT id, status
+      FROM workflow.work_item
+     WHERE tenant_id = sqlc.arg('tenant_id')
+       AND aggregate_type = sqlc.arg('aggregate_type')
+       AND aggregate_id = sqlc.arg('aggregate_id')
+       AND status IN ('OPEN', 'CLAIMED', 'ESCALATED')
+     FOR UPDATE
+), closed AS (
+    UPDATE workflow.work_item i
+       SET status       = 'COMPLETED',
+           outcome_code = sqlc.arg('outcome_code'),
+           completed_at = now(),
+           completed_by = sqlc.narg('completed_by'),
+           updated_by   = sqlc.narg('actor_id')
+      FROM prior p
+     WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.id = p.id
+     RETURNING i.id, p.status AS from_status
+)
+INSERT INTO workflow.status_event (tenant_id, aggregate_type, aggregate_id,
+    from_status, to_status, transition_code, actor_id, metadata_json)
+SELECT sqlc.arg('tenant_id'), 'WORK_ITEM', c.id, c.from_status,
+       'COMPLETED', 'SOURCE_DECISION', sqlc.narg('actor_id'),
+       jsonb_build_object('source_aggregate_type', sqlc.arg('aggregate_type'),
+                          'source_aggregate_id', sqlc.arg('aggregate_id'),
+                          'outcome_code', sqlc.arg('outcome_code'))
+  FROM closed c;

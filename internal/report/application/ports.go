@@ -35,6 +35,7 @@ import (
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
 	"github.com/celikbros/kapsora/internal/platform/objectstore"
+	"github.com/celikbros/kapsora/internal/report/authority"
 )
 
 // Permissions guarding this package. `report.read` is in the catalogue from migration 000008 and
@@ -118,21 +119,15 @@ func (s Scope) IDs() []uuid.UUID {
 	return s.OrganizationIDs
 }
 
-// scopeOf reads the caller's organization grants. A tenant-wide actor has none.
-func scopeOf(rc identity.RequestContext) Scope {
-	var ids []uuid.UUID
-	for _, s := range rc.Scopes {
-		if s.Type != ScopeOrganization {
-			continue
-		}
-		if ids == nil {
-			ids = []uuid.UUID{}
-		}
-		if s.ID.Valid {
-			ids = append(ids, s.ID.UUID)
-		}
+// readScope adapts permission-specific report.read grants to the repository's
+// SQL boundary. Scope{} means a real TENANT read grant; an impossible ID keeps
+// missing or malformed provenance from becoming an unrestricted query.
+func readScope(rc identity.RequestContext) Scope {
+	grant := authority.For(rc, authority.Read)
+	if grant.Tenant {
+		return Scope{}
 	}
-	return Scope{OrganizationIDs: ids}
+	return Scope{OrganizationIDs: grant.IDs()}
 }
 
 // ---------------------------------------------------------------------------
@@ -481,6 +476,7 @@ type ExportFilter struct {
 // ExportQueryOptions is the repository-level export list request.
 type ExportQueryOptions struct {
 	RequestedBy *uuid.UUID
+	ScopeIDs    []uuid.UUID
 	Kind        string
 	Status      string
 	After       *httpx.Cursor
@@ -565,6 +561,10 @@ type Repository interface {
 	ReconciliationTotals(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, q RunQuery) (ReconciliationTotals, error)
 	ReconciliationDifferences(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, q RunQuery, asOf time.Time, limit int) ([]ReconciliationDifference, error)
 	NextRunNo(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, scope string, provider *uuid.UUID, from, to time.Time, currency string) (int, error)
+	// OpenDifferenceItemExists reports whether an earlier tenant-wide run of the same period and
+	// currency already has an open work item, so a second sweep does not raise the same work
+	// twice.
+	OpenDifferenceItemExists(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, from, to time.Time, currency string) (bool, error)
 	// CreateRun is the only write. There is deliberately no UpdateRun and no DeleteRun: the
 	// table is append-only in the schema, and a method that existed here would be a method
 	// somebody eventually called.
@@ -584,7 +584,7 @@ type Repository interface {
 	WorkItemsPastSLA(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, asOf time.Time) (WorkItemFigure, error)
 
 	CreateExport(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewExportRow) (Export, error)
-	GetExport(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, requestedBy *uuid.UUID) (Export, error)
+	GetExport(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, requestedBy *uuid.UUID, scopeIDs []uuid.UUID) (Export, error)
 	LockExport(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) (Export, error)
 	ListExports(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, q ExportQueryOptions) ([]Export, error)
 	MarkExportRunning(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) (bool, error)

@@ -31,6 +31,7 @@ import {
   guardTenant,
   hasStepUp,
   notFound,
+  organizationScope,
   parseIfMatch,
   parseLimit,
   pathParam,
@@ -126,8 +127,10 @@ export function providerHandlers(api: MockApi): HttpHandler[] {
       const status = url.searchParams.get('status');
       const networkTier = url.searchParams.get('networkTier');
       const q = (url.searchParams.get('q') ?? '').trim().toLocaleLowerCase('tr');
+      const allowed = organizationScope(api, g.session, g.tenantId);
       const rows = world()
         .providers.filter((p) => p.tenantId === g.tenantId)
+        .filter((p) => allowed === null || allowed.includes(p.tenantOrganizationId))
         .filter((p) => !providerType || p.providerType === providerType)
         .filter((p) => !status || p.status === status)
         .filter((p) => !networkTier || p.networkTier === networkTier)
@@ -274,6 +277,9 @@ export function providerHandlers(api: MockApi): HttpHandler[] {
       if ('error' in g) return g.error;
       const provider = findProvider(g.tenantId, pathParam(params, 'providerId'));
       if (!provider) return notFound(api);
+      const allowed = organizationScope(api, g.session, g.tenantId);
+      if (allowed !== null && !allowed.includes(provider.tenantOrganizationId))
+        return notFound(api);
       return HttpResponse.json(toProvider(world(), provider), {
         headers: { ETag: etagOf(provider.rowVersion) },
       });
@@ -314,6 +320,8 @@ export function providerHandlers(api: MockApi): HttpHandler[] {
         provider.contractedTo = (patch['contractedTo'] as string | null) ?? null;
       }
       if ('notes' in patch) provider.notes = (patch['notes'] as string | null) ?? null;
+      if (typeof patch['requirePractitionerDiplomaNumber'] === 'boolean')
+        provider.requirePractitionerDiplomaNumber = patch['requirePractitionerDiplomaNumber'];
       provider.rowVersion += 1;
       return HttpResponse.json(toProvider(world(), provider), {
         headers: { ETag: etagOf(provider.rowVersion) },
@@ -579,6 +587,9 @@ export function providerHandlers(api: MockApi): HttpHandler[] {
       if ('error' in g) return g.error;
       const provider = findProvider(g.tenantId, pathParam(params, 'providerId'));
       if (!provider) return notFound(api);
+      const allowed = organizationScope(api, g.session, g.tenantId);
+      if (allowed !== null && !allowed.includes(provider.tenantOrganizationId))
+        return notFound(api);
       const url = new URL(request.url);
       const limit = parseLimit(url);
       if (limit === 'invalid') {
@@ -621,6 +632,9 @@ export function providerHandlers(api: MockApi): HttpHandler[] {
       if (!body.registrationNumber) {
         errors.push({ field: 'registrationNumber', code: 'REQUIRED' });
       }
+      if (provider.requirePractitionerDiplomaNumber && !body.diplomaNumber) {
+        errors.push({ field: 'diplomaNumber', code: 'REQUIRED' });
+      }
       if (errors.length > 0) {
         return problem(api, 422, 'VALIDATION_FAILED', 'Doğrulama hatası', { errors });
       }
@@ -647,6 +661,7 @@ export function providerHandlers(api: MockApi): HttpHandler[] {
         fullName: body.fullName,
         title: body.title ?? null,
         branchCode: body.branchCode ?? null,
+        diplomaNumber: body.diplomaNumber ?? null,
         registrationAuthority: body.registrationAuthority,
         registrationNumber: body.registrationNumber,
         validFrom: body.validFrom ?? null,
@@ -718,7 +733,20 @@ export function providerHandlers(api: MockApi): HttpHandler[] {
         return problem(api, 422, 'VALIDATION_FAILED', 'Doğrulama hatası', { errors });
       }
       if (typeof patch['fullName'] === 'string') practitioner.fullName = patch['fullName'];
-      for (const field of ['title', 'branchCode', 'personId', 'validFrom', 'validTo'] as const) {
+      const provider = findProvider(g.tenantId, practitioner.providerId);
+      if (provider?.requirePractitionerDiplomaNumber && patch['diplomaNumber'] === null) {
+        return problem(api, 422, 'VALIDATION_FAILED', 'Doğrulama hatası', {
+          errors: [{ field: 'diplomaNumber', code: 'REQUIRED' }],
+        });
+      }
+      for (const field of [
+        'title',
+        'branchCode',
+        'diplomaNumber',
+        'personId',
+        'validFrom',
+        'validTo',
+      ] as const) {
         if (field in patch) practitioner[field] = (patch[field] as string | null) ?? null;
       }
       if (typeof patch['status'] === 'string') {

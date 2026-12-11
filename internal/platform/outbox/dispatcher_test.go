@@ -1,10 +1,13 @@
 package outbox
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,12 +15,34 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/celikbros/kapsora/internal/platform/dbtest"
 	"github.com/celikbros/kapsora/internal/platform/sqlcgen"
 )
 
 const testEventType = "test.aggregate.created"
+
+func TestHandlerPanicOmitsPayloadFromLogAndFailure(t *testing.T) {
+	const private = "PRIVATE_OUTBOX_PAYLOAD_MARKER"
+	var logs bytes.Buffer
+	d := &Dispatcher{opts: Options{Logger: slog.New(slog.NewJSONHandler(&logs, nil))}}
+	id := uuid.New()
+	err := d.callHandler(context.Background(), func(context.Context, Delivery) error {
+		panic(private)
+	}, Delivery{ID: id, Type: testEventType})
+	if KindOf(err) != KindPermanent {
+		t.Fatalf("panic kind = %s, want PERMANENT", KindOf(err))
+	}
+	if strings.Contains(err.Error(), private) || strings.Contains(logs.String(), private) {
+		t.Fatal("panic payload leaked into retry error or log")
+	}
+	for _, want := range []string{id.String(), testEventType, `"panic_type":"string"`} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("safe panic context %q missing from log: %s", want, logs.String())
+		}
+	}
+}
 
 func quietOptions(o Options) Options {
 	o.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -50,6 +75,19 @@ func publishN(t *testing.T, h *dbtest.Harness, tenant uuid.UUID, n int, eventTyp
 		t.Fatalf("publish: %v", err)
 	}
 	return ids
+}
+
+func failureMessage(t *testing.T, h *dbtest.Harness, id uuid.UUID) string {
+	t.Helper()
+	var message *string
+	if err := h.Admin.QueryRow(context.Background(),
+		`SELECT last_error_message FROM system.outbox_event WHERE id=$1`, id).Scan(&message); err != nil {
+		t.Fatal(err)
+	}
+	if message == nil {
+		t.Fatal("outbox failure has no durable summary")
+	}
+	return *message
 }
 
 func TestPublishRollsBackWithTransactionAndDeduplicates(t *testing.T) {
@@ -147,6 +185,7 @@ func TestDispatchProcessesEachEventExactlyOnceWithConcurrentDispatchers(t *testi
 }
 
 func TestTransientFailuresRetryThenDeadLetter(t *testing.T) {
+	const private = "PRIVATE_OUTBOX_DRIVER_DETAIL_MARKER"
 	h := dbtest.New(t)
 	tenant := h.CreateTenant("OB_RETRY")
 	ids := publishN(t, h, tenant, 1, testEventType)
@@ -155,7 +194,9 @@ func TestTransientFailuresRetryThenDeadLetter(t *testing.T) {
 	d := New(h.App, quietOptions(Options{MaxAttempts: 3, BaseBackoff: time.Nanosecond, MaxBackoff: time.Millisecond}))
 	d.Handle(testEventType, func(ctx context.Context, del Delivery) error {
 		calls.Add(1)
-		return Transient(errors.New("downstream unavailable"))
+		return Transient(fmt.Errorf("downstream: %w", &pgconn.PgError{
+			Code: "23505", Detail: "Key (identifier)=(" + private + ") already exists",
+		}))
 	})
 
 	ctx, cancel := h.Ctx()
@@ -180,6 +221,10 @@ func TestTransientFailuresRetryThenDeadLetter(t *testing.T) {
 		if row.LastErrorCode == nil || *row.LastErrorCode != "TRANSIENT" {
 			t.Fatalf("error code = %v", row.LastErrorCode)
 		}
+		message := failureMessage(t, h, ids[0])
+		if message != "handler failed (TRANSIENT)" || strings.Contains(message, private) {
+			t.Fatalf("unsafe transient failure summary: %q", message)
+		}
 	}
 	if calls.Load() != 3 {
 		t.Fatalf("handler called %d times, want 3", calls.Load())
@@ -190,15 +235,57 @@ func TestTransientFailuresRetryThenDeadLetter(t *testing.T) {
 	}
 }
 
+func TestCriticalTransientDeliveryContinuesAfterAttemptLimit(t *testing.T) {
+	h := dbtest.New(t)
+	tenant := h.CreateTenant("OB_CRITICAL_RETRY")
+	ids := publishN(t, h, tenant, 1, testEventType)
+	d := New(h.App, quietOptions(Options{MaxAttempts: 2, BaseBackoff: time.Nanosecond,
+		MaxBackoff: time.Millisecond, RetryUntilSuccess: map[string]bool{testEventType: true}}))
+	var calls atomic.Int32
+	d.Handle(testEventType, func(context.Context, Delivery) error {
+		if calls.Add(1) <= 3 {
+			return Transient(errors.New("scanner unavailable"))
+		}
+		return nil
+	})
+	ctx, cancel := h.Ctx()
+	defer cancel()
+	q := sqlcgen.New(h.Admin)
+	for i := 1; i <= 4; i++ {
+		time.Sleep(2 * time.Millisecond)
+		if _, err := d.RunOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		row, err := q.GetOutboxEvent(ctx, ids[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "FAILED"
+		if i == 4 {
+			want = "SUCCEEDED"
+		}
+		if row.Status != want {
+			t.Fatalf("attempt %d: status %s, want %s", i, row.Status, want)
+		}
+	}
+}
+
 func TestPermanentAndPanicDeadLetterImmediately(t *testing.T) {
+	const privatePanic = "PRIVATE_PERSISTED_PANIC_MARKER"
 	h := dbtest.New(t)
 	tenant := h.CreateTenant("OB_PERM")
 	permanentIDs := publishN(t, h, tenant, 1, "test.aggregate.permanent")
 	panicIDs := publishN(t, h, tenant, 1, "test.aggregate.panics")
+	fanoutIDs := publishN(t, h, tenant, 1, "test.aggregate.fanout")
 
 	d := New(h.App, quietOptions(Options{}))
 	d.Handle("test.aggregate.permanent", func(context.Context, Delivery) error { return Permanent(errors.New("bad payload")) })
-	d.Handle("test.aggregate.panics", func(context.Context, Delivery) error { panic("boom") })
+	d.Handle("test.aggregate.panics", func(context.Context, Delivery) error { panic(privatePanic) })
+	var fanoutContinued bool
+	d.Handle("test.aggregate.fanout", All(
+		func(context.Context, Delivery) error { panic(privatePanic) },
+		func(context.Context, Delivery) error { fanoutContinued = true; return nil },
+	))
 
 	ctx, cancel := h.Ctx()
 	defer cancel()
@@ -206,13 +293,20 @@ func TestPermanentAndPanicDeadLetterImmediately(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := sqlcgen.New(h.Admin)
-	for _, id := range []uuid.UUID{permanentIDs[0], panicIDs[0]} {
+	if !fanoutContinued {
+		t.Fatal("fanout stopped after a subscriber panic")
+	}
+	for _, id := range []uuid.UUID{permanentIDs[0], panicIDs[0], fanoutIDs[0]} {
 		row, err := q.GetOutboxEvent(ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if row.Status != "DEAD_LETTER" || row.AttemptCount != 1 || row.LastErrorCode == nil || *row.LastErrorCode != "PERMANENT" {
 			t.Fatalf("event %s: %+v", id, row)
+		}
+		message := failureMessage(t, h, id)
+		if message != "handler failed (PERMANENT)" || strings.Contains(message, privatePanic) {
+			t.Fatalf("event %s has unsafe failure summary: %q", id, message)
 		}
 	}
 }

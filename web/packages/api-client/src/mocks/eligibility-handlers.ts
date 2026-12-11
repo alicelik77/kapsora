@@ -6,7 +6,13 @@
  */
 import { HttpResponse, http, type HttpHandler } from 'msw';
 
-import { reachableEntitlementAccounts, type MockWorld, type StoredEvaluation } from './data';
+import {
+  reachableEntitlementAccounts,
+  type MockWorld,
+  type ReachableAccount,
+  type StoredEnrollment,
+  type StoredEvaluation,
+} from './data';
 import type {
   EligibilityBalance,
   EligibilityCheckRequest as DecimalRequest,
@@ -15,7 +21,8 @@ import type {
   EligibilityItemResult,
 } from '../decimals';
 import type { MockApi } from './handlers';
-import { ANY, guardTenant, pathParam, problem, readJson, wait } from './handlers';
+import { ANY, guardTenant, hasPermission, pathParam, problem, readJson, wait } from './handlers';
+import { requestAuthorityAllows } from './request-authority';
 
 // The mock speaks the wire format: quantities are decimal strings (see ../decimals.ts).
 type Result = DecimalResult;
@@ -62,6 +69,45 @@ function lessThan(a: string, b: string): boolean {
   const an = BigInt(ai ?? '0') * 1_000_000n + BigInt((af + '000000').slice(0, 6));
   const bn = BigInt(bi ?? '0') * 1_000_000n + BigInt((bf + '000000').slice(0, 6));
   return an < bn;
+}
+
+/** The accounts opened for this enrollment's published definitions, including its own principal. */
+function pinnedAccounts(
+  world: MockWorld,
+  tenantId: string,
+  enrollment: StoredEnrollment,
+  planVersionId: string,
+  serviceDate: string,
+  reachable: ReachableAccount[],
+): ReachableAccount[] {
+  const version = world.planVersions.find((v) => v.id === planVersionId && v.tenantId === tenantId);
+  if (!version) return [];
+  const membership = world.memberships.find(
+    (m) => m.id === enrollment.sponsorMembershipId && m.tenantId === tenantId,
+  );
+  const allowed = new Set<string>();
+  for (const definition of version.definitions) {
+    if (definition.status !== 'ACTIVE') continue;
+    let holderId = enrollment.id;
+    if (definition.familyShared && membership?.principalMembershipId) {
+      const principal = world.enrollments
+        .filter(
+          (e) =>
+            e.tenantId === tenantId &&
+            e.sponsorMembershipId === membership.principalMembershipId &&
+            e.planId === enrollment.planId &&
+            (e.status === 'PENDING' || e.status === 'ACTIVE') &&
+            active(e.validFrom, e.validTo, serviceDate),
+        )
+        .sort((a, b) => b.validFrom.localeCompare(a.validFrom))[0];
+      if (principal) holderId = principal.id;
+    }
+    allowed.add(`${holderId}:${definition.id}`);
+  }
+  return reachable.filter(
+    ({ account }) =>
+      account.status === 'OPEN' && allowed.has(`${account.enrollmentId}:${account.definition.id}`),
+  );
 }
 
 /**
@@ -162,10 +208,17 @@ export function resolveEligibility(
     }
   }
 
-  // Balances of every account the person can reach on the date.
-  const reachable = person
+  // General checks retain the person's full reachable set. An explicitly selected
+  // enrollment uses only accounts of its published definitions and correct holder.
+  const personReachable = person
     ? reachableEntitlementAccounts(world, tenantId, person.id, serviceDate)
     : [];
+  const reachable =
+    input.enrollmentId && chosen?.status === 'ACTIVE' && planVersionId
+      ? pinnedAccounts(world, tenantId, chosen, planVersionId, serviceDate, personReachable)
+      : input.enrollmentId
+        ? []
+        : personReachable;
   const balances: EligibilityBalance[] = reachable.map((r) => ({
     entitlementCode: r.account.definition.code,
     available: r.account.available,
@@ -335,10 +388,39 @@ export function eligibilityHandlers(api: MockApi): HttpHandler[] {
 
     http.get(`${ANY}/api/v1/eligibility/evaluations/:evaluationId`, async ({ request, params }) => {
       await wait(api);
-      const g = guardTenant(api, request, 'eligibility.check', false);
+      // A checker reads any evaluation of the tenant. A request reader reads the evaluation a
+      // request it may read carries, and nothing else: any other id is 404, so a reviewer
+      // without eligibility.check cannot walk the tenant's checks by id.
+      const session = api.session;
+      const checker =
+        session && session.activeTenantId
+          ? hasPermission(api, session, session.activeTenantId, 'eligibility.check')
+          : false;
+      const g = guardTenant(
+        api,
+        request,
+        checker ? 'eligibility.check' : 'service_request.read',
+        false,
+      );
       if ('error' in g) return g.error;
-      const stored = world().evaluations.get(pathParam(params, 'evaluationId'));
-      if (!stored || stored.tenantId !== g.tenantId) {
+      const evaluationId = pathParam(params, 'evaluationId');
+      const stored = world().evaluations.get(evaluationId);
+      const attached =
+        checker ||
+        world().serviceRequests.some(
+          (r) =>
+            r.tenantId === g.tenantId &&
+            r.eligibilityEvaluationId === evaluationId &&
+            requestAuthorityAllows(
+              api,
+              g.session,
+              g.tenantId,
+              ['service_request.read'],
+              r.personId,
+              r.providerOrganizationId,
+            ),
+        );
+      if (!stored || stored.tenantId !== g.tenantId || !attached) {
         return problem(api, 404, 'RESOURCE_NOT_FOUND', 'Kaynak bulunamadı');
       }
       const out: DecimalEvaluation = {

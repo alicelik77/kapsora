@@ -106,6 +106,13 @@ func newServer(t *testing.T) *server {
 					Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: id, Valid: true},
 				}}
 			}
+			if len(rc.Scopes) == 0 {
+				rc.Scopes = []identity.Scope{{Type: "TENANT"}}
+			}
+			rc.PermissionScopes = make(map[string][]identity.Scope, len(rc.Permissions))
+			for permission := range rc.Permissions {
+				rc.PermissionScopes[permission] = append([]identity.Scope(nil), rc.Scopes...)
+			}
 			next.ServeHTTP(w, r.WithContext(identity.WithRequestContext(r.Context(), rc)))
 		})
 	}

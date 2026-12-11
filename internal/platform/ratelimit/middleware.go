@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/celikbros/kapsora/internal/platform/clientip"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
 )
 
@@ -28,9 +29,16 @@ func ScopedKey(route string, scope func(r *http.Request) (Scope, bool)) KeyFunc 
 		if s, ok := scope(r); ok && s.TenantID != uuid.Nil {
 			return "rl:" + route + ":" + s.TenantID.String() + ":" + s.ActorID.String(), true
 		}
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			host = r.RemoteAddr
+		var host string
+		if addr, ok := clientip.FromRequest(r); ok {
+			host = addr.String()
+		} else {
+			// Retain the historical key for malformed synthetic RemoteAddr values.
+			var err error
+			host, _, err = net.SplitHostPort(r.RemoteAddr)
+			if err != nil {
+				host = r.RemoteAddr
+			}
 		}
 		if host == "" {
 			return "", false

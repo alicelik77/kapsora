@@ -39,6 +39,11 @@ var (
 const (
 	// ScopeOrganization is the iam.access_grant.scope_type of provider-side roles.
 	ScopeOrganization = "ORGANIZATION"
+	// PermissionCheck runs a check and reads any evaluation in the caller's provider scope.
+	PermissionCheck = "eligibility.check"
+	// PermissionServiceRequestRead reads an evaluation only through a request that
+	// carries it (see GetEvaluation).
+	PermissionServiceRequestRead = "service_request.read"
 	// PurposeEligibilityCheck is the purpose code of the access audit rows.
 	PurposeEligibilityCheck = "ELIGIBILITY_CHECK"
 	// ResourceEvaluation is the audited resource type.
@@ -93,17 +98,19 @@ type CheckInput struct {
 // resolution opens missing accounts through EnsureAccounts, and the evaluation snapshot
 // is itself a write.
 type Service struct {
-	pool   *pgxpool.Pool
-	ledger *ledger.Ledger
-	audit  audit.Recorder
-	logger *slog.Logger
-	now    func() time.Time
+	historicalPolicy HistoricalPolicy
+	pool             *pgxpool.Pool
+	ledger           *ledger.Ledger
+	audit            audit.Recorder
+	logger           *slog.Logger
+	now              func() time.Time
 }
 
 // Deps are the collaborators of the service.
 type Deps struct {
-	Pool  *pgxpool.Pool
-	Audit audit.Recorder
+	HistoricalPolicy HistoricalPolicy
+	Pool             *pgxpool.Pool
+	Audit            audit.Recorder
 	// Ledger is the movement engine used to open accounts lazily; nil builds one on the
 	// service clock, which is what every process except a test does.
 	Ledger *ledger.Ledger
@@ -129,7 +136,7 @@ func New(d Deps) (*Service, error) {
 	if d.Ledger == nil {
 		d.Ledger = ledger.NewLedger(d.Now)
 	}
-	return &Service{pool: d.Pool, ledger: d.Ledger, audit: d.Audit, logger: d.Logger, now: d.Now}, nil
+	return &Service{pool: d.Pool, ledger: d.Ledger, audit: d.Audit, logger: d.Logger, now: d.Now, historicalPolicy: d.HistoricalPolicy}, nil
 }
 
 // Check answers one eligibility question and stores the evaluation snapshot.
@@ -160,7 +167,7 @@ func (s *Service) Check(ctx context.Context, rc identity.RequestContext, in Chec
 			}
 			if found {
 				out = replay
-				return s.recordAccess(ctx, tx, rc, in.PersonID, replay.EvaluationID, classification, replay.Outcome)
+				return s.recordAccess(ctx, tx, rc, in.PersonID, replay.EvaluationID, classification, replay.Outcome, replay.HistoricalPolicy)
 			}
 		}
 
@@ -176,7 +183,7 @@ func (s *Service) Check(ctx context.Context, rc identity.RequestContext, in Chec
 		if err := s.store(ctx, tx, rc, in, hints, out, hash, classification); err != nil {
 			return err
 		}
-		return s.recordAccess(ctx, tx, rc, in.PersonID, evaluationID, classification, result.Outcome)
+		return s.recordAccess(ctx, tx, rc, in.PersonID, evaluationID, classification, result.Outcome, out.HistoricalPolicy)
 	})
 	if err != nil {
 		return ResultView{}, err
@@ -187,10 +194,17 @@ func (s *Service) Check(ctx context.Context, rc identity.RequestContext, in Chec
 // GetEvaluation returns one stored snapshot. A provider-scoped actor only sees the
 // evaluations it made for its own organization; anything else is 404, so the endpoint
 // cannot be used to probe for other providers' checks.
+//
+// A caller without eligibility.check is let in by service_request.read alone, and then
+// only to an evaluation that a service request it may read carries: a reviewer deciding
+// that request sees the check it was submitted with, and nothing else. The request's own
+// read scope decides, the rule the request read applies; any other evaluation is 404.
+// The read is audited as every evaluation read is, with the route it came by.
 func (s *Service) GetEvaluation(ctx context.Context, rc identity.RequestContext, id uuid.UUID) (EvaluationView, error) {
 	var out EvaluationView
 	err := db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
-		row, err := sqlcgen.New(tx).GetEligibilityEvaluation(ctx, sqlcgen.GetEligibilityEvaluationParams{
+		q := sqlcgen.New(tx)
+		row, err := q.GetEligibilityEvaluation(ctx, sqlcgen.GetEligibilityEvaluationParams{
 			TenantID: rc.TenantID, ID: id,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -199,21 +213,66 @@ func (s *Service) GetEvaluation(ctx context.Context, rc identity.RequestContext,
 		if err != nil {
 			return fmt.Errorf("benefit: read eligibility evaluation: %w", err)
 		}
-		provider := uuidPtr(row.ProviderTenantOrganizationID)
-		if err := checkProviderScope(rc, provider); err != nil {
-			return ErrEvaluationNotFound
+		outcome := row.Outcome
+		if rc.Has(PermissionCheck) {
+			provider := uuidPtr(row.ProviderTenantOrganizationID)
+			if err := checkProviderScope(rc, provider); err != nil {
+				return ErrEvaluationNotFound
+			}
+		} else {
+			readable, err := q.EligibilityEvaluationReadableThroughRequest(ctx, requestReadScope(rc, row.ID))
+			if err != nil {
+				return fmt.Errorf("benefit: read the request of an eligibility evaluation: %w", err)
+			}
+			if !readable {
+				return ErrEvaluationNotFound
+			}
+			outcome += ";via=" + PermissionServiceRequestRead
 		}
 		out, err = evaluationView(row)
 		if err != nil {
 			return err
 		}
 		return s.recordAccess(ctx, tx, rc, row.PersonID, row.ID,
-			audit.Classification(row.DataClassification), row.Outcome)
+			audit.Classification(row.DataClassification), outcome, out.Result.HistoricalPolicy)
 	})
 	if err != nil {
 		return EvaluationView{}, err
 	}
 	return out, nil
+}
+
+// requestReadScope is the caller's service_request.read scope in the form the request
+// read applies it: a tenant-wide grant, the provider organizations, the person a PERSON
+// grant names, and the member app's own person. With no such grant nothing matches.
+func requestReadScope(rc identity.RequestContext, evaluationID uuid.UUID) sqlcgen.EligibilityEvaluationReadableThroughRequestParams {
+	out := sqlcgen.EligibilityEvaluationReadableThroughRequestParams{
+		TenantID: rc.TenantID, EvaluationID: nullUUID(evaluationID), ScopeIds: []uuid.UUID{},
+	}
+	if rc.App == identity.AppMember {
+		person, _ := rc.PersonScope()
+		out.MemberPersonID = uuid.NullUUID{UUID: person, Valid: true}
+	}
+	if !rc.Has(PermissionServiceRequestRead) {
+		return out
+	}
+	for _, grant := range rc.PermissionScopes[PermissionServiceRequestRead] {
+		switch grant.Type {
+		case "TENANT":
+			if !grant.ID.Valid && grant.ID.UUID == uuid.Nil {
+				out.AllowTenant = true
+			}
+		case ScopeOrganization:
+			if grant.ID.Valid && grant.ID.UUID != uuid.Nil {
+				out.ScopeIds = append(out.ScopeIds, grant.ID.UUID)
+			}
+		case identity.ScopePerson:
+			if person, ok := rc.PersonScope(); ok && grant.ID.Valid && grant.ID.UUID == person {
+				out.AllowedPersonID = uuid.NullUUID{UUID: person, Valid: true}
+			}
+		}
+	}
+	return out
 }
 
 // replay answers an Idempotency-Key that has already been used. The stored request hash
@@ -301,17 +360,47 @@ func (s *Service) evaluate(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	if len(active) == 0 {
 		return Resolve(resolverInput), nil
 	}
+	var historicalDecision *HistoricalDecision
+	if len(active) == 1 && s.historicalPolicy != nil {
+		var payer uuid.NullUUID
+		err := tx.QueryRow(ctx, `SELECT p.payer_tenant_organization_id
+			FROM benefit.program p JOIN benefit.plan pl ON pl.tenant_id=p.tenant_id AND pl.program_id=p.id
+			WHERE p.tenant_id=$1 AND pl.id=$2 AND p.id=$3`, tenantID, active[0].PlanID, active[0].ProgramID).Scan(&payer)
+		if err != nil {
+			return Result{}, fmt.Errorf("benefit: derive enrollment payer: %w", err)
+		}
+		decision, err := s.historicalPolicy.ResolveHistorical(ctx, tx, tenantID, payer.UUID, in.ServiceDate, s.now())
+		if err != nil {
+			return Result{}, err
+		}
+		if decision.Active && !decision.Accepted {
+			r := historicalRejection(resolverInput, decision)
+			r.EnrollmentID = active[0].ID
+			return r, nil
+		}
+		if decision.Active {
+			historicalDecision = &decision
+		}
+	}
 
 	// Opening the accounts of the service date is what makes a first-ever check answer
 	// with real balances instead of "no account yet"; it is idempotent.
 	ensured, err := s.ledger.EnsureAccounts(ctx, tx, tenantID, active[0].ID, day)
 	switch {
 	case errors.Is(err, application.ErrNoPublishedVersion):
-		return Resolve(resolverInput), nil
+		r := Resolve(resolverInput)
+		r.HistoricalPolicy = historicalDecision
+		return r, nil
 	case err != nil:
 		return Result{}, err
 	}
 	resolverInput.PlanVersion = &PlanVersion{ID: ensured.PlanVersionID}
+	selectedAccounts := make(map[uuid.UUID]struct{}, len(ensured.Accounts))
+	if in.EnrollmentID != nil {
+		for _, id := range ensured.Accounts {
+			selectedAccounts[id] = struct{}{}
+		}
+	}
 
 	// The mapping of the resolved version is what turns "İnceleme gerekli" into an
 	// answer: without it every line is SERVICE_MAPPING_PENDING however healthy the
@@ -330,6 +419,7 @@ func (s *Service) evaluate(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 		}
 		resolverInput.Mappings[m.ServiceDefinitionID] = Mapping{
 			EntitlementCode: m.EntitlementCode, UnitFactor: factor,
+			DefinitionID: m.EntitlementDefinitionID, UnitType: m.UnitType,
 		}
 	}
 
@@ -341,12 +431,22 @@ func (s *Service) evaluate(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 		if a.Status != ledger.AccountOpen {
 			continue
 		}
+		// EnsureAccounts identifies the accounts of this exact plan version, including
+		// a legitimate same-plan principal account for a shared definition. An unrelated
+		// enrollment or principal plan with the same code cannot fund a pinned check.
+		if in.EnrollmentID != nil {
+			if _, ok := selectedAccounts[a.ID]; !ok {
+				continue
+			}
+		}
 		resolverInput.Accounts = append(resolverInput.Accounts, Account{
 			ID: a.ID, EntitlementCode: a.Definition.Code, UnitType: a.Definition.UnitType,
 			Available: a.Balances.Available, AllowOverdraft: a.Definition.AllowOverdraft, Shared: a.Shared,
 		})
 	}
-	return Resolve(resolverInput), nil
+	r := Resolve(resolverInput)
+	r.HistoricalPolicy = historicalDecision
+	return r, nil
 }
 
 // store writes the immutable snapshot: ids, dates, quantities and codes only.
@@ -387,12 +487,16 @@ func (s *Service) store(ctx context.Context, tx pgx.Tx, rc identity.RequestConte
 // recordAccess writes the access audit row of a check: who looked at whose eligibility,
 // classified HEALTH when the request was made in a clinical context.
 func (s *Service) recordAccess(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	personID, evaluationID uuid.UUID, classification audit.Classification, outcome string) error {
+	personID, evaluationID uuid.UUID, classification audit.Classification, outcome string, policy *HistoricalDecision) error {
+	reason := "outcome=" + outcome
+	if policy != nil && policy.Active {
+		reason += fmt.Sprintf(";historical_policy_revision=%s;content=%s;days=%d;accepted=%t", policy.ScheduleRevisionID, policy.ContentVersionID, policy.Days, policy.Accepted)
+	}
 	return s.audit.RecordAccess(ctx, tx, audit.AccessEvent{
 		TenantID: rc.TenantID, ActorID: rc.Principal.ActorID, MembershipID: nullUUID(rc.MembershipID),
 		PersonID: nullUUID(personID), ResourceType: ResourceEvaluation, ResourceID: nullUUID(evaluationID),
 		AccessType: audit.AccessView, Classification: classification,
-		PurposeCode: PurposeEligibilityCheck, ReasonText: "outcome=" + outcome,
+		PurposeCode: PurposeEligibilityCheck, ReasonText: reason,
 		Outcome: audit.OutcomeSuccess,
 	})
 }

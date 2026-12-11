@@ -1,0 +1,176 @@
+{
+  "common": {
+    "restart": "Tanıtım turunu yeniden başlat",
+    "backofficeBefore": "Oturum açıp kurumunuzu seçtikten sonra bu alanı kullanırsınız.",
+    "providerBefore": "Oturum açıp hizmet verdiğiniz kurumu seçtikten sonra başlayın.",
+    "memberBefore": "Oturum açıp kendi kurumunuzu seçtikten sonra başlayın.",
+    "recoveryTitle": "Bir işlem takılırsa",
+    "recoveryBody": "Ekrandaki hata ve durum açıklamasını okuyun. Eksik bilgi varsa kaydı düzeltin; yetki eksikse kurum yöneticinize başvurun. Sağ üstteki Yardım düğmesi bulunduğunuz sayfayı açıklar.",
+    "finishTitle": "Artık başlayabilirsiniz",
+    "finishBody": "Tur yalnızca sayfaları tanıtır; sizin yerinize kayıt oluşturmaz veya karar vermez. İstediğiniz zaman Yardım içinden yeniden açabilirsiniz."
+  },
+  "backoffice": {
+    "intro": {
+      "title": "Yönetim paneline hoş geldiniz",
+      "body": "Önce üstteki kurum adını kontrol edin. Buradaki kayıtlar ve yetkiler seçili kuruma aittir; ana sayfa izin verilen bölümleri gösterir."
+    },
+    "admin": {
+      "title": "Kurum yönetimini açın",
+      "body": "Yönetim bölümünde erişebildiğiniz kullanıcı, rol veya kurum ayarlarını bulun. Bir değişiklik yapmadan önce doğru kurumda olduğunuzu ve görevinizin kapsamını kontrol edin.",
+      "expected": "Yalnızca yetkinizin izin verdiği yönetim sayfaları ve işlemleri görünür."
+    },
+    "people": {
+      "title": "Hak sahibini bulun",
+      "body": "Hak Sahipleri listesinden kişiyi arayıp kaydını açın. Plan kaydı ve haklar üzerinden işlem yapmadan önce kişinin ve kurumun doğru olduğunu doğrulayın.",
+      "expected": "Kişi ayrıntısında mevcut kayıtları ve erişebildiğiniz hak bilgilerini görürsünüz."
+    },
+    "programs": {
+      "title": "Program ve planları inceleyin",
+      "body": "Programlar bölümünde planları ve sürümlerini inceleyin. Kapsam değişikliğinin hangi sürüme ait olduğunu kontrol ederek ilerleyin.",
+      "expected": "Program listesi ve açabildiğiniz plan ayrıntıları görünür."
+    },
+    "worklist": {
+      "title": "Sıradaki işi bulun",
+      "body": "İş Listem bekleyen kalemleri gösterir. Önce durumu ve atamayı okuyun, sonra ilgili kaydı açıp gereken adımı uygulayın.",
+      "expected": "Size açık bekleyen işler ve durumları listelenir."
+    },
+    "medicalReports": {
+      "title": "Tıbbi raporları inceleyin",
+      "body": "Tıbbi İnceleme listesinden raporu açın. Klinik bilgileri ve ekleri okuyun; karar öncesinde eksik belge veya gerekçe olup olmadığını kontrol edin.",
+      "expected": "Raporun durumu ve inceleme için mevcut bilgiler görünür."
+    },
+    "medicalClaims": {
+      "title": "Tıbbi hasar incelemesine geçin",
+      "body": "Hasar listesinden karar bekleyen kaydı açın. Hizmet satırını, vaka veya rapor dayanağını ve ekleri karşılaştırın. Eksik kanıt varsa kaydın izin verdiği iade yolunu kullanın; karar verirken gerekçeyi yazın.",
+      "expected": "Hasar ayrıntısında satırlar, durum ve izin verilen inceleme işlemleri görünür."
+    },
+    "financialClaims": {
+      "title": "Mali hasar incelemesine geçin",
+      "body": "Hasar listesinden karar bekleyen kaydı açın. Sunulan ve hesaplanan tutarları, satırları ve önceki klinik kararı karşılaştırın. Kesinti veya iade gerekiyorsa kayıttaki gerekçeyi seçip sonucu tekrar kontrol edin.",
+      "expected": "Hasar ayrıntısındaki mali bilgiler ve izin verilen karar işlemleri görünür."
+    },
+    "billing": {
+      "title": "İcmal ve ödeme akışını izleyin",
+      "body": "İcmal ve Ödeme bağlantısı yetkinize göre icmal, mutabakat veya geri ödeme listesini açar. Dönemi ve durumu seçin, ilgili kaydı açın, satır kararları ile toplamları karşılaştırın. Sonraki ödeme aşamasını kaydın durumundan izleyin.",
+      "expected": "Erişebildiğiniz ilk ödeme listesi ve kayıt durumları görünür."
+    },
+    "requests": {
+      "title": "Talepleri takip edin",
+      "body": "Talepler listesinde durum ve kanala göre arayıp bir talebi açın. Kimin yanıtını beklediğini ve eksik bilgi olup olmadığını ayrıntıda kontrol edin.",
+      "expected": "Talebin geçerli durumu ve sonraki işlemler görünür."
+    },
+    "profile": {
+      "title": "Yetkilerinizi kontrol edin",
+      "body": "Profilim ve Yetkilerim sayfası bu oturumun hangi kurumda neleri yapabildiğini gösterir. Beklediğiniz bir işlem görünmüyorsa önce buradaki yetkilere bakın.",
+      "expected": "Etkin kurum ve erişim bilgileriniz görünür."
+    },
+    "navigation": {
+      "title": "Açık bölümlerden ilerleyin",
+      "body": "Sol menüde gördüğünüz bölümler bu kurum için erişebildiğiniz alanlardır. Beklediğiniz bölüm görünmüyorsa Profilim ve Yetkilerim içinden kapsamınızı kontrol edin."
+    }
+  },
+  "provider": {
+    "intro": {
+      "title": "Sağlayıcı portalına hoş geldiniz",
+      "body": "Üstteki kurum adını kontrol edin. Sol menü yalnızca bu kurumda açabildiğiniz işleri gösterir; hizmet ve tutar kararları kayıt ayrıntılarında izlenir."
+    },
+    "newRequest": {
+      "title": "Yeni hizmet talebi oluşturun",
+      "body": "Önce hak sahibini bulun; hizmeti, tarihi, miktarı ve gerekiyorsa plan kaydını seçin. Uygunluk cevabı ile gerekçeleri okuyun. Bilgiler doğruysa Gönder talebi ödeyen kuruma iletir.",
+      "expected": "Gönderimden sonra talep, Taleplerim listesinde durumuyla görünür."
+    },
+    "myRequests": {
+      "title": "Gönderilen talepleri izleyin",
+      "body": "Taleplerim bölümünde bir talebi açıp kimin yanıtını beklediğini görün. İade edilen kayıtta istenen düzeltmeyi ayrıntıdan takip edin.",
+      "expected": "Talep ayrıntısı geçerli durum ve varsa eksik belgeyi gösterir."
+    },
+    "eligibility": {
+      "title": "Önce uygunluğu sorgulayın",
+      "body": "Hak sahibini, hizmeti, tarihi, miktarı ve plan kaydını seçin. Sunucunun uygunluk yanıtını ve gerekçesini okuyun. Klinik çalışma gerekiyorsa ekrandaki Vaka aç yolunu kullanın; uygunluk yanıtı tek başına nihai onay değildir.",
+      "expected": "Sunucunun uygunluk cevabı ve gerekçesi görünür."
+    },
+    "cases": {
+      "title": "Klinik vakaları takip edin",
+      "body": "Vakalar listesinden ilgili vakayı açın. Muayene, tanı, tedavi raporu ve yatış bilgilerini aynı kayıtta tamamlayın. Hizmet kaydı hazır olduğunda hasar akışını vaka üzerinden başlatın.",
+      "expected": "Vakanın mevcut aşaması ve erişebildiğiniz klinik kayıtlar görünür."
+    },
+    "claims": {
+      "title": "Hasar sonuçlarını izleyin",
+      "body": "Hasar listesinden verdiğiniz hizmetin kaydını açın. Vaka veya talep dayanağını, miktarı ve tutarı kontrol edin; gönderimden sonra her satırın kararını ve kesinti gerekçesini takip edin.",
+      "expected": "Hasar ayrıntısında her satırın durumu görünür."
+    },
+    "inventory": {
+      "title": "Oda kontenjanını yönetin",
+      "body": "Kontenjan bölümünde tesis, oda tipi ve tarih için açık gecelik miktarı inceleyin. Değişiklik yapmadan önce doğru tesis ve günleri kontrol edin.",
+      "expected": "Seçili günlerin mevcut kontenjanı görünür."
+    },
+    "desk": {
+      "title": "Gelen ve gidenleri işleyin",
+      "body": "Gelenler / Gidenler masasında rezervasyonu ve kuponu doğrulayın. Giriş, çıkış veya gelmeme işlemini yalnızca gerçek durumuna göre kaydedin.",
+      "expected": "İşlenen rezervasyonun güncel durumu listede görünür."
+    },
+    "billing": {
+      "title": "Hakedişi kontrol edin",
+      "body": "Hakediş ekranında dönem ve karara bağlanan hasar tutarlarını inceleyin. Faturaya hazırlamadan önce satırların karar durumunu karşılaştırın; faturalanan ve ödenen tutarı cari ekstre üzerinden izleyin.",
+      "expected": "Dönemin hakediş ve karar tutarları görünür."
+    },
+    "billingInvoice": {
+      "title": "Faturaları hazırlayın",
+      "body": "Faturalar listesinden dönemi ve karara bağlanan hasar kaynaklarını kontrol edin. Yeni faturada uygun kalemleri seçip tutarları doğrulayın; kaydettikten sonra fatura durumunu ve icmale katılımını izleyin.",
+      "expected": "Fatura listesinde oluşturulan kayıt ve durumu görünür."
+    },
+    "billingStatement": {
+      "title": "Cari ekstreyi okuyun",
+      "body": "Cari ekstrede faturalandığını, karara bağlandığını, mutabakata bağlandığını ve ödendiğini gördüğünüz tutarları karşılaştırın. Fark varsa ilgili dönem ve kayıt ayrıntısından kaynağını bulun.",
+      "expected": "Açık bakiye ve dönem hareketleri görünür."
+    },
+    "billingBatch": {
+      "title": "Yeni icmal hazırlayın",
+      "body": "Dönem başlangıcı ve bitişini, hizmet alanını ve ödeyen kurumu seçin. İcmale alınacak uygun faturaları ve toplamı kontrol edin; kayıttan sonra gönderim durumunu icmal ayrıntısında izleyin.",
+      "expected": "Oluşturulan icmalin ayrıntısı ve gönderim için uygunluğu görünür."
+    },
+    "batchWelcome": {
+      "title": "İcmal hazırlama",
+      "body": "Bu kurumda yeni icmal hazırlayabilirsiniz. Başlamadan önce dönem, hizmet alanı, ödeyen kurum ve uygun faturaları hazır edin. Formda seçimleri ve toplamı kontrol ettikten sonra icmali oluşturun.",
+      "action": "İcmal hazırlamaya başla"
+    },
+    "status": {
+      "title": "Durumu kayıttan okuyun",
+      "body": "Her talep, vaka, hasar veya mali kayıtta son durumu ve gerekçeyi ayrıntı sayfasında kontrol edin. Gönderim ve karar düğmeleri yalnızca ilgili yetkiniz ve kayıt durumu uygunsa görünür."
+    },
+    "access": {
+      "title": "Erişiminizi doğrulayın",
+      "body": "Sol menüde iş bağlantısı görünmüyorsa bu kurum için ilgili yetkiniz olmayabilir. Doğru kurumu seçtiğinizi kontrol edin ve göreviniz için gereken erişimi kurum yöneticinizden isteyin."
+    },
+    "recoveryTitle": "Bir kayıt ilerlemiyorsa",
+    "recoveryBody": "İlgili talep, vaka, hasar veya faturanın durumunu ve hata gerekçesini açın. Eksik belgeyi tamamlayın; erişim yoksa kurum yöneticinizle görüşün. Yardım, açık sayfanın işlemlerini açıklar."
+  },
+  "member": {
+    "intro": {
+      "title": "Haklarınızı kullanmaya başlayın",
+      "body": "Üstteki kurum adını kontrol edin. Bu uygulamada haklarınızı görebilir, konaklama arayabilir ve kendi ödediğiniz hizmet için geri ödeme başvurusu yapabilirsiniz."
+    },
+    "home": {
+      "title": "Kalan haklarınızı okuyun",
+      "body": "Haklarım ekranında kullanılabilir, ayrılmış ve kullanılmış miktarları ayrı ayrı okuyun. Bu bakiyeler bir başvurunun onaylanacağını garanti etmez.",
+      "expected": "Size ait hak hesapları ve güncel bakiyeleri görünür."
+    },
+    "search": {
+      "title": "Konaklama arayın",
+      "body": "Konaklama ara ekranında yer, tarih ve kişi sayısını girin. Sonuçlarda oda kapasitesini, plan payını ve ödeyeceğiniz tutarı karşılaştırın; fiyat verilemiyorsa gerekçeyi okuyun.",
+      "expected": "Uygun odalar ve her oda için hesaplanan tutar görünür."
+    },
+    "bookings": {
+      "title": "Rezervasyonunuzu takip edin",
+      "body": "Rezervasyonlarım bölümünde tuttuğunuz veya onay bekleyen odayı açın. Kısa süreli tutma süresi dolmadan ayrıntıdaki gerekli adımı tamamlayın.",
+      "expected": "Rezervasyon ve bekleme listesi kayıtlarının güncel durumları görünür."
+    },
+    "reimbursements": {
+      "title": "Geri ödeme başvurusu yapın",
+      "body": "Geri ödemelerim içinden yeni başvuru açın. Hizmeti, tarihi, sağlayıcıyı ve ödediğiniz tutarı girin; makbuzu yükleyip taramanın temiz çıkmasını bekleyin. Uygunluk kontrolü ilerlerse IBAN'ı girerek başvuruyu oluşturun, sonra durumunu listeden izleyin.",
+      "expected": "Başvurunuz ve varsa inceleme veya eksik belge gerekçesi listede görünür."
+    },
+    "recoveryTitle": "Sonuç bekliyorsanız",
+    "recoveryBody": "Rezervasyon veya geri ödeme ayrıntısındaki durum ve gerekçeyi okuyun. Eksik belge isteniyorsa ilgili kayıttan tamamlayın; sayfadaki Yardım düğmesi adımları açıklar."
+  }
+}

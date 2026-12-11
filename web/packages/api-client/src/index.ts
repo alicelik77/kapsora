@@ -3,6 +3,148 @@ export type { ClientOptions, KapsoraClient } from './client';
 export { ApiError, NETWORK_ERROR, networkProblem, toProblem, unwrap } from './problem';
 export type { FieldError, Problem } from './problem';
 export { createOperations, organizationOperations, sessionOperations } from './operations';
+export { adminOperations } from './admin';
+export type { ProgramAdmissionService, SetProgramAdmissionServiceRequest } from './admin';
+export { healthFinancePolicyOperations } from './health-finance-policy';
+export { batchEligibilityOperations, MONTHLY_ORDINARY_STATUSES } from './batch-eligibility';
+export { fiscalOperations } from './fiscal';
+export { fiscalMockOperations } from './fiscal-mock';
+export { fiscalResponseOperations } from './fiscal-response';
+export { fiscalMatchingOperations } from './fiscal-matching';
+export type {
+  FiscalSyntheticMatchCatalog,
+  FiscalSyntheticMatchCohort,
+  FiscalSyntheticMatchCohortPage,
+  FiscalSyntheticMatchCreate,
+  FiscalSyntheticMatchEnroll,
+  FiscalSyntheticMatchRun,
+  FiscalSyntheticMatchTracePage,
+  FiscalSyntheticMatchOutcome,
+} from './fiscal-matching';
+export type {
+  FiscalMockResponse,
+  FiscalMockResponseAvailability,
+  FiscalMockResponseContent,
+  FiscalMockResponseHistory,
+  FiscalMockResponseSLA,
+} from './fiscal-response';
+export type {
+  FiscalMockCapability,
+  FiscalMockFixture,
+  FiscalMockMailbox,
+  FiscalMockMailboxPage,
+  FiscalMockMailboxDetail,
+  FiscalMockEntry,
+  FiscalMockEventPage,
+  FiscalMockRun,
+  FiscalMockMailboxClock,
+} from './fiscal-mock';
+export type {
+  FiscalInboxItem,
+  FiscalInboxPage,
+  FiscalInboxDetail,
+  FiscalInboxImport,
+  FiscalInboxLink,
+  FiscalReviewStatus,
+  FiscalReviewEvent,
+  FiscalInvoiceCandidate,
+  FiscalInvoiceCandidatePage,
+  FiscalXMLValidationView,
+  FiscalXMLEvidence,
+  FiscalXMLAttempt,
+  FiscalSignatureCapability,
+  FiscalSignatureVerificationView,
+  FiscalSignatureEvidence,
+  FiscalSignatureAttempt,
+  FiscalRevocationEvidence,
+  FiscalRevocationEvidenceView,
+  FiscalRevocationCheckView,
+  FiscalInboxQuery,
+} from './fiscal';
+export type {
+  BatchEligibilityRuleInput,
+  BatchEligibilityReadiness,
+  MonthlyCountExceptionInput,
+  MonthlyInvoiceStatus,
+} from './batch-eligibility';
+export type { BatchInvoiceCandidatePage } from './billing';
+export type {
+  PolicyField,
+  PolicyContent,
+  PolicySourceEvidence,
+  PolicySourceCoverage,
+  PolicyInterval,
+  PolicySchedule,
+  PolicyScheduleSummary,
+  PolicyPayer,
+  PolicyPreview,
+  PolicyHead,
+  PolicyCommandResult,
+  PolicyCreateContentRequest,
+  PolicySubmitRequest,
+  PolicyPublishRequest,
+  PolicyPageQuery,
+  PolicyPreviewQuery,
+  PolicyInvoiceActivationList,
+  PolicyInvoiceActivationPreviewRequest,
+  PolicyInvoiceActivationPreview,
+  PolicyActivateInvoiceFieldRequest,
+  PolicyInvoiceActivationResult,
+  PolicyAdmissionActivationState,
+  PolicyAdmissionActivationPreviewRequest,
+  PolicyAdmissionActivationPreview,
+  PolicyActivateAdmissionRequest,
+  PolicyAdmissionActivationResult,
+  PolicyAdmissionPayerActivationState,
+  PolicyAdmissionPayerActivationPreviewRequest,
+  PolicyAdmissionPayerActivationPreview,
+  PolicyActivateAdmissionPayerRequest,
+  PolicyAdmissionPayerActivationResult,
+  PolicyBatchCountActivation,
+  PolicyBatchCountActivationState,
+  PolicyBatchCountActivationPreviewRequest,
+  PolicyBatchCountActivationPreview,
+  PolicyBatchCountActivateRequest,
+  PolicyBatchCountActivationResult,
+  PolicyFinanceActivationList,
+  PolicyFinanceActivationPreviewRequest,
+  PolicyFinanceActivationPreview,
+  PolicyActivateFinanceFieldRequest,
+  PolicyFinanceActivationResult,
+} from './health-finance-policy';
+export type {
+  TenantUser,
+  TenantUserPage,
+  TenantUserDetail,
+  TenantMembershipStatus,
+  TenantUserQuery,
+  SuspendTenantUserReasonCode,
+  TenantInvitation,
+  TenantInvitationPage,
+  TenantInvitationQuery,
+  CreateTenantInvitationRequest,
+  InspectInvitationResponse,
+  AcceptExistingInvitationResponse,
+  AcceptNewInvitationResponse,
+  RoleAssignmentOption,
+  RoleAssignmentOrganizationPage,
+  TenantRoleGrant,
+  TenantRoleGrantPage,
+  TenantRoleGrantResult,
+  AssignTenantRoleGrantRequest,
+  RevokeTenantRoleGrantRequest,
+  PrivilegedRoleAssignmentOption,
+  RoleChangeEligibility,
+  CreateRoleChangeRequest,
+  RoleChangeRequest,
+  RoleChangeRequestDetail,
+  RoleChangeRequestPage,
+  RoleChangeCommandResult,
+  RoleChangeQuery,
+  AccommodationTenantSettings,
+  TenantSettingInteger,
+  SetAccommodationTenantSettingsRequest,
+} from './admin';
 export type {
   CreateOrganizationRequest,
   Operations,
@@ -17,6 +159,8 @@ export type {
   UpdateOrganizationRequest,
   UserContext,
 } from './operations';
+export { authorizationOperations } from './authorization';
+export type { Authorization, CreateAuthorization, AuthorizationListQuery } from './authorization';
 export type { Versioned } from './versioned';
 export {
   isValidTCKN,
@@ -65,6 +209,7 @@ export type {
   Program,
   ProgramListQuery,
   ProgramPage,
+  ProgramType,
   ProgramStatus,
   ReasonCommand,
   ReviewComment,
@@ -246,6 +391,9 @@ export type {
   PriceQuoteItem,
   PriceQuoteOutcome,
   PriceQuoteRequestItem,
+  PriceOptionQuery,
+  PriceProviderOptionPage,
+  PriceServiceOptionPage,
 } from './pricing';
 export { serviceRequestOperations } from './servicerequest';
 export type {
@@ -257,6 +405,7 @@ export type {
   ServiceRequestItems,
   ServiceRequestListQuery,
   ServiceRequestPage,
+  RecordCreatorOptionPage,
   ServiceRequestStatus,
   ServiceRequestType,
   ServiceRequestVersion,
@@ -272,6 +421,8 @@ export type {
   CreateWorkQueue,
   PatchWorkQueue,
   ReassignWorkItem,
+  RecoverWorkItem,
+  AcknowledgeReconciliationWorkItem,
   ReleaseWorkItem,
   WorkItem,
   WorkItemComment,
@@ -285,6 +436,7 @@ export type {
   CompleteUpload,
   CreateUpload,
   Document,
+  DocumentAccessOptions,
   DocumentClassification,
   DocumentDownload,
   DocumentLink,
@@ -319,6 +471,7 @@ export type {
   AccessPurpose,
   CloseHealthCase,
   CreateEncounter,
+  EndEncounter,
   CreateHealthCase,
   Diagnosis,
   DiagnosisInput,
@@ -338,7 +491,17 @@ export type {
   HealthProjection,
   PutEncounterDiagnoses,
 } from './health';
-export { medicalReportOperations } from './medicalreport';
+export {
+  medicalReportOperations,
+  medicalReportDetailSchemaOperations,
+  medicalReportRequirementOperations,
+} from './medicalreport';
+export type {
+  MedicalReportRequirement,
+  CreateMedicalReportRequirement,
+  RequiredMedicalReportCandidate,
+} from './medicalreport';
+export type { MedicalReportDetailSchema, CreateMedicalReportDetailSchema } from './medicalreport';
 export type {
   CreateMedicalReport,
   DecideMedicalReport,
@@ -358,8 +521,20 @@ export type {
   RejectMedicalReport,
 } from './medicalreport';
 export { inpatientOperations } from './inpatient';
+export { stayQuantityOperations } from './stay-quantity';
+export type {
+  StayQuantityProfile,
+  StayQuantityProfilePage,
+  CreateStayQuantityProfile,
+} from './stay-quantity';
 export type {
   CancelInpatientStay,
+  StayBillableService,
+  StayBillableServiceInput,
+  StayBillableServicePage,
+  PutStayBillableServices,
+  StayQuantityProfileChoice,
+  StayQuantityProfileChoicePage,
   CreateInpatientStay,
   DischargeInpatientStay,
   ExtendInpatientStay,
@@ -541,3 +716,13 @@ export {
   type BillingTone,
 } from './billing-tones';
 export type { components, paths } from './generated/kapsora-v1';
+
+export type {
+  MemberInvitationOptions,
+  MemberInvitationPage,
+  MemberInvitation,
+  CreateMemberInvitationRequest,
+  ApproveMemberInvitationRequest,
+  InvitationHandoff,
+  MemberInvitationQuery,
+} from './admin';

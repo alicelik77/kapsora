@@ -75,6 +75,7 @@ export function MemberPicker({
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input
             name="memberSearch"
+            data-tour="member-search"
             aria-label={t('provider.newRequest.memberSearch')}
             value={query}
             onChange={(e) => {
@@ -90,7 +91,11 @@ export function MemberPicker({
         </div>
       </FormField>
       {member ? (
-        <p role="status" className="bg-primary-soft rounded-md px-3 py-2 text-sm font-medium">
+        <p
+          role="status"
+          data-tour="member-picked"
+          className="bg-primary-soft rounded-md px-3 py-2 text-sm font-medium"
+        >
           {t('provider.newRequest.found', { name: member.displayName })}
         </p>
       ) : people.data && people.data.items.length > 0 ? (
@@ -102,6 +107,7 @@ export function MemberPicker({
             <li key={p.id}>
               <button
                 type="button"
+                data-tour="member-candidate"
                 className="hover:bg-surface-2 w-full px-3 py-2 text-left"
                 onClick={() => {
                   onPick({ id: p.id, displayName: p.displayName });

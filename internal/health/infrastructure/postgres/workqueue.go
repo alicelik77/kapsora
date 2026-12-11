@@ -72,6 +72,21 @@ func (w *WorkItems) Raise(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	return nil
 }
 
+// Complete closes queue work only after the medical report's own terminal decision has
+// committed in the same transaction. Zero rows is normal when no queue was configured.
+func (w *WorkItems) Complete(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
+	aggregateType string, aggregateID uuid.UUID, outcomeCode string, actorID *uuid.UUID,
+) error {
+	if _, err := sqlcgen.New(tx).CompleteWorkItemForAggregate(ctx,
+		sqlcgen.CompleteWorkItemForAggregateParams{
+			TenantID: tenantID, AggregateType: aggregateType, AggregateID: aggregateID,
+			OutcomeCode: &outcomeCode, CompletedBy: optUUID(actorID), ActorID: optUUID(actorID),
+		}); err != nil {
+		return fmt.Errorf("health: complete medical review work item: %w", err)
+	}
+	return nil
+}
+
 // maxWorkItemTitle mirrors ck_work_item_title. A title is a reference and a word, so this is
 // never reached; cutting rather than failing is still the right answer, because a report
 // that could not be submitted over the length of a queue label would be a bad trade.

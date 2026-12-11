@@ -3,8 +3,24 @@ package outbox
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
+
+func TestAllPanicOmitsPayloadFromReturnedFailure(t *testing.T) {
+	const private = "PRIVATE_FANOUT_PAYLOAD_MARKER"
+	continued := false
+	err := All(
+		func(context.Context, Delivery) error { panic(private) },
+		func(context.Context, Delivery) error { continued = true; return nil },
+	)(context.Background(), Delivery{})
+	if !continued || KindOf(err) != KindPermanent {
+		t.Fatalf("fanout outcome = %v, continued=%t", err, continued)
+	}
+	if strings.Contains(err.Error(), private) {
+		t.Fatal("panic payload leaked through fanout failure")
+	}
+}
 
 func TestAllRunsEveryHandlerAndPicksTheKindTheDispatcherNeeds(t *testing.T) {
 	ok := func(context.Context, Delivery) error { return nil }

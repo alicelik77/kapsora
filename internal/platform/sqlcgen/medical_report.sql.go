@@ -133,13 +133,13 @@ type CreateMedicalReportRow struct {
 //
 // Three properties shape this file, and two of them are the same ones health.sql carries.
 //
-// **No statement here decides what a caller may see.** Every read returns the whole row,
-// `clinical_summary`, `report_type` and `review_comment` included, and the application
-// service drops what the caller may not have before the record reaches the wire. The
-// projection is one decision made in one place; a second copy of it in SQL would be a
-// second place for it to disagree. Each read carries the report's case sensitivity along
-// with the row, because that is what the projection decides on and a second round trip for
-// it would be a second chance to forget it.
+// Every read returns the whole row, `clinical_summary`, `report_type` and `review_comment`
+// included, and the application service decides and applies the projection before the
+// record reaches the wire. The report list has one additional membership predicate: when
+// report_type is supplied, it admits only rows whose clinical projection the request can
+// earn. That predicate runs before keyset pagination so hidden types cannot influence page
+// membership or cursors. Each read carries case sensitivity with the row so viewReport
+// still makes the projection decision from the stored case.
 //
 // The provider boundary is `scope_ids`: a nullable uuid[] of tenant organization ids, NULL
 // meaning the caller sees every report of the tenant and a non-null array binding it to the
@@ -803,6 +803,7 @@ SELECT r.id, r.person_id, r.case_id, r.reference, r.version_no, r.root_report_id
        COALESCE(c.sensitivity, 'STANDARD')::text AS case_sensitivity
   FROM health.medical_report r
   LEFT JOIN health.health_case c ON c.tenant_id = r.tenant_id AND c.id = r.case_id
+  JOIN platform.tenant tenant ON tenant.id = r.tenant_id
  WHERE r.tenant_id = $1
    AND ($2::uuid[] IS NULL
         OR r.issuing_provider_organization_id = ANY($2::uuid[]))
@@ -814,12 +815,24 @@ SELECT r.id, r.person_id, r.case_id, r.reference, r.version_no, r.root_report_id
         OR r.issuing_provider_organization_id = $6::uuid)
    AND ($7::text IS NULL OR r.status = $7::text)
    AND ($8::text IS NULL OR r.report_type = $8::text)
-   AND ($9::date IS NULL
-        OR $9::date BETWEEN r.valid_from AND r.valid_to)
-   AND ($10::timestamptz IS NULL
-        OR (r.created_at, r.id) < ($10::timestamptz, $11::uuid))
+   AND ($8::text IS NULL OR (
+        ($9::boolean
+         OR r.issuing_provider_organization_id = ANY($10::uuid[])
+         OR r.person_id = $11::uuid)
+        AND (COALESCE(c.sensitivity, 'STANDARD')::text <> 'SENSITIVE'
+             OR ($12::boolean
+                 AND ($13::boolean
+                      OR r.issuing_provider_organization_id = ANY($14::uuid[])
+                      OR r.person_id = $15::uuid)))))
+   AND ($16::date IS NULL
+        OR $16::date BETWEEN r.valid_from AND r.valid_to)
+   AND ($17::uuid IS NULL OR r.created_by = $17::uuid)
+   AND ($18::date IS NULL OR (r.created_at AT TIME ZONE tenant.default_time_zone)::date >= $18::date)
+   AND ($19::date IS NULL OR (r.created_at AT TIME ZONE tenant.default_time_zone)::date <= $19::date)
+   AND ($20::timestamptz IS NULL
+        OR (r.created_at, r.id) < ($20::timestamptz, $21::uuid))
  ORDER BY r.created_at DESC, r.id DESC
- LIMIT $12
+ LIMIT $22
 `
 
 type ListMedicalReportsParams struct {
@@ -831,7 +844,17 @@ type ListMedicalReportsParams struct {
 	ProviderOrganizationID uuid.NullUUID
 	Status                 *string
 	ReportType             *string
+	ClinicalTenant         bool
+	ClinicalScopeIds       []uuid.UUID
+	ClinicalPersonID       uuid.NullUUID
+	SensitivePurpose       bool
+	SensitiveTenant        bool
+	SensitiveScopeIds      []uuid.UUID
+	SensitivePersonID      uuid.NullUUID
 	ValidOn                pgtype.Date
+	CreatorID              uuid.NullUUID
+	CreatedFrom            pgtype.Date
+	CreatedTo              pgtype.Date
 	AfterAt                *time.Time
 	AfterID                uuid.NullUUID
 	PageSize               int32
@@ -866,7 +889,8 @@ type ListMedicalReportsRow struct {
 }
 
 // Keyset pagination on (created_at DESC, id DESC); the caller asks for limit+1 rows to
-// learn whether a next page exists.
+// learn whether a next page exists. A type-filtered page first restricts rows to the
+// clinical projection this request can earn for each stored report identity.
 func (q *Queries) ListMedicalReports(ctx context.Context, arg ListMedicalReportsParams) ([]ListMedicalReportsRow, error) {
 	rows, err := q.db.Query(ctx, listMedicalReports,
 		arg.TenantID,
@@ -877,7 +901,17 @@ func (q *Queries) ListMedicalReports(ctx context.Context, arg ListMedicalReports
 		arg.ProviderOrganizationID,
 		arg.Status,
 		arg.ReportType,
+		arg.ClinicalTenant,
+		arg.ClinicalScopeIds,
+		arg.ClinicalPersonID,
+		arg.SensitivePurpose,
+		arg.SensitiveTenant,
+		arg.SensitiveScopeIds,
+		arg.SensitivePersonID,
 		arg.ValidOn,
+		arg.CreatorID,
+		arg.CreatedFrom,
+		arg.CreatedTo,
 		arg.AfterAt,
 		arg.AfterID,
 		arg.PageSize,

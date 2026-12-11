@@ -1,16 +1,18 @@
 import type { MedicalReport } from '@kapsora/api-client';
-import { usePermission, useSelfPersonId } from '@kapsora/auth';
+import { usePermission, useSelfPersonId, useTenantId } from '@kapsora/auth';
 import { formatDate, formatDateTime, formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Breadcrumb,
   Button,
   Card,
+  CodeLabel,
   Dialog,
   FormField,
   Input,
   PageHeader,
   ProblemAlert,
+  ServiceLabel,
   Spinner,
   TBody,
   TD,
@@ -23,15 +25,17 @@ import {
   OwnFileNotice,
 } from '@kapsora/ui';
 import { Link, useParams } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { useOrganizationName, usePersonName } from '../claims/names';
+import { useOps } from '../api';
 import { useReport, useReportCommands } from '../claims/queries';
 import { REASON_CODE, qty, reportTone } from '../claims/status';
 import { DocumentsPanel } from '../documents/DocumentsPanel';
 import { problemOf } from '../problems';
 import { PurposeDialog } from './PurposeDialog';
 import { accessFor, needsPurpose, useAccessState } from './access';
+import { saveReportPDF } from './reportDownload';
 
 /**
  * The medical reviewer's screen for a treatment report: the clinical projection — the
@@ -40,9 +44,23 @@ import { accessFor, needsPurpose, useAccessState } from './access';
  * half, which is not enough to decide on, and the page says so.
  */
 export function ReportReviewPage() {
+  const { reportId } = useParams({ from: '/app/medical-reports/$reportId' });
+  return <ReportReviewContent key={reportId} reportId={reportId} />;
+}
+
+type Decision = {
+  type: 'approve' | 'reject';
+  reportId: string;
+  rowVersion: number;
+  personId: string;
+};
+
+function ReportReviewContent({ reportId }: { reportId: string }) {
   const { t } = useTranslation();
   const toast = useToast();
-  const { reportId } = useParams({ from: '/app/medical-reports/$reportId' });
+  const ops = useOps();
+  const tenantId = useTenantId();
+  const [printing, setPrinting] = useState(false);
   const gate = useAccessState(reportId);
   const access = accessFor(gate.state);
   const query = useReport(reportId, access);
@@ -52,11 +70,43 @@ export function ReportReviewPage() {
   const report: MedicalReport | undefined = query.data?.data;
   const personName = usePersonName(report?.personId);
   const providerName = useOrganizationName(report?.issuingProviderOrganizationId);
-  const [command, setCommand] = useState<'approve' | 'reject' | null>(null);
+  const [command, setCommand] = useState<Decision | null>(null);
   const [reasonCode, setReasonCode] = useState('');
   const [comment, setComment] = useState('');
+  const mounted = useRef(true);
+  const startPending = useRef(false);
+  const decisionPending = useRef(false);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const asking = needsPurpose(query.error) && !gate.state.purpose && !gate.state.declined;
+  const clinical = report?.projection === 'CLINICAL';
+  // A reviewer's own report is readable, but not theirs to start or decide.
+  const own = !!report && self !== null && report.personId === self;
+  const canStart = canReview && !own && report?.status === 'SUBMITTED';
+  const canDecide = canReview && !own && clinical && report?.status === 'UNDER_REVIEW';
+  const activeCommand =
+    command &&
+    !asking &&
+    !query.isPending &&
+    !query.error &&
+    canDecide &&
+    report?.id === command.reportId &&
+    report.rowVersion === command.rowVersion &&
+    report.personId === command.personId
+      ? command
+      : null;
+  if (command && !activeCommand) {
+    setCommand(null);
+    setReasonCode('');
+    setComment('');
+  }
+
   if (asking) {
     return (
       <PurposeDialog
@@ -87,11 +137,6 @@ export function ReportReviewPage() {
       />
     );
   }
-  const clinical = report.projection === 'CLINICAL';
-  // A reviewer's own report: they may read it, not start or decide its review.
-  const own = self !== null && report.personId === self;
-  const canStart = canReview && !own && report.status === 'SUBMITTED';
-  const canDecide = canReview && !own && clinical && report.status === 'UNDER_REVIEW';
   const ownPending =
     own && canReview && (report.status === 'SUBMITTED' || report.status === 'UNDER_REVIEW');
 
@@ -102,39 +147,99 @@ export function ReportReviewPage() {
     commands.approve.reset();
     commands.reject.reset();
   }
+  function openDecision(type: Decision['type']) {
+    if (
+      !canDecide ||
+      !report ||
+      query.error ||
+      query.isPending ||
+      decisionPending.current ||
+      commands.approve.isPending ||
+      commands.reject.isPending
+    )
+      return;
+    setReasonCode('');
+    setComment('');
+    commands.approve.reset();
+    commands.reject.reset();
+    setCommand({
+      type,
+      reportId: report.id,
+      rowVersion: report.rowVersion,
+      personId: report.personId,
+    });
+  }
   async function start() {
+    if (!canStart || !report || startPending.current || commands.startReview.isPending) return;
+    startPending.current = true;
     try {
-      await commands.startReview.mutateAsync({ rowVersion: report!.rowVersion });
-      toast.notify({ tone: 'success', title: t('review.report.started') });
+      await commands.startReview.mutateAsync({ rowVersion: report.rowVersion });
+      if (mounted.current) toast.notify({ tone: 'success', title: t('review.report.started') });
     } catch (err) {
-      toast.notify({ tone: 'danger', title: problemOf(err).title || t('problems.UNKNOWN') });
+      if (mounted.current)
+        toast.notify({ tone: 'danger', title: problemOf(err).title || t('problems.UNKNOWN') });
+    } finally {
+      startPending.current = false;
     }
   }
   async function decide() {
-    if (!command || !report) return;
+    if (
+      !activeCommand ||
+      !canDecide ||
+      !report ||
+      decisionPending.current ||
+      commands.approve.isPending ||
+      commands.reject.isPending ||
+      (activeCommand.type === 'reject' && !REASON_CODE.test(reasonCode))
+    )
+      return;
+    decisionPending.current = true;
     const text = comment.trim();
     try {
-      if (command === 'approve') {
+      if (activeCommand.type === 'approve') {
         await commands.approve.mutateAsync({
-          rowVersion: report.rowVersion,
+          rowVersion: activeCommand.rowVersion,
           body: { reviewComment: text || null },
         });
       } else {
         await commands.reject.mutateAsync({
-          rowVersion: report.rowVersion,
+          rowVersion: activeCommand.rowVersion,
           body: { rejectReasonCode: reasonCode, reviewComment: text || null },
         });
       }
-      toast.notify({
-        tone: 'success',
-        title: t(command === 'approve' ? 'review.report.approved' : 'review.report.rejected'),
-      });
-      closeDialog();
+      if (mounted.current) {
+        toast.notify({
+          tone: 'success',
+          title: t(
+            activeCommand.type === 'approve' ? 'review.report.approved' : 'review.report.rejected',
+          ),
+        });
+        closeDialog();
+      }
     } catch {
       // The dialog shows the problem.
+    } finally {
+      decisionPending.current = false;
     }
   }
   const commandError = commands.approve.error ?? commands.reject.error;
+
+  async function print() {
+    if (!report || !clinical || printing) return;
+    setPrinting(true);
+    try {
+      saveReportPDF(
+        await ops.reports.print(tenantId, report.id, access),
+        report.reference,
+        report.versionNo,
+      );
+    } catch (err) {
+      if (mounted.current)
+        toast.notify({ tone: 'danger', title: problemOf(err).title || t('problems.UNKNOWN') });
+    } finally {
+      if (mounted.current) setPrinting(false);
+    }
+  }
 
   return (
     <>
@@ -163,6 +268,17 @@ export function ReportReviewPage() {
               {t(`health.reports.status.${report.status}`)}
             </Badge>
             {ownPending ? <OwnFileNotice /> : null}
+            {clinical ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={printing}
+                disabled={printing}
+                onClick={() => void print()}
+              >
+                {t('health.reports.print')}
+              </Button>
+            ) : null}
             {canStart ? (
               <Button
                 size="sm"
@@ -174,10 +290,10 @@ export function ReportReviewPage() {
             ) : null}
             {canDecide ? (
               <>
-                <Button size="sm" onClick={() => setCommand('approve')}>
+                <Button size="sm" onClick={() => openDecision('approve')}>
                   {t('review.report.approve')}
                 </Button>
-                <Button size="sm" variant="danger" onClick={() => setCommand('reject')}>
+                <Button size="sm" variant="danger" onClick={() => openDecision('reject')}>
                   {t('review.report.reject')}
                 </Button>
               </>
@@ -207,9 +323,11 @@ export function ReportReviewPage() {
             {clinical ? (
               <>
                 <dt className="text-fg-muted">{t('review.report.type')}</dt>
-                <dd className="font-mono">
-                  {report.reportType || '—'}
-                  {report.reportSubtype ? ` / ${report.reportSubtype}` : ''}
+                <dd>
+                  <CodeLabel vocabulary="reportTypes" code={report.reportType} />
+                  {report.reportSubtype ? (
+                    <span className="font-mono text-xs"> / {report.reportSubtype}</span>
+                  ) : null}
                 </dd>
               </>
             ) : null}
@@ -240,6 +358,45 @@ export function ReportReviewPage() {
             <p className="mt-2 break-words text-sm" data-testid="report-summary">
               {report.clinicalSummary || t('review.report.noSummary')}
             </p>
+            {(report.externalReportNumber || report.preparationType || report.specialtyDetails) && (
+              <dl
+                className="mt-3 grid gap-x-4 gap-y-1 text-sm md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]"
+                data-testid="report-specialty-details"
+              >
+                {report.externalReportNumber && (
+                  <>
+                    <dt>{t('health.reports.specialty.externalReportNumber')}</dt>
+                    <dd>{report.externalReportNumber}</dd>
+                  </>
+                )}
+                {report.preparationType && (
+                  <>
+                    <dt>{t('health.reports.specialty.preparationType')}</dt>
+                    <dd>{report.preparationType}</dd>
+                  </>
+                )}
+                {report.specialtyDetails &&
+                  Object.entries(report.specialtyDetails)
+                    .filter(
+                      ([key, value]) =>
+                        key !== 'schemaVersion' && value !== null && value !== undefined,
+                    )
+                    .map(([key, value]) => (
+                      <>
+                        <dt key={`${key}-label`}>{t(`health.reports.specialty.${key}`)}</dt>
+                        <dd key={`${key}-value`}>
+                          {typeof value === 'boolean'
+                            ? t(
+                                value
+                                  ? 'health.reports.specialty.yes'
+                                  : 'health.reports.specialty.no',
+                              )
+                            : String(value)}
+                        </dd>
+                      </>
+                    ))}
+              </dl>
+            )}
             {report.reviewComment ? (
               <p className="text-fg-muted mt-3 text-sm">
                 {t('review.report.comment')}: {report.reviewComment}
@@ -267,8 +424,7 @@ export function ReportReviewPage() {
                   {report.services.map((s) => (
                     <TR key={s.id}>
                       <TD>
-                        <span className="font-mono">{s.serviceCode}</span>
-                        <span className="text-fg-muted"> · {s.serviceName}</span>
+                        <ServiceLabel name={s.serviceName} code={s.serviceCode} />
                       </TD>
                       <TD className="text-right font-mono">{qty(s.coveredQuantity)}</TD>
                       <TD className="text-right font-mono">
@@ -288,35 +444,55 @@ export function ReportReviewPage() {
         {clinical ? (
           <Card>
             <h2 className="text-base font-semibold">{t('review.report.documents')}</h2>
-            <DocumentsPanel aggregateType="MEDICAL_REPORT" aggregateId={report.id} readOnly />
+            <DocumentsPanel
+              aggregateType="MEDICAL_REPORT"
+              aggregateId={report.id}
+              access={
+                access?.purpose
+                  ? {
+                      purposeCode: access.purpose,
+                      ...(access.reason ? { reasonText: access.reason } : {}),
+                    }
+                  : access?.projection
+                    ? { projection: access.projection }
+                    : undefined
+              }
+              readOnly
+            />
           </Card>
         ) : null}
       </div>
 
       <Dialog
-        open={command !== null}
+        open={activeCommand !== null}
         onOpenChange={(open) => {
           if (!open) closeDialog();
         }}
-        title={command === 'approve' ? t('review.report.approve') : t('review.report.reject')}
+        title={
+          activeCommand?.type === 'approve' ? t('review.report.approve') : t('review.report.reject')
+        }
         actions={
           <>
             <Button variant="secondary" onClick={closeDialog}>
               {t('common.cancel')}
             </Button>
             <Button
-              variant={command === 'reject' ? 'danger' : 'primary'}
+              variant={activeCommand?.type === 'reject' ? 'danger' : 'primary'}
               loading={commands.approve.isPending || commands.reject.isPending}
-              disabled={command === 'reject' && !REASON_CODE.test(reasonCode)}
+              disabled={
+                !activeCommand || (activeCommand.type === 'reject' && !REASON_CODE.test(reasonCode))
+              }
               onClick={() => void decide()}
             >
-              {command === 'approve' ? t('review.report.approve') : t('review.report.reject')}
+              {activeCommand?.type === 'approve'
+                ? t('review.report.approve')
+                : t('review.report.reject')}
             </Button>
           </>
         }
       >
         <div className="grid gap-3">
-          {command === 'reject' ? (
+          {activeCommand?.type === 'reject' ? (
             <FormField
               label={t('review.report.reasonCode')}
               required

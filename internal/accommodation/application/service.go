@@ -29,25 +29,29 @@ type EligibilityChecker interface {
 
 // Service implements the accommodation use cases.
 type Service struct {
-	pool        *pgxpool.Pool
-	repo        Repository
-	bookings    BookingRepository
-	ledger      LedgerPort
-	requests    RequestPort
-	auths       AuthorizationPort
-	policies    LodgingPolicyPort
-	eligibility EligibilityChecker
-	workItems   WorkItemPort
-	audit       audit.Recorder
-	cursors     *httpx.CursorCodec
-	logger      *slog.Logger
-	now         func() time.Time
+	pool             *pgxpool.Pool
+	repo             Repository
+	bookings         BookingRepository
+	ledger           LedgerPort
+	requests         RequestPort
+	auths            AuthorizationPort
+	policies         LodgingPolicyPort
+	eligibility      EligibilityChecker
+	workItems        WorkItemPort
+	audit            audit.Recorder
+	cursors          *httpx.CursorCodec
+	logger           *slog.Logger
+	now              func() time.Time
+	refreshContextTx func(context.Context, pgx.Tx, identity.RequestContext) (identity.RequestContext, error)
 }
 
 // Deps are the collaborators of the service.
 type Deps struct {
 	Pool *pgxpool.Pool
 	Repo Repository
+	// RefreshContextTx rechecks grants in the open transaction after a document
+	// graph wait and before the no-show's booking row is locked.
+	RefreshContextTx func(context.Context, pgx.Tx, identity.RequestContext) (identity.RequestContext, error)
 	// Eligibility answers what the person is entitled to and writes the evaluation the
 	// search is remembered by. nil leaves the search unavailable rather than
 	// half-working: an availability answer with no record of what was shown is exactly
@@ -105,7 +109,8 @@ func New(d Deps) (*Service, error) {
 	}
 	return &Service{
 		pool: d.Pool, repo: d.Repo, bookings: d.Bookings, ledger: d.Ledger,
-		requests: d.Requests, auths: d.Authorizations, policies: d.Policies,
+		refreshContextTx: d.RefreshContextTx,
+		requests:         d.Requests, auths: d.Authorizations, policies: d.Policies,
 		eligibility: d.Eligibility, workItems: d.WorkItems, audit: d.Audit,
 		cursors: d.Cursors, logger: d.Logger, now: d.Now,
 	}, nil

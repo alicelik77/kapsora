@@ -1,1 +1,374 @@
-{}
+{
+  "adminUsers": {
+    "title": "Users",
+    "purpose": "Read the memberships of the selected organization. Authorized administrators can suspend an active membership from its detail page. The directory does not show login or contact details.",
+    "sections": [
+      {
+        "label": "Membership status",
+        "body": "Filter memberships by their own status. Account status and membership validity are separate facts."
+      },
+      {
+        "label": "Pages",
+        "body": "Next and Previous show bounded pages of memberships in this organization only."
+      }
+    ]
+  },
+  "adminUser": {
+    "title": "Membership detail",
+    "purpose": "Read one organization's membership and the roles assigned to it. Authorized administrators can suspend an active membership in this organization after choosing a reason and confirming its impact.",
+    "sections": [
+      {
+        "label": "Assigned roles",
+        "body": "A role may start in the future or have expired. Assignment alone does not prove that access is currently effective. Scope names do not reveal other organizations or people."
+      }
+    ]
+  },
+  "adminInvitations": {
+    "title": "Staff invitations",
+    "purpose": "Create a staff invitation to the selected organization and track the delivery and expiry of earlier invitations.",
+    "guideSteps": [
+      {
+        "label": "Check access",
+        "body": "The creation form appears only for someone allowed to manage this organization's users."
+      },
+      {
+        "label": "Enter the recipient",
+        "body": "Enter the staff member's email and use Create invitation."
+      },
+      {
+        "label": "Track the status",
+        "body": "Find the invitation with the status filter, then open the recipient link to see expiry and delivery."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Member invitations are separate",
+        "body": "Use Member invitations and review queue to open an account for a covered person."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Delivery",
+        "body": "Creation is unavailable when delivery is disabled. If the result is uncertain, use Retry same request."
+      }
+    ]
+  },
+  "adminInvitation": {
+    "title": "Staff invitation detail",
+    "purpose": "Read one staff invitation's status, expiry, and delivery result, and use any action allowed for its current state.",
+    "guideSteps": [
+      {
+        "label": "Read the status",
+        "body": "Check the recipient, expiry time, and delivery result."
+      },
+      {
+        "label": "Choose an available action",
+        "body": "For a pending invitation, use the visible proof handoff or cancellation control after verifying the recipient."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Back to the list",
+        "body": "The Invitations link returns to the status filter."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Expiry",
+        "body": "An expired or cancelled invitation cannot be accepted; a new invitation may be needed."
+      }
+    ]
+  },
+  "memberInvitations": {
+    "title": "Member invitations",
+    "purpose": "Create a manually handed off invitation for a verified covered person and view invitations awaiting review by another administrator.",
+    "guideSteps": [
+      {
+        "label": "Select the covered person",
+        "body": "Find and select the exact person record; the account will show that person's information."
+      },
+      {
+        "label": "Verify the recipient",
+        "body": "Enter the recipient address, verification method, and institution reference, then confirm your own check."
+      },
+      {
+        "label": "Use the review queue",
+        "body": "Create for review, then open a record awaiting independent approval from the queue."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Queue filter",
+        "body": "The queue opens at Awaiting approval. Other states are available in the status filter."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Two separate roles",
+        "body": "A maker cannot approve their own invitation. Creation and approval do not send email; proof is handed off separately."
+      }
+    ]
+  },
+  "memberInvitation": {
+    "title": "Member invitation detail",
+    "purpose": "Check the covered person, recipient, and invitation status; independently approve or hand off proof when your role and the current state allow it.",
+    "guideSteps": [
+      {
+        "label": "Check the exact target",
+        "body": "Compare the covered person, recipient, and expiry with your institution's records."
+      },
+      {
+        "label": "Approve independently",
+        "body": "If approval fields appear, enter your own method and reference, confirm the check, then use Approve invitation."
+      },
+      {
+        "label": "Hand off the proof",
+        "body": "If handoff is available, verify the recipient again, reveal a new proof, and deliver it through your approved secure channel."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Proof visibility",
+        "body": "Copy the proof while it is displayed; it disappears when you leave the page or change context."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "New proof",
+        "body": "Revealing a new proof invalidates the earlier one. Approval and proof reveal send no email."
+      }
+    ]
+  },
+  "contractVersion": {
+    "guideSteps": [
+      {
+        "label": "Check the status",
+        "body": "Edit prices in a draft; in a submitted version, read the dates, currency, and price lines."
+      },
+      {
+        "label": "Decide on publication",
+        "body": "Publish appears only for a different authorized publisher of an under review version. Read the confirmation before completing it."
+      },
+      {
+        "label": "Verify the result",
+        "body": "Check that the status is Published and review the publication date."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Price lists",
+        "body": "When there are several lists, open each with the selector and compare its price lines."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Publication effect",
+        "body": "A published version cannot be changed and is used for later pricing. You cannot publish a version you submitted."
+      }
+    ]
+  },
+  "claim": {
+    "guideSteps": [
+      {
+        "label": "Read the stage",
+        "body": "Check the status and exceptions. The medical stage shows diagnoses and descriptions; the financial stage shows amounts."
+      },
+      {
+        "label": "Decide the lines",
+        "body": "If it is your review stage, choose a decision for each line; enter a reason code for rejection and save the line decisions."
+      },
+      {
+        "label": "Check the result",
+        "body": "After all lines have decisions, open the appropriate final command and verify the resulting status."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Inpatient claim",
+        "body": "For a stay claim, review service days, diagnoses, and any earlier return together."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Clinical access",
+        "body": "Protected clinical details may require a purpose confirmation. Decision controls are absent on your own file or outside your stage."
+      }
+    ]
+  },
+  "reimbursement": {
+    "guideSteps": [
+      {
+        "label": "Review the request",
+        "body": "Check the service, date, requested amount, receipt, masked account, and any duplicate warning."
+      },
+      {
+        "label": "Record a decision",
+        "body": "For Submitted or Under review, choose full approval, partial approval, or rejection. Partial approval needs an amount and reason; rejection needs a reason."
+      },
+      {
+        "label": "Record payment separately",
+        "body": "For an approved request, enter the actual transfer reference and record payment, then check the status and sequence."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Duplicate warning",
+        "body": "The warning does not block a decision; inspect the prior reference to assess whether the receipt is the same."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Decision and payment",
+        "body": "The decision sets the approved amount. Record payment does not initiate a transfer; it only stores the reference of an existing transfer."
+      }
+    ]
+  },
+  "fiscalInbox": {
+    "title": "Fiscal document inbox",
+    "purpose": "Import a clean uploaded XML as unverified evidence, then review its metadata and association state.",
+    "guideSteps": [
+      {
+        "label": "Choose the source",
+        "body": "Select a clean XML document from an existing upload and the provider you are reviewing."
+      },
+      {
+        "label": "Review",
+        "body": "Open the parsed item and compare its number, date, currency and exact payable amount with a draft manual invoice."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Verification",
+        "body": "Parsing does not verify fiscal validity, signatures or the provider?s identity in the XML."
+      }
+    ]
+  },
+  "fiscalInboxItem": {
+    "title": "Fiscal document review",
+    "purpose": "Review current matching-amount invoice suggestions, compare number and date, then deliberately record or remove an association.",
+    "guideSteps": [
+      {
+        "label": "Upload the v2 example",
+        "body": "Download the v2 example XML, upload it through the usual document flow, wait for a clean scan, then import it into the fiscal inbox."
+      },
+      {
+        "label": "Check signature, then CRL",
+        "body": "Run Check signature and wait for a successful current v2 result. Then choose a supplied test CRL and explicitly select Check supplied CRL."
+      },
+      {
+        "label": "Read the test history",
+        "body": "Review the recorded GOOD or REVOKED result at the configured fixed test time. It records test evidence only; it does not promote fiscal trust or change payment."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Synthetic invoice response",
+        "body": "Only commercial invoices catalogued through the synthetic mailbox can use this local response rehearsal. A maker saves and submits a revision; a separate checker approves exactly that revision. The fixed 192-hour timeline uses mailbox test time, not a legal calendar. Approval and retries affect only simulator delivery. The receipt does not send a real fiscal response or change invoice decisions or money."
+      },
+      {
+        "label": "Signature evidence",
+        "body": "Run the check explicitly for this source. Integrity and test signer results use a synthetic policy at a fixed historical time; certificate revocation is not checked. A passing component does not validate the fiscal document. Downloaded examples enter review only after normal upload and import."
+      },
+      {
+        "label": "XML structure",
+        "body": "Use Check XML structure only when you intend to run the saved-source schema check. A passing structure result does not check business rules or signatures and does not validate the fiscal document. Incomplete attempts have no structure verdict."
+      },
+      {
+        "label": "Suggestions",
+        "body": "Suggestions include only invoices you may currently read with the same provider, currency and exact payable amount. Number or date differences disable association. The result can change between pages; reload after a conflict."
+      },
+      {
+        "label": "Association",
+        "body": "An association records an operator review. It does not create an invoice, validate a signature or submit anything to G?B."
+      }
+    ]
+  },
+  "fiscalMockMailboxes": {
+    "title": "Synthetic mailboxes",
+    "purpose": "Create a provider-scoped local simulator mailbox when the demo capability is enabled.",
+    "cautions": [
+      {
+        "label": "Scope",
+        "body": "This is an internal simulator. It does not connect to a fiscal institution or send invoices."
+      }
+    ]
+  },
+  "fiscalMatchCohorts": {
+    "title": "Synthetic matching exercises",
+    "purpose": "Choose an active provider and a fixed four-source or 1,000-source scenario. The small scenario supports a browser walkthrough; the full corpus is evaluated by a separate acceptance harness.",
+    "cautions": [
+      {
+        "label": "Boundary",
+        "body": "These are local synthetic targets. Creating a cohort does not run matching or change real billing, claims or payments."
+      }
+    ]
+  },
+  "fiscalMatchCohort": {
+    "title": "Synthetic matching cohort",
+    "purpose": "Download each fixed XML, upload and scan it normally, import it into the fiscal inbox, then enroll the exact source. Seal only after all sources are present; explicitly run or resume and inspect scoped traces.",
+    "cautions": [
+      {
+        "label": "Evidence",
+        "body": "Outcome counts are not accuracy evidence. A separate oracle and native harness evaluate the 1,000-source corpus. Even a unique synthetic match neither validates fiscal trust nor creates a billing invoice or payable."
+      }
+    ]
+  },
+  "fiscalMockMailbox": {
+    "title": "Synthetic mailbox workflow",
+    "purpose": "Download a catalogued fixture, upload its exact bytes for scanning, enroll the CLEAN document, then explicitly poll or retry and inspect the recorded outcomes.",
+    "cautions": [
+      {
+        "label": "Test clock",
+        "body": "Open the clock only for a commercial simulator response. Current UTC is wall time; effective time is local to this mailbox. Advance explicitly to the fixed test reminder or deadline. The 192-hour policy is a rehearsal, not a legal calendar."
+      },
+      {
+        "label": "Trust",
+        "body": "Simulator receipt time differs from local observation time. Imported review items remain unverified. Duplicate and conflict are local retrieval outcomes, not institution statuses."
+      }
+    ]
+  },
+  "personAccessHistory": {
+    "title": "Person clinical access history",
+    "purpose": "Review this person’s clinical access history. Successful reads show who accessed clinical detail, when, and for what purpose; refused attempts do not mean clinical detail was disclosed.",
+    "sections": [
+      {
+        "label": "Reads and refusals",
+        "body": "A read records that clinical detail was accessed. A refusal records a denied attempt; it does not mean the clinical detail was disclosed. A request that returned no clinical detail does not appear as a clinical read."
+      },
+      {
+        "label": "Purpose and reason",
+        "body": "Purpose identifies the declared reason for opening clinical data. Reason shows any accompanying explanation. Review these with the actor, resource, access type, outcome, and time."
+      },
+      {
+        "label": "Older records",
+        "body": "The list loads one page at a time. Choose the Load older events button to view earlier events. If loading fails, choose Retry. Reaching the end means there are no more records in this result."
+      },
+      {
+        "label": "Audit authority",
+        "body": "This is organization-wide clinical audit history filtered to the selected person. The filter grants no access by itself; the server checks audit authority for every request."
+      }
+    ],
+    "guideSteps": [
+      {
+        "label": "Read an event",
+        "body": "Compare the outcome and time with the actor, resource, access type, purpose, and reason."
+      },
+      {
+        "label": "Continue through history",
+        "body": "Choose the Load older events button to view earlier events. If loading fails, choose Retry."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Purpose and reason",
+        "body": "Purpose names the declared clinical access category; reason is the accompanying explanation when one was recorded."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Refused access",
+        "body": "A refused event records a failed access attempt; it does not mean clinical detail was disclosed."
+      }
+    ]
+  }
+}

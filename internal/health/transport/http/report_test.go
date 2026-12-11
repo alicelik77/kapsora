@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -227,6 +228,80 @@ func (s *server) approvedReport(t *testing.T, caseID *uuid.UUID) reportBody {
 	approved, _ := s.command(t, draft.Id, "approve", reviewerReportPermissions,
 		map[string]any{"reviewComment": reviewComment})
 	return approved
+}
+
+func TestMedicalReportPrintIsClinicalAndAudited(t *testing.T) {
+	s := newServer(t)
+	caseID, _ := s.openCase(t, s.codeStrict, "PRIMARY")
+	report := s.approvedReport(t, &caseID)
+	path := "/api/v1/medical-reports/" + report.Id.String() + "/print"
+	if rec := s.do(t, http.MethodGet, path, sponsorHRPermissions, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("financial print = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := s.do(t, http.MethodGet, path, reviewerReportPermissions, nil); rec.Code != http.StatusPreconditionRequired {
+		t.Fatalf("sensitive print without purpose = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec := s.do(t, http.MethodGet, path, reviewerReportPermissions, nil, "X-Access-Purpose", "MEDICAL_REVIEW")
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "%PDF-") || rec.Header().Get("Content-Type") != "application/pdf" {
+		t.Fatalf("clinical print = %d, type %s, prefix %.8q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	if sample := os.Getenv("KAPSORA_REPORT_PDF_SAMPLE"); sample != "" {
+		if err := os.WriteFile(sample, rec.Body.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var denied, success bool
+	for _, event := range s.accessEvents(t, report.Id) {
+		if event.AccessType != "PRINT" {
+			continue
+		}
+		denied = denied || event.Outcome == "DENIED"
+		success = success || event.Outcome == "SUCCESS" && event.Purpose != nil && *event.Purpose == "MEDICAL_REVIEW"
+	}
+	if !denied || !success {
+		t.Fatalf("PRINT audit denied=%v success=%v", denied, success)
+	}
+}
+
+func TestMedicalReportCreatedDateAndCreatorFilters(t *testing.T) {
+	s := newServer(t)
+	report := s.createDraft(t, nil)
+	ctx, cancel := s.h.Ctx()
+	defer cancel()
+	var createdDay string
+	if err := s.h.Admin.QueryRow(ctx, `SELECT (created_at AT TIME ZONE 'Europe/Istanbul')::date::text FROM health.medical_report WHERE id = $1`, report.Id).Scan(&createdDay); err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/v1/medical-reports?createdFrom=" + createdDay + "&createdTo=" + createdDay
+	page := decode[reportPageBody](t, s.do(t, http.MethodGet, base+"&creatorId="+s.actor.String(), providerReportPermissions, nil))
+	if len(page.Items) != 1 || page.Items[0].Id != report.Id {
+		t.Fatalf("exact created day and creator returned %+v", page.Items)
+	}
+	if page := decode[reportPageBody](t, s.do(t, http.MethodGet, base+"&creatorId="+uuid.NewString(), providerReportPermissions, nil)); len(page.Items) != 0 {
+		t.Fatalf("another creator returned %d reports", len(page.Items))
+	}
+	if page := decode[reportPageBody](t, s.do(t, http.MethodGet, "/api/v1/medical-reports?createdFrom=2099-01-01", providerReportPermissions, nil)); len(page.Items) != 0 {
+		t.Fatalf("future created date returned %d reports", len(page.Items))
+	}
+	if rec := s.do(t, http.MethodGet, "/api/v1/medical-reports?createdFrom=2099-01-01&createdTo=2020-01-01", providerReportPermissions, nil); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("reversed date range = %d", rec.Code)
+	}
+	rec := s.do(t, http.MethodGet, "/api/v1/medical-reports/creators", providerReportPermissions, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("creators = %d: %s", rec.Code, rec.Body.String())
+	}
+	var creators struct {
+		Items []struct {
+			ID          uuid.UUID `json:"id"`
+			DisplayName string    `json:"displayName"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &creators); err != nil {
+		t.Fatal(err)
+	}
+	if len(creators.Items) != 1 || creators.Items[0].ID != s.actor || creators.Items[0].DisplayName == "" {
+		t.Fatalf("creator picker returned %+v", creators.Items)
+	}
 }
 
 // reportRow reads the whole stored row as one JSON document. It is what the immutability test
@@ -1018,6 +1093,47 @@ func TestClaimingTheWorkItemStartsTheReview(t *testing.T) {
 	}
 }
 
+func TestMedicalDecisionClosesEscalatedWorkInSameTransaction(t *testing.T) {
+	s := newServer(t)
+	draft := s.createDraft(t, nil)
+	s.command(t, draft.Id, "submit", providerReportPermissions, nil)
+	ctx, cancel := s.h.Ctx()
+	defer cancel()
+	var itemID, queueID uuid.UUID
+	if err := s.h.Admin.QueryRow(ctx, `SELECT id,queue_id FROM workflow.work_item
+		WHERE tenant_id=$1 AND aggregate_type='MEDICAL_REPORT' AND aggregate_id=$2`, s.tenant, draft.Id).Scan(&itemID, &queueID); err != nil {
+		t.Fatal(err)
+	}
+	s.h.AdminExec(`UPDATE workflow.work_queue SET escalation_queue_id=NULL WHERE tenant_id=$1 AND id=$2`, s.tenant, queueID)
+	s.h.AdminExec(`UPDATE workflow.work_item SET sla_minutes_snapshot=60,due_at=now()-interval '1 hour' WHERE tenant_id=$1 AND id=$2`, s.tenant, itemID)
+	if n, err := s.workflows.EscalateOverdue(context.Background(), time.Now().UTC()); err != nil || n != 1 {
+		t.Fatalf("escalate = %d, %v", n, err)
+	}
+	s.command(t, draft.Id, "start-review", reviewerReportPermissions, nil)
+	s.command(t, draft.Id, "approve", reviewerReportPermissions, map[string]any{"reviewComment": reviewComment})
+	var status, outcome string
+	if err := s.h.Admin.QueryRow(ctx, `SELECT status,outcome_code FROM workflow.work_item WHERE tenant_id=$1 AND id=$2`, s.tenant, itemID).Scan(&status, &outcome); err != nil {
+		t.Fatal(err)
+	}
+	if status != "COMPLETED" || outcome != "APPROVED" {
+		t.Fatalf("work item = %s/%s", status, outcome)
+	}
+	var escalations int
+	if err := s.h.Admin.QueryRow(ctx, `SELECT count(*) FROM workflow.status_event WHERE tenant_id=$1 AND aggregate_id=$2 AND transition_code='ESCALATE'`, s.tenant, itemID).Scan(&escalations); err != nil {
+		t.Fatal(err)
+	}
+	if escalations != 1 {
+		t.Fatalf("escalation events = %d", escalations)
+	}
+	var terminalEvents int
+	if err := s.h.Admin.QueryRow(ctx, `SELECT count(*) FROM workflow.status_event WHERE tenant_id=$1 AND aggregate_id=$2 AND transition_code='SOURCE_DECISION'`, s.tenant, itemID).Scan(&terminalEvents); err != nil {
+		t.Fatal(err)
+	}
+	if terminalEvents != 1 {
+		t.Fatalf("terminal events = %d", terminalEvents)
+	}
+}
+
 // reviewerContext is the request context a medical reviewer would arrive with. The worklist
 // service is called directly rather than over HTTP because this package mounts no worklist
 // routes: what is under test is the seam between the two modules, not WP-I4-03's transport.
@@ -1026,6 +1142,12 @@ func reviewerContext(s *server) identity.RequestContext {
 		TenantID: s.tenant, MembershipID: s.membership,
 		Principal: identity.Principal{ActorID: s.actor}, StepUpValid: true,
 		Permissions: map[string]struct{}{},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionClinicalRead:  {{Type: "TENANT"}},
+			application.PermissionSensitiveRead: {{Type: "TENANT"}},
+			application.PermissionReportManage:  {{Type: "TENANT"}},
+			application.PermissionReportReview:  {{Type: "TENANT"}},
+		},
 	}
 	for _, permission := range strings.Split(reviewerReportPermissions, ",") {
 		rc.Permissions[permission] = struct{}{}

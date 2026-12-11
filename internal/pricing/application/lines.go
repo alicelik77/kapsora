@@ -2,11 +2,13 @@ package application
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/pricing"
 )
 
@@ -22,6 +24,26 @@ type LinePricingInput struct {
 	// read, and they are the same three, so a claim that names an entitlement code names it
 	// the way an eligibility check does.
 	Context map[string]any
+	// Held is indexed like Items: what each line's own authorization still holds for it, or
+	// nil. Only a claim bound to an authorization sends it (WP 2c); everything else prices
+	// against the unreserved balance as before.
+	Held []*HeldEntitlement
+}
+
+// HeldEntitlement is entitlement a line's own authorization has already reserved: the ledger
+// reservation's remaining quantity, in the entitlement's unit (money for a money budget,
+// sessions × factor for a session one), on the account it was reserved on.
+//
+// It is added to the line's ceiling only when eligibility resolves the line to that same
+// account, and it is counted once per Key across the lines that share it. It is read without
+// a lock: the authorization's consume re-checks every draw against the hold under its own
+// lock, so a hold that shrank in between ends in the over-consumption exception, never in a
+// second draw.
+type HeldEntitlement struct {
+	AccountID uuid.UUID
+	Quantity  benefitdomain.Quantity
+	// Key identifies the hold; the reservation id is the natural one.
+	Key string
 }
 
 // LinePricing is what the ladder answered, with the versions that decided it.
@@ -53,11 +75,14 @@ func (s *Service) PriceLines(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	in LinePricingInput,
 ) (LinePricing, error) {
 	hints := parseContext(in.Context)
+	if len(in.Held) > len(in.Items) {
+		return LinePricing{}, fmt.Errorf("pricing: %d holds for %d lines", len(in.Held), len(in.Items))
+	}
 	computed, err := s.price(ctx, tx, tenantID, QuoteInput{
 		PersonID: in.PersonID, ProgramID: in.ProgramID,
 		ProviderProfileID: in.ProviderProfileID, LocationID: in.LocationID,
 		ServiceDate: in.ServiceDate, Items: in.Items,
-	}, hints)
+	}, hints, in.Held)
 	if err != nil {
 		return LinePricing{}, err
 	}

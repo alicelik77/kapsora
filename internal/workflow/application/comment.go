@@ -25,7 +25,7 @@ func (s *Service) AddComment(ctx context.Context, rc identity.RequestContext,
 	scope := scopeOf(rc)
 	var created CommentRecord
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		item, err := s.repo.GetItem(ctx, tx, rc.TenantID, workItemID, scope)
+		item, err := s.getItemScoped(ctx, tx, rc, workItemID, scope)
 		if err != nil {
 			return err
 		}
@@ -80,7 +80,7 @@ func (s *Service) ListComments(ctx context.Context, rc identity.RequestContext,
 	pageSize := clampComments(limit)
 	var rows []CommentRecord
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := s.repo.GetItem(ctx, tx, rc.TenantID, workItemID, scope); err != nil {
+		if _, err := s.getItemScoped(ctx, tx, rc, workItemID, scope); err != nil {
 			return err
 		}
 		var err error

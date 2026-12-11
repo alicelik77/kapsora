@@ -28,8 +28,10 @@ import (
 	"github.com/celikbros/kapsora/internal/audit"
 	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/health/domain"
+	healthfinancepolicyapp "github.com/celikbros/kapsora/internal/healthfinancepolicy/application"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
+	"github.com/celikbros/kapsora/internal/platform/idempotency"
 )
 
 // The ledger reason codes this package's releases are posted under. They are two rather
@@ -59,6 +61,7 @@ type NewStayInput struct {
 	// that decides who may read one, and a second way to record one would be a second way
 	// for a clinical fact to escape.
 	AdmissionDiagnosisID *uuid.UUID
+	MedicalReportID      *uuid.UUID
 }
 
 // StayExtensionInput is the extend command.
@@ -103,7 +106,7 @@ func (s *Service) ListStays(ctx context.Context, rc identity.RequestContext, f S
 			return err
 		}
 		rows, err := s.stayRepo.ListStays(ctx, tx, rc.TenantID, StayQuery{
-			Scope: scopeOf(rc), CaseID: f.CaseID, PersonID: f.PersonID,
+			Scope: healthPermissionScopeFor(rc, PermissionCaseRead), CaseID: f.CaseID, PersonID: f.PersonID,
 			ProviderOrganizationID: f.ProviderOrganizationID, Status: f.Status,
 			AdmittedFrom: f.AdmittedFrom, AdmittedTo: f.AdmittedTo,
 			After: after, PageSize: pageSize + 1,
@@ -144,7 +147,8 @@ func (s *Service) GetStay(ctx context.Context, rc identity.RequestContext, id uu
 		if err := s.validateAccess(ctx, tx, req); err != nil {
 			return err
 		}
-		record, err := s.stayRepo.GetStay(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		record, err := s.stayRepo.GetStay(ctx, tx, rc.TenantID, id,
+			healthPermissionScopeFor(rc, PermissionCaseRead))
 		if err != nil {
 			return err
 		}
@@ -193,28 +197,102 @@ func (s *Service) CreateStay(ctx context.Context, rc identity.RequestContext, in
 		if err := s.validateAccess(ctx, tx, req); err != nil {
 			return err
 		}
-		if err := s.checkAdmissionWindow(ctx, tx, rc.TenantID, admissionAt, now); err != nil {
+		var backdate, future int
+		var policy healthfinancepolicyapp.AdmissionDecision
+		var episode StayCaseRecord
+		var service AdmissionServiceRecord
+		payerContextLoaded := false
+		if s.admissionPolicy != nil {
+			var err error
+			policy, err = s.admissionPolicy.ResolveAdmission(ctx, healthfinancepolicyapp.AdmissionDecisionRequest{
+				Tx: tx, TenantID: rc.TenantID, AdmissionAt: admissionAt, Now: now,
+				LoadPayerContext: func(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, commandDay string) (healthfinancepolicyapp.AdmissionPayerContext, error) {
+					// This callback is called only for the captured payer-capability snapshot.
+					// Provider and clinical checks therefore precede its date-window decision.
+					if err := s.checkCaseProvider(ctx, tx, rc, &in.ProviderOrganizationID); err != nil {
+						return healthfinancepolicyapp.AdmissionPayerContext{}, err
+					}
+					lineage, err := s.stayRepo.LockAdmissionPayerContext(ctx, tx, tenantID, in.CaseID,
+						healthPermissionScopeFor(rc, PermissionCaseManage), commandDay)
+					if err != nil {
+						return healthfinancepolicyapp.AdmissionPayerContext{}, err
+					}
+					episode, err = s.stayRepo.GetStayCase(ctx, tx, tenantID, in.CaseID,
+						healthPermissionScopeFor(rc, PermissionCaseManage))
+					if err != nil {
+						return healthfinancepolicyapp.AdmissionPayerContext{}, err
+					}
+					if episode.Status == domain.StatusClosed {
+						return healthfinancepolicyapp.AdmissionPayerContext{}, ErrStayCaseClosed
+					}
+					if episode.ID != lineage.CaseID || episode.PersonID != lineage.PersonID ||
+						episode.EnrollmentID != lineage.EnrollmentID || episode.ProgramID != lineage.ProgramID {
+						return healthfinancepolicyapp.AdmissionPayerContext{}, healthfinancepolicyapp.ErrAdmissionConfiguration
+					}
+					if err := s.checkAdmissionDiagnosis(ctx, tx, tenantID, in); err != nil {
+						return healthfinancepolicyapp.AdmissionPayerContext{}, err
+					}
+					service, err = s.resolveAdmissionService(ctx, tx, tenantID, episode, admissionAt)
+					if err != nil {
+						return healthfinancepolicyapp.AdmissionPayerContext{}, err
+					}
+					if !service.Active {
+						return healthfinancepolicyapp.AdmissionPayerContext{}, ErrAdmissionServiceUnknown
+					}
+					payerContextLoaded = true
+					return healthfinancepolicyapp.AdmissionPayerContext{
+						CaseID: lineage.CaseID, EnrollmentID: lineage.EnrollmentID,
+						MembershipID: lineage.MembershipID, PersonID: lineage.PersonID,
+						PlanID: lineage.PlanID, ProgramID: lineage.ProgramID, PayerID: lineage.PayerID,
+						CaseRowVersion: lineage.CaseRowVersion, EnrollmentRowVersion: lineage.EnrollmentRowVersion,
+						MembershipRowVersion: lineage.MembershipRowVersion, PlanRowVersion: lineage.PlanRowVersion,
+						ProgramRowVersion: lineage.ProgramRowVersion, PayerRowVersion: lineage.PayerRowVersion,
+						ContextVersion: healthfinancepolicyapp.AdmissionPayerContextVersion,
+					}, nil
+				},
+			})
+			if err != nil {
+				return err
+			}
+		}
+		if policy.Active {
+			if !policy.Accepted {
+				return ErrAdmissionOutOfWindow
+			}
+		} else {
+			var err error
+			backdate, future, err = s.checkAdmissionWindow(ctx, tx, rc.TenantID, admissionAt, now)
+			if err != nil {
+				return err
+			}
+		}
+		if !payerContextLoaded {
+			if err := s.checkCaseProvider(ctx, tx, rc, &in.ProviderOrganizationID); err != nil {
+				return err
+			}
+			var err error
+			episode, err = s.stayRepo.GetStayCase(ctx, tx, rc.TenantID, in.CaseID,
+				healthPermissionScopeFor(rc, PermissionCaseManage))
+			if err != nil {
+				return err
+			}
+			if episode.Status == domain.StatusClosed {
+				return ErrStayCaseClosed
+			}
+			if err := s.checkAdmissionDiagnosis(ctx, tx, rc.TenantID, in); err != nil {
+				return err
+			}
+			service, err = s.resolveAdmissionService(ctx, tx, rc.TenantID, episode, admissionAt)
+			if err != nil {
+				return err
+			}
+			if !service.Active {
+				return ErrAdmissionServiceUnknown
+			}
+		}
+		// The request the reviewer will decide. It goes through WP-I4-01's own command, so
+		if err := s.checkAdmissionReport(ctx, tx, rc.TenantID, episode, in, policy.TenantZone); err != nil {
 			return err
-		}
-		if err := s.checkProvider(ctx, tx, rc, &in.ProviderOrganizationID); err != nil {
-			return err
-		}
-		episode, err := s.stayRepo.GetStayCase(ctx, tx, rc.TenantID, in.CaseID, scopeOf(rc))
-		if err != nil {
-			return err
-		}
-		if episode.Status == domain.StatusClosed {
-			return ErrStayCaseClosed
-		}
-		if err := s.checkAdmissionDiagnosis(ctx, tx, rc.TenantID, in); err != nil {
-			return err
-		}
-		service, err := s.stayRepo.GetAdmissionService(ctx, tx, rc.TenantID, AdmissionServiceCode)
-		if err != nil {
-			return err
-		}
-		if !service.Active {
-			return ErrAdmissionServiceUnknown
 		}
 		// The request the reviewer will decide. It goes through WP-I4-01's own command, so
 		// the eligibility evaluation, the rule trace and the document requirement are the
@@ -235,12 +313,18 @@ func (s *Service) CreateStay(ctx context.Context, rc identity.RequestContext, in
 			AdmissionAt: admissionAt, EstimatedDays: in.EstimatedDays,
 			ExpectedDischargeAt: expectedDischarge, ServiceRequestID: request.ID,
 			AdmissionDiagnosisID: in.AdmissionDiagnosisID,
+			MedicalReportID:      in.MedicalReportID,
 			ActorID:              actorPtr(rc.Principal.ActorID),
 		})
 		if err != nil {
 			return err
 		}
-		if err := s.recordStay(ctx, tx, rc, "inpatient_stay.create", record, map[string]any{
+		if policy.PayerContext != nil {
+			if err := s.stayRepo.InsertAdmissionPayerContextProof(ctx, tx, rc.TenantID, record.ID, policy); err != nil {
+				return err
+			}
+		}
+		detail := map[string]any{
 			// Ids, codes, counts and statuses only, and never the admission diagnosis:
 			// an audit detail is read by everybody who may read audit, and this one is
 			// about a person's health.
@@ -249,7 +333,25 @@ func (s *Service) CreateStay(ctx context.Context, rc identity.RequestContext, in
 			"has_diagnosis":  record.AdmissionDiagnosisID != nil,
 			"service_code":   service.Code,
 			"provider":       record.ProviderOrganizationID,
-		}); err != nil {
+		}
+		if policy.Active {
+			for key, value := range policy.AuditDetail() {
+				detail[key] = value
+			}
+		} else if s.admissionObserver != nil {
+			comparison, err := s.admissionObserver.ObserveAdmission(ctx, healthfinancepolicyapp.AdmissionObservation{
+				Tx: tx, TenantID: rc.TenantID, StayID: record.ID,
+				AdmissionAt: admissionAt, Now: now,
+				ActualBackdateDays: backdate, ActualFutureDays: future,
+			})
+			if err != nil {
+				return err
+			}
+			for key, value := range comparison.AuditDetail() {
+				detail[key] = value
+			}
+		}
+		if err := s.recordStay(ctx, tx, rc, "inpatient_stay.create", record, detail); err != nil {
 			return err
 		}
 		out, err = s.reloadStay(ctx, tx, rc, record.ID, req)
@@ -267,19 +369,68 @@ func (s *Service) CreateStay(ctx context.Context, rc identity.RequestContext, in
 // tenant's own answer rather than a constant in this file.
 func (s *Service) checkAdmissionWindow(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	admissionAt, now time.Time,
-) error {
-	backdate, err := s.windowSetting(ctx, tx, tenantID, SettingBackdateDays, domain.DefaultBackdateDays)
+) (backdate, future int, err error) {
+	backdate, err = s.windowSetting(ctx, tx, tenantID, SettingBackdateDays, domain.DefaultBackdateDays)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
-	future, err := s.windowSetting(ctx, tx, tenantID, SettingFutureDays, domain.DefaultFutureDays)
+	future, err = s.windowSetting(ctx, tx, tenantID, SettingFutureDays, domain.DefaultFutureDays)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
 	if domain.AdmissionInWindow(admissionAt, now, backdate, future) {
+		return backdate, future, nil
+	}
+	return backdate, future, ErrAdmissionOutOfWindow
+}
+
+// checkAdmissionReport runs before the preauthorization write. The date is a clinician-entered
+// report fact, never the report issue date or validity start. The program requirement is
+// resolved from the case's program, not a caller supplied selector.
+func (s *Service) checkAdmissionReport(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
+	episode StayCaseRecord, in NewStayInput, policyZone string,
+) error {
+	raw, exists, err := s.stayRepo.AdmissionServiceSetting(ctx, tx, tenantID)
+	if err != nil {
+		return err
+	}
+	required := false
+	if exists {
+		cfg, err := parseAdmissionServiceConfiguration(raw)
+		if err != nil {
+			return err
+		}
+		required = cfg.ReportAdmissionRequiredPrograms[episode.ProgramID.String()]
+	}
+	if in.MedicalReportID == nil {
+		if required {
+			return ErrAdmissionReportRequired
+		}
 		return nil
 	}
-	return ErrAdmissionOutOfWindow
+	zone := policyZone
+	if zone == "" {
+		zone, err = s.stayRepo.TenantZone(ctx, tx, tenantID)
+		if err != nil {
+			return err
+		}
+	}
+	day, ok := healthfinancepolicyapp.AdmissionCivilDay(in.AdmissionAt, zone)
+	if !ok {
+		return ErrAdmissionServiceConfiguration
+	}
+	report, err := s.stayRepo.AdmissionReport(ctx, tx, tenantID, *in.MedicalReportID,
+		episode.ID, episode.PersonID, in.ProviderOrganizationID, day)
+	if err != nil {
+		return err
+	}
+	if !report.Eligible || report.PlannedAdmissionDate == "" {
+		return ErrAdmissionReportRequired
+	}
+	if report.PlannedAdmissionDate != day {
+		return ErrAdmissionReportMismatch
+	}
+	return nil
 }
 
 // windowSetting reads one window key, falling back to the documented default. A tenant that
@@ -357,11 +508,12 @@ func (s *Service) ExtendStay(ctx context.Context, rc identity.RequestContext, id
 		if err != nil {
 			return err
 		}
-		service, err := s.stayRepo.GetAdmissionService(ctx, tx, rc.TenantID, AdmissionServiceCode)
+		episode, err := s.stayRepo.GetStayCase(ctx, tx, rc.TenantID, current.CaseID,
+			healthPermissionScopeFor(rc, PermissionCaseManage))
 		if err != nil {
 			return err
 		}
-		episode, err := s.stayRepo.GetStayCase(ctx, tx, rc.TenantID, current.CaseID, scopeOf(rc))
+		serviceID, err := s.originalAdmissionService(ctx, tx, rc.TenantID, current, episode)
 		if err != nil {
 			return err
 		}
@@ -372,7 +524,7 @@ func (s *Service) ExtendStay(ctx context.Context, rc identity.RequestContext, id
 		request, err := s.requests.CreatePreauthorization(ctx, tx, rc, StayRequestInput{
 			PersonID: episode.PersonID, EnrollmentID: episode.EnrollmentID,
 			ProviderOrganizationID: current.ProviderOrganizationID,
-			ServiceDefinitionID:    service.ID, UnitType: admissionUnitType,
+			ServiceDefinitionID:    serviceID, UnitType: admissionUnitType,
 			Days: in.AdditionalDays, ServiceDate: s.now().UTC(),
 			RequestedStartAt: start, RequestedEndAt: start.AddDate(0, 0, in.AdditionalDays),
 		})
@@ -496,16 +648,21 @@ func (s *Service) DischargeStay(ctx context.Context, rc identity.RequestContext,
 		if err := domain.ValidateDischarge(dischargeAt, current.AdmissionAt, now); err != nil {
 			return err
 		}
+		// Close undecided requests under the same parent lock. A delayed approval event
+		// then sees CANCELLED and cannot take a new hold after discharge.
+		cancelledExtensions, err := s.stayRepo.CancelExtensions(ctx, tx, rc.TenantID, id,
+			actorPtr(rc.Principal.ActorID))
+		if err != nil {
+			return err
+		}
 		actual := benefitdomain.MustQuantity(
 			fmt.Sprint(domain.ActualDays(current.AdmissionAt, dischargeAt)))
 		authorized := parseDays(current.AuthorizedDays)
 
-		// The stay may stand on more than one hold: an approved extension reserves its added
-		// days on an authorization of its own, and `authorized_days` counts them all. So the
-		// release walks every hold, oldest first, until the unused days are given back —
-		// releasing only from the first would leave the extension's days reserved against a
-		// bed nobody is in, and the account's totals would look right while they did.
-		released, err := s.releaseUnusedDays(ctx, tx, rc, current, authorized.Sub(actual))
+		// An approved extension reserves days on its own authorization. Give unused days
+		// back from the newest extension first, then the original hold, so the days
+		// actually spent remain on the earliest authorization for the later claim.
+		released, err := s.releaseUnusedDays(ctx, tx, rc, current, authorized.Sub(actual), ReleaseReasonDischarge)
 		if err != nil {
 			return err
 		}
@@ -525,9 +682,13 @@ func (s *Service) DischargeStay(ctx context.Context, rc identity.RequestContext,
 		}); err != nil {
 			return err
 		}
+		if err := s.freezeStayBillableServicesTx(ctx, tx, rc, current, dischargeAt, actual); err != nil {
+			return err
+		}
 		if err := s.recordStay(ctx, tx, rc, "inpatient_stay.discharge", current, map[string]any{
 			"authorized_days": authorized.String(), "actual_days": actual.String(),
 			"released_days": released.String(), "over_authorization": over,
+			"cancelled_extensions": cancelledExtensions,
 		}); err != nil {
 			return err
 		}
@@ -541,33 +702,34 @@ func (s *Service) DischargeStay(ctx context.Context, rc identity.RequestContext,
 }
 
 // releaseUnusedDays gives back the days a stay promised and nobody spent, across every
-// authorization the stay stands on: its own first, then each approved extension's in the
-// order they were granted. It reports what was actually given back, which is what the
-// reconciliation records.
+// authorization the stay stands on: approved extensions newest first, then the original.
+// This leaves the earliest authorized days on the original hold for a later claim to
+// consume. It reports what was actually given back for reconciliation.
 //
 // ReleaseUnused treats its quantity as a ceiling and returns what it could give back, so a
 // hold that has less than is being asked for gives what it has and the rest is asked of the
 // next one. Running a discharge twice releases once: the key is the line and the reason, not
 // the moment.
 func (s *Service) releaseUnusedDays(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	current StayRecord, unused benefitdomain.Quantity,
+	current StayRecord, unused benefitdomain.Quantity, reasonCode string,
 ) (benefitdomain.Quantity, error) {
 	released := benefitdomain.ZeroQuantity()
 	if !unused.IsPositive() {
 		return released, nil
 	}
-	holds := make([]uuid.UUID, 0, 2)
-	if current.AuthorizationID != nil {
-		holds = append(holds, *current.AuthorizationID)
-	}
 	extensions, err := s.stayRepo.ListExtensions(ctx, tx, rc.TenantID, current.ID)
 	if err != nil {
 		return released, err
 	}
-	for _, extension := range extensions {
+	holds := make([]uuid.UUID, 0, len(extensions)+1)
+	for i := len(extensions) - 1; i >= 0; i-- {
+		extension := extensions[i]
 		if extension.Status == domain.ExtensionApproved && extension.AuthorizationID != nil {
 			holds = append(holds, *extension.AuthorizationID)
 		}
+	}
+	if current.AuthorizationID != nil {
+		holds = append(holds, *current.AuthorizationID)
 	}
 
 	remaining := unused
@@ -578,7 +740,7 @@ func (s *Service) releaseUnusedDays(ctx context.Context, tx pgx.Tx, rc identity.
 		raw, err := s.authorizations.ReleaseUnused(ctx, tx, StayReleaseInput{
 			TenantID: rc.TenantID, ActorID: rc.Principal.ActorID,
 			AuthorizationID: authorizationID, Days: remaining.String(),
-			ReasonCode: ReleaseReasonDischarge,
+			ReasonCode: reasonCode,
 		})
 		if err != nil {
 			return released, err
@@ -614,20 +776,12 @@ func (s *Service) CancelStay(ctx context.Context, rc identity.RequestContext, id
 		if err != nil {
 			return err
 		}
-		released := benefitdomain.ZeroQuantity()
-		if current.AuthorizationID != nil {
-			authorized := parseDays(current.AuthorizedDays)
-			if authorized.IsPositive() {
-				raw, err := s.authorizations.ReleaseUnused(ctx, tx, StayReleaseInput{
-					TenantID: rc.TenantID, ActorID: rc.Principal.ActorID,
-					AuthorizationID: *current.AuthorizationID, Days: authorized.String(),
-					ReasonCode: ReleaseReasonCancelled,
-				})
-				if err != nil {
-					return err
-				}
-				released = parseDays(raw)
-			}
+		// Approved extensions own separate holds. Release every unused portion; the
+		// authorization service preserves quantities already consumed.
+		released, err := s.releaseUnusedDays(ctx, tx, rc, current,
+			parseDays(current.AuthorizedDays), ReleaseReasonCancelled)
+		if err != nil {
+			return err
 		}
 		if err := s.stayRepo.CancelStay(ctx, tx, rc.TenantID, id, reasonCode,
 			actorPtr(rc.Principal.ActorID), expected); err != nil {
@@ -663,7 +817,8 @@ func (s *Service) GetStayReconciliation(ctx context.Context, rc identity.Request
 		if err := s.validateAccess(ctx, tx, req); err != nil {
 			return err
 		}
-		record, err := s.stayRepo.GetStay(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		record, err := s.stayRepo.GetStay(ctx, tx, rc.TenantID, id,
+			healthPermissionScopeFor(rc, PermissionCaseRead))
 		if err != nil {
 			return err
 		}
@@ -695,7 +850,8 @@ func (s *Service) GetStayReconciliation(ctx context.Context, rc identity.Request
 func (s *Service) lockStayForCommand(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 	id uuid.UUID, command string, expected int64,
 ) (StayRecord, error) {
-	current, err := s.stayRepo.LockStay(ctx, tx, rc.TenantID, id, scopeOf(rc))
+	current, err := s.stayRepo.LockStay(ctx, tx, rc.TenantID, id,
+		healthPermissionScopeFor(rc, PermissionCaseManage))
 	if err != nil {
 		return StayRecord{}, err
 	}
@@ -715,7 +871,14 @@ func (s *Service) lockStayForCommand(ctx context.Context, tx pgx.Tx, rc identity
 func (s *Service) viewStay(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 	record StayRecord, req AccessRequest, accessType audit.AccessType, mode readMode,
 ) (StayView, error) {
-	d, err := decide(rc, record.CaseSensitivity, req)
+	d, err := decide(rc, record.CaseSensitivity, req, ClinicalResource{
+		PersonID: record.PersonID, ProviderOrganizationID: &record.ProviderOrganizationID,
+	})
+	idempotency.RecordClinicalAuthority(ctx, idempotency.ClinicalAuthority{
+		Kind: "STAY", ResourceID: record.ID, PersonID: record.PersonID,
+		ProviderOrganizationID: &record.ProviderOrganizationID,
+		Projection:             string(d.projection), Sensitive: record.CaseSensitivity == domain.SensitivitySensitive,
+	})
 	if err != nil && mode.demandPurpose {
 		return StayView{}, err
 	}
@@ -753,7 +916,8 @@ func (s *Service) viewStay(ctx context.Context, tx pgx.Tx, rc identity.RequestCo
 func (s *Service) reloadStay(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 	id uuid.UUID, req AccessRequest,
 ) (StayView, error) {
-	record, err := s.stayRepo.GetStay(ctx, tx, rc.TenantID, id, scopeOf(rc))
+	record, err := s.stayRepo.GetStay(ctx, tx, rc.TenantID, id,
+		healthPermissionScopeFor(rc, PermissionCaseManage))
 	if err != nil {
 		return StayView{}, err
 	}

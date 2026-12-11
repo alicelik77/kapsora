@@ -31,7 +31,7 @@ switch ($Target) {
     "build"            { go build -o bin/ ./cmd/... }
     "vet"              { go vet ./... }
     "fmt"              { go fmt ./... }
-    "lint"             { & (Join-Path $gobin "golangci-lint.exe") run ./... }
+    "lint"             { & (Join-Path $PSScriptRoot "lint.ps1") run ./...; exit $LASTEXITCODE }
     # -race needs cgo (a C toolchain) on Windows; CI runs the race detector on Linux.
     "test-unit"        { go test -count=1 ./internal/... ./cmd/... }
     "test-db"          { go test -count=1 -v ./db/tests/... }

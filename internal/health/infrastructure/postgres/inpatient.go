@@ -10,8 +10,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/celikbros/kapsora/internal/health/application"
+	healthfinancepolicyapp "github.com/celikbros/kapsora/internal/healthfinancepolicy/application"
+	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/sqlcgen"
 )
 
@@ -39,6 +42,36 @@ type Stays struct{}
 // NewStays returns the inpatient stay repository.
 func NewStays() *Stays { return &Stays{} }
 
+func (Stays) TenantZone(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) (string, error) {
+	var zone string
+	err := tx.QueryRow(ctx, `SELECT default_time_zone FROM platform.tenant WHERE id=$1`, tenantID).Scan(&zone)
+	if err != nil {
+		return "", fmt.Errorf("health: tenant zone: %w", err)
+	}
+	return zone, nil
+}
+
+func (Stays) AdmissionReport(ctx context.Context, tx pgx.Tx, tenantID, reportID, caseID, personID, providerID uuid.UUID, admissionDay string) (application.AdmissionReportRecord, error) {
+	var date *string
+	err := tx.QueryRow(ctx, `SELECT d.specialty_details->>'plannedAdmissionDate'
+		FROM health.medical_report r
+		JOIN health.medical_report_detail d ON d.tenant_id=r.tenant_id AND d.report_id=r.id
+		WHERE r.tenant_id=$1 AND r.id=$2 AND r.case_id=$3 AND r.person_id=$4
+		  AND r.issuing_provider_organization_id=$5 AND r.status='APPROVED'
+		  AND r.valid_from <= $6::date AND r.valid_to >= $6::date
+		FOR SHARE OF r`, tenantID, reportID, caseID, personID, providerID, admissionDay).Scan(&date)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return application.AdmissionReportRecord{}, nil
+	}
+	if err != nil {
+		return application.AdmissionReportRecord{}, fmt.Errorf("health: admission report: %w", err)
+	}
+	if date == nil {
+		return application.AdmissionReportRecord{Eligible: true}, nil
+	}
+	return application.AdmissionReportRecord{Eligible: true, PlannedAdmissionDate: *date}, nil
+}
+
 var _ application.StayRepository = (*Stays)(nil)
 
 // CreateStay implements application.StayRepository.
@@ -58,7 +91,7 @@ func (r Stays) CreateStay(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 		AttendingPractitionerID: optUUID(in.AttendingPractitionerID),
 		AdmissionAt:             in.AdmissionAt, EstimatedDays: dayCount(in.EstimatedDays),
 		ExpectedDischargeAt: in.ExpectedDischargeAt, ServiceRequestID: in.ServiceRequestID,
-		AdmissionDiagnosisID: optUUID(in.AdmissionDiagnosisID), ActorID: optUUID(in.ActorID),
+		AdmissionDiagnosisID: optUUID(in.AdmissionDiagnosisID), MedicalReportID: optUUID(in.MedicalReportID), ActorID: optUUID(in.ActorID),
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -464,6 +497,124 @@ func (Stays) GetStayCase(ctx context.Context, tx pgx.Tx, tenantID, caseID uuid.U
 	}, nil
 }
 
+// LockAdmissionPayerContext derives the payer entirely from tenant-owned, locked
+// case lineage. No HTTP-supplied payer is accepted. The fixed query order holds
+// every mutable link until the caller commits its policy decision and request.
+func (Stays) LockAdmissionPayerContext(ctx context.Context, tx pgx.Tx, tenantID, caseID uuid.UUID,
+	scope application.Scope, commandDay string,
+) (application.AdmissionPayerLineage, error) {
+	day, err := admissionProofDay(commandDay)
+	if err != nil {
+		return application.AdmissionPayerLineage{}, err
+	}
+	q := sqlcgen.New(tx)
+	c, err := q.LockAdmissionPayerCase(ctx, sqlcgen.LockAdmissionPayerCaseParams{
+		TenantID: tenantID, CaseID: caseID, ScopeIds: scope.OrganizationIDs,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return application.AdmissionPayerLineage{}, application.ErrCaseNotFound
+	}
+	if err != nil {
+		return application.AdmissionPayerLineage{}, fmt.Errorf("health: lock admission case: %w", err)
+	}
+	e, err := q.LockAdmissionPayerEnrollment(ctx, sqlcgen.LockAdmissionPayerEnrollmentParams{TenantID: tenantID, EnrollmentID: c.EnrollmentID})
+	if err != nil {
+		return application.AdmissionPayerLineage{}, admissionLineageError("enrollment", err)
+	}
+	m, err := q.LockAdmissionPayerMembership(ctx, sqlcgen.LockAdmissionPayerMembershipParams{TenantID: tenantID, MembershipID: e.SponsorMembershipID})
+	if err != nil {
+		return application.AdmissionPayerLineage{}, admissionLineageError("membership", err)
+	}
+	if m.PersonID != c.PersonID {
+		return application.AdmissionPayerLineage{}, healthfinancepolicyapp.ErrAdmissionConfiguration
+	}
+	pl, err := q.LockAdmissionPayerPlan(ctx, sqlcgen.LockAdmissionPayerPlanParams{TenantID: tenantID, PlanID: e.PlanID})
+	if err != nil {
+		return application.AdmissionPayerLineage{}, admissionLineageError("plan", err)
+	}
+	if pl.ProgramID != c.ProgramID {
+		return application.AdmissionPayerLineage{}, healthfinancepolicyapp.ErrAdmissionConfiguration
+	}
+	pr, err := q.LockAdmissionPayerProgram(ctx, sqlcgen.LockAdmissionPayerProgramParams{TenantID: tenantID, ProgramID: c.ProgramID})
+	if err != nil {
+		return application.AdmissionPayerLineage{}, admissionLineageError("program", err)
+	}
+	payer, err := q.LockAdmissionPayerRelationship(ctx, sqlcgen.LockAdmissionPayerRelationshipParams{
+		TenantID: tenantID, PayerID: pr.PayerTenantOrganizationID, CommandDay: day,
+	})
+	if err != nil {
+		return application.AdmissionPayerLineage{}, admissionLineageError("payer relationship", err)
+	}
+	return application.AdmissionPayerLineage{
+		CaseID: c.ID, CaseRowVersion: c.RowVersion, PersonID: c.PersonID,
+		EnrollmentID: e.ID, EnrollmentRowVersion: e.RowVersion,
+		MembershipID: m.ID, MembershipRowVersion: m.RowVersion,
+		PlanID: pl.ID, PlanRowVersion: pl.RowVersion,
+		ProgramID: pr.ID, ProgramRowVersion: pr.RowVersion,
+		PayerID: payer.ID, PayerRowVersion: payer.RowVersion,
+	}, nil
+}
+
+func admissionLineageError(link string, err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return healthfinancepolicyapp.ErrAdmissionConfiguration
+	}
+	return fmt.Errorf("health: lock admission %s: %w", link, err)
+}
+
+func admissionProofDay(value string) (pgtype.Date, error) {
+	day, err := time.Parse("2006-01-02", value)
+	if err != nil || day.Format("2006-01-02") != value {
+		return pgtype.Date{}, healthfinancepolicyapp.ErrAdmissionConfiguration
+	}
+	return pgtype.Date{Time: day, Valid: true}, nil
+}
+
+// InsertAdmissionPayerContextProof stores the complete sensitive lineage after
+// the stay exists, in the same transaction. The application role has INSERT only.
+func (Stays) InsertAdmissionPayerContextProof(ctx context.Context, tx pgx.Tx, tenantID, stayID uuid.UUID,
+	decision healthfinancepolicyapp.AdmissionDecision,
+) error {
+	c := decision.PayerContext
+	if c == nil || c.ContextVersion != healthfinancepolicyapp.AdmissionPayerContextVersion ||
+		decision.ActivationID == uuid.Nil || decision.PayerActivationID == uuid.Nil || decision.RevisionID == uuid.Nil {
+		return healthfinancepolicyapp.ErrAdmissionConfiguration
+	}
+	admissionDay, err := admissionProofDay(decision.AdmissionDay)
+	if err != nil {
+		return err
+	}
+	commandDay, err := admissionProofDay(decision.CommandDay)
+	if err != nil {
+		return err
+	}
+	err = sqlcgen.New(tx).InsertStayAdmissionPayerContextProof(ctx, sqlcgen.InsertStayAdmissionPayerContextProofParams{
+		TenantID: tenantID, StayID: stayID,
+		CaseID: c.CaseID, CaseRowVersion: c.CaseRowVersion,
+		EnrollmentID: c.EnrollmentID, EnrollmentRowVersion: c.EnrollmentRowVersion,
+		MembershipID: c.MembershipID, MembershipRowVersion: c.MembershipRowVersion,
+		PersonID: c.PersonID, PlanID: c.PlanID, PlanRowVersion: c.PlanRowVersion,
+		ProgramID: c.ProgramID, ProgramRowVersion: c.ProgramRowVersion,
+		PayerID: c.PayerID, PayerRowVersion: c.PayerRowVersion,
+		ContextVersion: c.ContextVersion, BaseActivationID: decision.ActivationID,
+		PayerActivationID: decision.PayerActivationID, ScheduleID: decision.RevisionID,
+		BackdateContentID: optUUID(uuidToPtr(decision.Backdate.Provenance.ContentVersionID)),
+		FutureContentID:   optUUID(uuidToPtr(decision.Future.Provenance.ContentVersionID)),
+		AdmissionDay:      admissionDay, CommandDay: commandDay, TenantZone: decision.TenantZone,
+	})
+	if err != nil {
+		return fmt.Errorf("health: insert admission payer proof: %w", err)
+	}
+	return nil
+}
+
+func uuidToPtr(id uuid.UUID) *uuid.UUID {
+	if id == uuid.Nil {
+		return nil
+	}
+	return &id
+}
+
 // GetAdmissionService implements application.StayRepository.
 func (Stays) GetAdmissionService(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, code string) (
 	application.AdmissionServiceRecord, error,
@@ -480,6 +631,79 @@ func (Stays) GetAdmissionService(ctx context.Context, tx pgx.Tx, tenantID uuid.U
 		ID: row.ID, Code: row.Code, DefaultUnitType: row.DefaultUnitType,
 		RequiresProvider: row.RequiresProvider, Active: row.Active,
 	}, nil
+}
+
+func (Stays) GetConfiguredAdmissionService(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, code string) (application.AdmissionServiceRecord, error) {
+	row, err := sqlcgen.New(tx).GetInpatientAdmissionServiceDetails(ctx, sqlcgen.GetInpatientAdmissionServiceDetailsParams{TenantID: tenantID, Code: code})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return application.AdmissionServiceRecord{}, application.ErrAdmissionServiceConfiguration
+	}
+	if err != nil {
+		return application.AdmissionServiceRecord{}, fmt.Errorf("health: get configured admission service: %w", err)
+	}
+	return application.AdmissionServiceRecord{ID: row.ID, Code: row.Code, DefaultUnitType: row.DefaultUnitType,
+		RequiresProvider: row.RequiresProvider, Active: row.Active, FulfillmentMode: row.FulfillmentMode,
+		CategoryDomain: row.DomainCode, CategoryActive: row.CategoryActive}, nil
+}
+
+func (Stays) LockAdmissionServiceConfigTenant(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
+	var status string
+	err := tx.QueryRow(ctx, `SELECT status FROM platform.tenant WHERE id=$1 FOR UPDATE`, tenantID).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return identity.ErrPermissionDenied
+	}
+	if err != nil {
+		return err
+	}
+	if status != "ACTIVE" {
+		return identity.ErrPermissionDenied
+	}
+	return nil
+}
+
+func (Stays) AdmissionServiceConfigProgram(ctx context.Context, tx pgx.Tx, tenantID, programID uuid.UUID) (string, error) {
+	row, err := sqlcgen.New(tx).GetInpatientConfigProgram(ctx, sqlcgen.GetInpatientConfigProgramParams{TenantID: tenantID, ProgramID: programID})
+	if err != nil {
+		return "", err
+	}
+	return row.Status, nil
+}
+
+func (Stays) AdmissionServiceSetting(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) ([]byte, bool, error) {
+	b, err := sqlcgen.New(tx).GetInpatientAdmissionServiceSetting(ctx, tenantID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("health: read admission service setting: %w", err)
+	}
+	return b, true, nil
+}
+
+func (Stays) PutAdmissionServiceSetting(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, value []byte) error {
+	return sqlcgen.New(tx).PutInpatientAdmissionServiceSetting(ctx, sqlcgen.PutInpatientAdmissionServiceSettingParams{TenantID: tenantID, ValueJson: value})
+}
+
+func (Stays) CountAdmissionMappings(ctx context.Context, tx pgx.Tx, tenantID, enrollmentID, programID, serviceID uuid.UUID, admissionDay time.Time) (int64, error) {
+	return sqlcgen.New(tx).CountInpatientAdmissionMappings(ctx, sqlcgen.CountInpatientAdmissionMappingsParams{
+		TenantID: tenantID, EnrollmentID: enrollmentID, ProgramID: programID,
+		ServiceDefinitionID: serviceID, AdmissionDay: pgtype.Date{Time: admissionDay, Valid: true},
+	})
+}
+
+func (Stays) OriginalAdmissionRequestLines(ctx context.Context, tx pgx.Tx, tenantID, requestID uuid.UUID) ([]application.AdmissionRequestLine, error) {
+	rows, err := sqlcgen.New(tx).GetOriginalAdmissionRequestLines(ctx, sqlcgen.GetOriginalAdmissionRequestLinesParams{TenantID: tenantID, RequestID: requestID})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]application.AdmissionRequestLine, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, application.AdmissionRequestLine{PersonID: row.PersonID, EnrollmentID: row.EnrollmentID,
+			ProgramID: row.ProgramID, ProviderOrganizationID: row.ProviderTenantOrganizationID,
+			RequestType: row.RequestType, RequestStatus: row.RequestStatus, VersionStatus: row.VersionStatus,
+			ServiceDefinitionID: row.ServiceDefinitionID, UnitType: row.UnitType})
+	}
+	return out, nil
 }
 
 // GetDiagnosisCase implements application.StayRepository.

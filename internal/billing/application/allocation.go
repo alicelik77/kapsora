@@ -2,10 +2,12 @@ package application
 
 import (
 	"context"
+	"errors"
 	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/billing/domain"
@@ -45,11 +47,16 @@ func (s *Service) PutAllocations(ctx context.Context, rc identity.RequestContext
 
 	var out InvoiceView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		record, err := s.repo.LockInvoice(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		current, err := s.lockDocumentGraphContext(ctx, tx, rc)
 		if err != nil {
 			return err
 		}
-		if err := checkProviderScope(rc, record.ProviderOrganizationID); err != nil {
+		rc = current
+		record, err := s.repo.LockInvoice(ctx, tx, rc.TenantID, id, billingPermissionReadScope(rc, PermissionManage))
+		if err != nil {
+			return err
+		}
+		if err := checkBillingOperationScope(rc, PermissionManage, record.ProviderOrganizationID); err != nil {
 			return err
 		}
 		if !domain.CanAllocate(record.Status) {
@@ -93,7 +100,7 @@ func (s *Service) PutAllocations(ctx context.Context, rc identity.RequestContext
 			return err
 		}
 
-		updated, err := s.repo.GetInvoice(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		updated, err := s.repo.GetInvoice(ctx, tx, rc.TenantID, id, billingPermissionReadScope(rc, PermissionManage))
 		if err != nil {
 			return err
 		}
@@ -101,10 +108,18 @@ func (s *Service) PutAllocations(ctx context.Context, rc identity.RequestContext
 		if err != nil {
 			return err
 		}
-		out = buildView(updated, stored, projectionFor(rc))
+		out = buildView(ctx, updated, stored, projectionFor(rc, updated))
 		return nil
 	})
 	if err != nil {
+		if documentReferenceUnavailable(err) {
+			return InvoiceView{}, ErrDocumentUnusable
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23514" &&
+			pgErr.ConstraintName == "document_held_invoice_allocation" {
+			return InvoiceView{}, ErrAllocationLegalHold
+		}
 		return InvoiceView{}, err
 	}
 	return out, nil

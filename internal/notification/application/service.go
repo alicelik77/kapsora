@@ -26,14 +26,15 @@ const DefaultLinkBase = "https://kapsora.local"
 
 // Service implements the template, message, delivery and preference use cases.
 type Service struct {
-	pool     *pgxpool.Pool
-	repo     Repository
-	audit    audit.Recorder
-	cursors  *httpx.CursorCodec
-	senders  map[string]ChannelSender
-	linkBase string
-	logger   *slog.Logger
-	now      func() time.Time
+	pool           *pgxpool.Pool
+	repo           Repository
+	audit          audit.Recorder
+	cursors        *httpx.CursorCodec
+	senders        map[string]ChannelSender
+	linkBase       string
+	logger         *slog.Logger
+	now            func() time.Time
+	onMaterialized func(string, time.Duration)
 }
 
 // Deps are the collaborators of the service.
@@ -55,6 +56,8 @@ type Deps struct {
 	Logger   *slog.Logger
 	// Now defaults to time.Now; tests pin it so quiet hours are deterministic.
 	Now func() time.Time
+	// OnMaterialized receives only fixed message status and event-to-row lag.
+	OnMaterialized func(string, time.Duration)
 }
 
 // New validates the dependencies.
@@ -82,7 +85,7 @@ func New(d Deps) (*Service, error) {
 	return &Service{
 		pool: d.Pool, repo: d.Repo, audit: d.Audit, cursors: d.Cursors,
 		senders: d.Senders, linkBase: strings.TrimRight(d.LinkBase, "/"),
-		logger: d.Logger, now: d.Now,
+		logger: d.Logger, now: d.Now, onMaterialized: d.OnMaterialized,
 	}, nil
 }
 

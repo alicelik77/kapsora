@@ -1,4 +1,5 @@
-import { formatDate, useTranslation } from '@kapsora/i18n';
+import type { CreateServiceRequest, ServiceRequestStatus } from '@kapsora/api-client';
+import { formatDate, localToday, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Button,
@@ -20,6 +21,7 @@ import { useMyPersonId } from '../lodging/queries';
 import {
   useCreateReimbursement,
   useCreateRequest,
+  useSubmitRequest,
   useDocument,
   useMyPerson,
   useProviders,
@@ -44,6 +46,7 @@ export function NewReimbursementPage() {
   const definitions = useServiceDefinitions();
   const providers = useProviders();
   const createRequest = useCreateRequest();
+  const submitRequestGate = useSubmitRequest();
   const upload = useUploadReceipt();
   const createReimbursement = useCreateReimbursement();
 
@@ -52,6 +55,16 @@ export function NewReimbursementPage() {
   const [providerOrganizationId, setProvider] = useState('');
   const [amount, setAmount] = useState('');
   const [requestId, setRequestId] = useState<string | null>(null);
+  const [requestEtag, setRequestEtag] = useState<string | null>(null);
+  const [gateStatus, setGateStatus] = useState<ServiceRequestStatus | null>(null);
+  const [requestLocked, setRequestLocked] = useState(false);
+  const createAttempt = useRef<{
+    key: string;
+    body: CreateServiceRequest;
+    enrollmentId: string;
+  } | null>(null);
+  const submitAttempt = useRef<{ requestId: string; etag: string; key: string } | null>(null);
+  const submitInFlight = useRef(false);
   const [enrollmentId, setEnrollmentId] = useState<string | null>(null);
   const [documentId, setDocumentId] = useState<string | null>(null);
   const [account, setAccount] = useState('');
@@ -59,6 +72,10 @@ export function NewReimbursementPage() {
   const document = useDocument(documentId);
   const scan = document.data?.data.scanStatus ?? null;
   const receiptReady = scan === 'CLEAN';
+  const gateReady =
+    gateStatus === 'PENDING_REVIEW' ||
+    gateStatus === 'APPROVED' ||
+    gateStatus === 'PARTIALLY_APPROVED';
 
   const enrollments = (me.data?.enrollments ?? []).filter((e) => e.status === 'ACTIVE');
   const serviceName = definitions.data?.items.find((d) => d.id === serviceDefinitionId)?.name;
@@ -68,48 +85,79 @@ export function NewReimbursementPage() {
 
   function submitRequest(e: FormEvent) {
     e.preventDefault();
-    if (!personId) return;
-    // The enrollment that covers the service date; the server refuses one that does not.
-    const enrollment =
-      enrollments.find(
-        (en) => en.validFrom <= serviceDate && (!en.validTo || en.validTo > serviceDate),
-      ) ?? enrollments[0];
-    if (!enrollment) return;
-    createRequest.mutate(
-      {
-        requestType: 'REIMBURSEMENT',
-        personId,
+    if (!personId || createRequest.isPending || requestId) return;
+    if (!createAttempt.current) {
+      // The enrollment that covers the service date; the server checks it again.
+      const enrollment =
+        enrollments.find(
+          (en) => en.validFrom <= serviceDate && (!en.validTo || en.validTo > serviceDate),
+        ) ?? enrollments[0];
+      if (!enrollment) return;
+      createAttempt.current = {
+        key: crypto.randomUUID(),
         enrollmentId: enrollment.id,
-        providerOrganizationId,
-        serviceDate,
-        channel: 'MEMBER_PORTAL',
-        items: [
-          {
-            serviceDefinitionId,
-            unitType: 'MONEY',
-            requestedQuantity: '1',
-            requestedAmount: amount.trim(),
-            currencyCode: 'TRY',
-          },
-        ],
-      },
+        body: {
+          requestType: 'REIMBURSEMENT',
+          personId,
+          enrollmentId: enrollment.id,
+          providerOrganizationId,
+          serviceDate,
+          channel: 'MEMBER_PORTAL',
+          items: [
+            {
+              serviceDefinitionId,
+              unitType: 'MONEY',
+              requestedQuantity: '1',
+              requestedAmount: amount.trim(),
+              currencyCode: 'TRY',
+            },
+          ],
+        },
+      };
+      setRequestLocked(true);
+    }
+    // An uncertain response replays the exact same body and key. The fields remain frozen
+    // until the server has answered, so the visible form still describes that attempt.
+    const attempt = createAttempt.current;
+    createRequest.mutate(
+      { body: attempt.body, key: attempt.key },
       {
         onSuccess: (created) => {
           setRequestId(created.data.id);
-          setEnrollmentId(enrollment.id);
+          setRequestEtag(created.etag);
+          setEnrollmentId(attempt.enrollmentId);
+        },
+        onError: (error) => {
+          // A definite validation refusal has created no request; the member may correct it.
+          if ([400, 422].includes(problemOf(error).status)) {
+            createAttempt.current = null;
+            setRequestLocked(false);
+          }
         },
       },
     );
   }
-
   function onFile(file: File | null) {
     if (!file || !requestId) return;
     upload.mutate({ file, requestId }, { onSuccess: (doc) => setDocumentId(doc.id) });
   }
 
+  function submitServiceRequest() {
+    if (!requestId || !requestEtag || !receiptReady || submitInFlight.current || gateStatus) return;
+    // Retry an uncertain reply with the original command key and If-Match. A fresh key or
+    // ETag could turn one submit into a second command after the first already committed.
+    submitAttempt.current ??= { requestId, etag: requestEtag, key: crypto.randomUUID() };
+    submitInFlight.current = true;
+    submitRequestGate.mutate(submitAttempt.current, {
+      onSuccess: (submitted) => setGateStatus(submitted.data.status),
+      onSettled: () => {
+        submitInFlight.current = false;
+      },
+    });
+  }
   function submitAccount(e: FormEvent) {
     e.preventDefault();
-    if (!requestId || !documentId) return;
+    if (!requestId || !documentId || !gateReady) return;
     createReimbursement.mutate(
       {
         serviceRequestId: requestId,
@@ -140,17 +188,18 @@ export function NewReimbursementPage() {
     lines.push({
       label: t('billing.member.receipt'),
       value: scan ? t(`documents.scan.${scan}`) : '…',
+      tour: 'receipt-scan',
     });
   }
 
-  const step = !requestId ? 1 : !receiptReady ? 2 : 3;
+  const step = !requestId ? 1 : !gateReady ? 2 : 3;
   const unbound = personId === null || (me.isSuccess && enrollments.length === 0);
 
   return (
     <div
       className={wide ? 'grid grid-cols-[1fr_22rem] items-start gap-6 p-6' : 'grid gap-4 p-4 pb-4'}
     >
-      <div className={wide ? 'grid gap-4' : 'grid gap-4 pb-64'}>
+      <div className="grid gap-4">
         <Link
           to="/reimbursements"
           className="text-primary text-sm underline-offset-4 hover:underline"
@@ -200,6 +249,7 @@ export function NewReimbursementPage() {
               ) : (
                 <Select
                   name="serviceDefinitionId"
+                  data-tour="reimbursement-service"
                   value={serviceDefinitionId}
                   onChange={(e) => setService(e.target.value)}
                   options={(definitions.data?.items ?? []).map((d) => ({
@@ -207,7 +257,7 @@ export function NewReimbursementPage() {
                     label: d.name,
                   }))}
                   placeholder="—"
-                  disabled={requestId !== null}
+                  disabled={requestLocked || requestId !== null}
                 />
               )}
             </FormField>
@@ -219,10 +269,11 @@ export function NewReimbursementPage() {
               <Input
                 type="date"
                 name="serviceDate"
+                data-tour="reimbursement-date"
                 value={serviceDate}
-                max={new Date().toISOString().slice(0, 10)}
+                max={localToday()}
                 onChange={(e) => setDate(e.target.value)}
-                disabled={requestId !== null}
+                disabled={requestLocked || requestId !== null}
                 required
               />
             </FormField>
@@ -233,6 +284,7 @@ export function NewReimbursementPage() {
             >
               <Select
                 name="providerOrganizationId"
+                data-tour="reimbursement-provider"
                 value={providerOrganizationId}
                 onChange={(e) => setProvider(e.target.value)}
                 options={(providers.data?.items ?? []).map((p) => ({
@@ -240,7 +292,7 @@ export function NewReimbursementPage() {
                   label: p.organizationName,
                 }))}
                 placeholder="—"
-                disabled={requestId !== null}
+                disabled={requestLocked || requestId !== null}
               />
             </FormField>
             <FormField
@@ -250,11 +302,12 @@ export function NewReimbursementPage() {
             >
               <Input
                 name="amount"
+                data-tour="reimbursement-amount"
                 inputMode="decimal"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 className="font-mono"
-                disabled={requestId !== null}
+                disabled={requestLocked || requestId !== null}
                 required
               />
             </FormField>
@@ -271,6 +324,7 @@ export function NewReimbursementPage() {
                   amount.trim() === ''
                 }
                 data-testid="create-request"
+                data-tour="create-request"
               >
                 {t('common.continue')}
               </Button>
@@ -292,8 +346,17 @@ export function NewReimbursementPage() {
                   onChange={(e) => onFile(e.target.files?.[0] ?? null)}
                   disabled={upload.isPending}
                   data-testid="receipt-file"
-                  className="text-sm"
+                  className="sr-only"
                 />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  data-tour="receipt-upload"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={upload.isPending}
+                >
+                  {t('documents.choose')}
+                </Button>
                 {upload.isPending ? (
                   <p className="text-fg-muted flex items-center gap-2 text-sm" aria-busy="true">
                     <Spinner /> {t('documents.uploading')}
@@ -312,7 +375,9 @@ export function NewReimbursementPage() {
                     <Spinner /> {t('billing.member.receiptScanning')}
                   </>
                 ) : scan === 'CLEAN' ? (
-                  <Badge tone="success">{t('billing.member.receiptClean')}</Badge>
+                  <Badge tone="success" data-tour="receipt-clean">
+                    {t('billing.member.receiptClean')}
+                  </Badge>
                 ) : scan ? (
                   <>
                     <Badge tone="danger">{t(`documents.scan.${scan}`)}</Badge>
@@ -325,10 +390,46 @@ export function NewReimbursementPage() {
                 )}
               </p>
             )}
+            {receiptReady && !gateStatus ? (
+              <div className="mt-3 grid gap-2">
+                <ProblemAlert
+                  problem={submitRequestGate.isError ? problemOf(submitRequestGate.error) : null}
+                />
+                <Button
+                  onClick={submitServiceRequest}
+                  loading={submitRequestGate.isPending}
+                  data-testid="submit-request"
+                  data-tour="submit-request"
+                >
+                  {t('billing.member.gateCheck')}
+                </Button>
+              </div>
+            ) : null}
+            {gateStatus ? (
+              <div
+                role="status"
+                data-testid="request-gate-status"
+                data-tour="request-gate-status"
+                className="mt-3 grid gap-2 text-sm"
+              >
+                <p>{t(`requests.status.${gateStatus}`)}</p>
+                {!gateReady ? (
+                  <>
+                    <p>{t('billing.member.gateStopped')}</p>
+                    <Link
+                      to="/reimbursements"
+                      className="text-primary underline underline-offset-4"
+                    >
+                      {t('billing.member.gateReturn')}
+                    </Link>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
           </Card>
         ) : null}
 
-        {receiptReady ? (
+        {gateReady ? (
           <Card>
             <h2 className="text-base font-semibold">3. {t('billing.member.step.account')}</h2>
             <form
@@ -345,6 +446,7 @@ export function NewReimbursementPage() {
               >
                 <Input
                   name="bankAccount"
+                  data-tour="reimbursement-account"
                   autoComplete="off"
                   value={account}
                   onChange={(e) => setAccount(e.target.value)}
@@ -360,6 +462,7 @@ export function NewReimbursementPage() {
                 loading={createReimbursement.isPending}
                 disabled={normalizeAccount(account).length < 15 || !enrollmentId}
                 data-testid="create-reimbursement"
+                data-tour="create-reimbursement"
               >
                 {t('billing.member.create')}
               </Button>
@@ -377,8 +480,7 @@ export function NewReimbursementPage() {
             : undefined
         }
         arrivalKey={`${lines.length}`}
-        pinned={!wide}
-        {...(wide ? { className: 'sticky top-4' } : {})}
+        {...(wide ? { className: 'sticky top-24 self-start' } : {})}
       />
     </div>
   );

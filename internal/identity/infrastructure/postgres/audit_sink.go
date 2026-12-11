@@ -2,6 +2,7 @@ package identitypg
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,19 +23,25 @@ func NewAuditSink(pool *pgxpool.Pool, recorder audit.Recorder, logger *slog.Logg
 	return func(ctx context.Context, ev audit.Event) error {
 		tx, err := pool.Begin(ctx)
 		if err != nil {
-			logger.Error("audit: begin failed", "action", ev.ActionCode, "error", err)
+			logAuditFailure(logger, "begin", ev.ActionCode, err)
 			return err
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 
 		if err := recorder.Record(ctx, tx, ev); err != nil {
-			logger.Error("audit: write failed", "action", ev.ActionCode, "error", err)
+			logAuditFailure(logger, "write", ev.ActionCode, err)
 			return err
 		}
 		if err := tx.Commit(ctx); err != nil {
-			logger.Error("audit: commit failed", "action", ev.ActionCode, "error", err)
+			logAuditFailure(logger, "commit", ev.ActionCode, err)
 			return err
 		}
 		return nil
 	}
+}
+
+// A driver error can include SQL values, credentials or submitted identifiers.
+// The fixed operation, action code and Go error type identify the failed boundary.
+func logAuditFailure(logger *slog.Logger, operation, action string, err error) {
+	logger.Error("audit: "+operation+" failed", "action", action, "error_type", fmt.Sprintf("%T", err))
 }

@@ -142,10 +142,6 @@ func (h *Handler) requireStepUp(w http.ResponseWriter, r *http.Request, permissi
 	return rc, true
 }
 
-// allowedToRead reports whether the caller may see this version's price sheet. A published
-// or retired version is what everyone downstream is paid against, so contract.read is
-// enough; a draft or a version under review is a proposal, and seeing an unagreed price
-// takes contract.manage.
 // writeError maps application and domain errors to the problem codes of the work package.
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *domain.ValidationError

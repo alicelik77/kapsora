@@ -12,6 +12,7 @@
   "scripts": {
     "load:install": "node scripts/load/install.mjs",
     "load:prepare": "node scripts/load/prepare-demo.mjs",
+    "load:preflight": "node scripts/load/preflight.mjs",
     "load:smoke": "node scripts/load/run.mjs smoke",
     "load:run": "node scripts/load/run.mjs load",
     "load:test": "node --test tests/load/model.test.mjs",

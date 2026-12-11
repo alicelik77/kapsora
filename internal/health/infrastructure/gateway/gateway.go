@@ -16,7 +16,6 @@ package healthgw
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -69,14 +68,14 @@ func (r *Requests) CreatePreauthorization(ctx context.Context, tx pgx.Tx,
 			RequestedQuantity:   strconv.Itoa(in.Days),
 			UnitType:            in.UnitType,
 		}},
-	})
+	}, healthapp.PermissionCaseManage)
 	if err != nil {
 		return healthapp.StayRequestRef{}, err
 	}
 	// Straight through the gate. Whatever it decides — approved outright, waiting for a
 	// document, refused on eligibility — is what the stay's request page will show, and
 	// this package neither reads that decision nor acts on it: the outbox does.
-	submitted, err := r.svc.SubmitInTx(ctx, tx, rc, draft.Request.ID, nil, draft.Request.RowVersion)
+	submitted, err := r.svc.SubmitInTx(ctx, tx, rc, draft.Request.ID, nil, draft.Request.RowVersion, healthapp.PermissionCaseManage)
 	if err != nil {
 		return healthapp.StayRequestRef{}, err
 	}
@@ -109,20 +108,65 @@ func NewAuthorizations(svc *authorizationapp.Service) *Authorizations {
 
 var _ healthapp.AuthorizationPort = (*Authorizations)(nil)
 
-// CreateForRequest implements healthapp.AuthorizationPort.
-//
-// The approved day count it answers with is the sum of what the authorization's lines
-// actually promised, not what the request asked for. That distinction is the whole of the
-// reconciliation: a reviewer who approved four of five days has authorized four, and a stay
-// that recorded five would release one day too few at discharge and hold entitlement nobody
-// ever promised.
-func (a *Authorizations) CreateForRequest(ctx context.Context, rc identity.RequestContext,
+// ReleaseUnused implements healthapp.AuthorizationPort. It runs in the caller's transaction,
+// so a discharge and the entitlement it gives back commit together or not at all.
+func (a *Authorizations) ReleaseUnused(ctx context.Context, tx pgx.Tx,
+	in healthapp.StayReleaseInput,
+) (string, error) {
+	quantity, err := benefitdomain.ParseQuantity(in.Days)
+	if err != nil {
+		return "", fmt.Errorf("health: release quantity %q: %w", in.Days, err)
+	}
+	released, err := a.svc.ReleaseUnused(ctx, tx, authorizationapp.ReleaseUnusedInput{
+		TenantID: in.TenantID, ActorID: in.ActorID, AuthorizationID: in.AuthorizationID,
+		Quantity: quantity, ReasonCode: in.ReasonCode,
+	})
+	if err != nil {
+		return "", err
+	}
+	return released.String(), nil
+}
+
+// CreateForRequestInTx takes the hold in the stay decision's tenant transaction.
+func (a *Authorizations) CreateForRequestInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 	in healthapp.StayAuthorizationInput,
 ) (healthapp.StayAuthorizationRef, error) {
 	validFrom := in.ValidFrom
-	view, err := a.svc.Create(ctx, rc, authorizationapp.NewAuthorizationInput{
+	view, err := a.svc.CreateInTx(ctx, tx, rc, authorizationapp.NewAuthorizationInput{
 		RequestID: in.RequestID, ValidFrom: &validFrom, ValidTo: in.ValidTo,
 		IdempotencyKey: in.IdempotencyKey,
+	}, healthapp.PermissionCaseManage)
+	if err != nil {
+		return healthapp.StayAuthorizationRef{}, err
+	}
+	approved := benefitdomain.ZeroQuantity()
+	for _, item := range view.Items {
+		quantity, err := benefitdomain.ParseQuantity(item.ApprovedQuantity)
+		if err != nil {
+			return healthapp.StayAuthorizationRef{},
+				fmt.Errorf("health: authorization line %s quantity: %w", item.ID, err)
+		}
+		approved = approved.Add(quantity)
+	}
+	return healthapp.StayAuthorizationRef{
+		ID: view.Authorization.ID, ApprovedDays: approved.String(),
+		ValidTo: view.Authorization.ValidTo, RowVersion: view.Authorization.RowVersion,
+	}, nil
+}
+
+// CreateForRequestSystemInTx accepts only the worker's persisted stay decision source.
+// Authorization checks that source against the tenant's request before funding it.
+func (a *Authorizations) CreateForRequestSystemInTx(ctx context.Context, tx pgx.Tx,
+	rc identity.RequestContext, in healthapp.StayAuthorizationInput,
+	source healthapp.StayAuthorizationSource,
+) (healthapp.StayAuthorizationRef, error) {
+	validFrom := in.ValidFrom
+	view, err := a.svc.CreateForRequestSystemInTx(ctx, tx, rc, authorizationapp.NewAuthorizationInput{
+		RequestID: in.RequestID, ValidFrom: &validFrom, ValidTo: in.ValidTo,
+		IdempotencyKey: in.IdempotencyKey,
+	}, authorizationapp.SystemSource{
+		Kind: source.Kind, SourceID: source.SourceID, RequestID: source.RequestID,
+		PersonID: source.PersonID, ProviderOrganizationID: source.ProviderOrganizationID,
 	})
 	if err != nil {
 		return healthapp.StayAuthorizationRef{}, err
@@ -142,51 +186,22 @@ func (a *Authorizations) CreateForRequest(ctx context.Context, rc identity.Reque
 	}, nil
 }
 
-// ExtendValidity implements healthapp.AuthorizationPort.
-//
-// It reads the authorization first and does nothing when it already ends late enough. That is
-// not an optimisation: the outbox delivers at least once, WP-I4-02 refuses an extension that
-// does not move the end forward, and without this check a redelivered extension approval
-// would fail on every retry until it dead-lettered. Reading first turns "already done" into
-// success, which is what an idempotent handler needs it to be.
-func (a *Authorizations) ExtendValidity(ctx context.Context, rc identity.RequestContext,
-	authorizationID uuid.UUID, validTo time.Time, reasonCode string,
+func (a *Authorizations) ExtendValiditySystemInTx(ctx context.Context, tx pgx.Tx,
+	rc identity.RequestContext, authorizationID uuid.UUID, validTo time.Time, reasonCode string,
+	source healthapp.StayAuthorizationSource,
 ) error {
-	view, err := a.svc.Get(ctx, rc, authorizationID)
-	if err != nil {
-		return err
-	}
-	if !validTo.After(view.Authorization.ValidTo) {
-		return nil
-	}
-	_, err = a.svc.Extend(ctx, rc, authorizationID, authorizationapp.ExtendInput{
-		ValidTo: validTo, ReasonCode: reasonCode,
-		ExpectedVersion: view.Authorization.RowVersion,
-	})
-	if errors.Is(err, authorizationapp.ErrAuthorizationNotActive) {
-		// The promise has already expired or been withdrawn. There is nothing to extend and
-		// nothing to fix: the extension's own authorization holds the added days, and a
-		// handler that failed here would retry forever against a hold that is gone.
-		return nil
-	}
-	return err
+	return a.svc.ExtendValiditySystemInTx(ctx, tx, rc, authorizationID, validTo, reasonCode,
+		authorizationapp.SystemSource{
+			Kind: source.Kind, SourceID: source.SourceID, RequestID: source.RequestID,
+			PersonID: source.PersonID, ProviderOrganizationID: source.ProviderOrganizationID,
+		})
 }
 
-// ReleaseUnused implements healthapp.AuthorizationPort. It runs in the caller's transaction,
-// so a discharge and the entitlement it gives back commit together or not at all.
-func (a *Authorizations) ReleaseUnused(ctx context.Context, tx pgx.Tx,
-	in healthapp.StayReleaseInput,
-) (string, error) {
-	quantity, err := benefitdomain.ParseQuantity(in.Days)
-	if err != nil {
-		return "", fmt.Errorf("health: release quantity %q: %w", in.Days, err)
-	}
-	released, err := a.svc.ReleaseUnused(ctx, tx, authorizationapp.ReleaseUnusedInput{
-		TenantID: in.TenantID, ActorID: in.ActorID, AuthorizationID: in.AuthorizationID,
-		Quantity: quantity, ReasonCode: in.ReasonCode,
-	})
-	if err != nil {
-		return "", err
-	}
-	return released.String(), nil
+// ExtendValidityInTx moves the original hold's end in the same transaction as the
+// extension hold and the stay counters.
+func (a *Authorizations) ExtendValidityInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	authorizationID uuid.UUID, validTo time.Time, reasonCode string,
+) error {
+	return a.svc.ExtendValidityInTx(ctx, tx, rc, authorizationID, validTo, reasonCode,
+		healthapp.PermissionCaseManage)
 }

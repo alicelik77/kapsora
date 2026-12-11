@@ -105,19 +105,20 @@ func (q *Queries) CountClaimLineDecisionHistory(ctx context.Context, arg CountCl
 }
 
 const createClaim = `-- name: CreateClaim :one
-
-
 INSERT INTO claim.claim (
     tenant_id, reference, person_id, program_id, enrollment_id, provider_organization_id,
     domain_code, source_type, source_id, case_id, fulfilment_id, authorization_id,
-    service_date_from, service_date_to, channel, created_by, updated_by)
+    service_date_from, service_date_to, channel, created_by, updated_by,
+    created_at, updated_at)
 VALUES ($1, $2, $3,
         $4, $5,
         $6, $7,
         $8, $9,
         $10, $11, $12,
         $13, $14, $15,
-        $16, $16)
+        $16, $16,
+        COALESCE($17::timestamptz, clock_timestamp()),
+        COALESCE($17::timestamptz, clock_timestamp()))
 RETURNING id, reference, person_id, program_id, enrollment_id, provider_organization_id,
           domain_code, source_type, source_id, case_id, fulfilment_id, authorization_id,
           current_version_no, status,
@@ -142,6 +143,7 @@ type CreateClaimParams struct {
 	ServiceDateTo          pgtype.Date
 	Channel                string
 	ActorID                uuid.NullUUID
+	CreatedAt              *time.Time
 }
 
 type CreateClaimRow struct {
@@ -171,29 +173,8 @@ type CreateClaimRow struct {
 	RowVersion             int64
 }
 
-// Claim, version, line, line decision and adjustment queries (WP-I5-04, v1.2 9.14, 10.3
-// steps 5-7, 12.5, 16.8).
-//
-// Three properties shape this file.
-//
-// **No statement here decides what a caller may see.** Every read returns the whole row,
-// including `description`, `diagnosis_id`, `medical_report_id` and `review_comment_medical`,
-// and the application service drops what the caller may not have before the record reaches
-// the wire. The projection is one decision made in one place, and a second copy of it in SQL
-// would be a second place for it to disagree.
-//
-// **The provider boundary is applied here rather than above.** `scope_ids` is a nullable
-// uuid[] of tenant organization ids: NULL means the caller sees every claim of the tenant,
-// and a non-null array binds it to the claims those organizations raised. It is applied in
-// every read including the single-row ones, so a claim outside it is answered 404 rather
-// than 403 — that such a claim exists at all is somebody else's business.
-//
-// **Every precondition is a predicate.** A status a command may not run from, or a
-// `row_version` somebody else has moved, matches no row and updates nothing; the caller
-// reads the affected count and answers 409 or 412 without ever having half-written anything.
-// ---------------------------------------------------------------------------
-// claim.claim
-// ---------------------------------------------------------------------------
+// created_at is the service clock's moment when one is passed, so a claim is never raised
+// after the version that submitted it.
 func (q *Queries) CreateClaim(ctx context.Context, arg CreateClaimParams) (CreateClaimRow, error) {
 	row := q.db.QueryRow(ctx, createClaim,
 		arg.TenantID,
@@ -212,6 +193,7 @@ func (q *Queries) CreateClaim(ctx context.Context, arg CreateClaimParams) (Creat
 		arg.ServiceDateTo,
 		arg.Channel,
 		arg.ActorID,
+		arg.CreatedAt,
 	)
 	var i CreateClaimRow
 	err := row.Scan(
@@ -1368,8 +1350,86 @@ func (q *Queries) ListClaimAdjustments(ctx context.Context, arg ListClaimAdjustm
 	return items, nil
 }
 
+const listClaimAdjustmentsForClaims = `-- name: ListClaimAdjustmentsForClaims :many
+SELECT a.id, a.claim_id, a.version_no, a.claim_line_id, a.adjustment_type,
+       trim_scale(a.amount)::text AS amount,
+       trim_scale(a.payer_amount)::text AS payer_amount,
+       trim_scale(a.member_amount)::text AS member_amount,
+       a.currency_code, a.reason_code, a.reason_text, a.source_type, a.source_id,
+       a.reverses_adjustment_id, a.created_by, a.created_at
+  FROM claim.adjustment a
+ WHERE a.tenant_id = $1
+   AND a.claim_id = ANY($2::uuid[])
+ ORDER BY a.claim_id, a.created_at, a.id
+`
+
+type ListClaimAdjustmentsForClaimsParams struct {
+	TenantID uuid.UUID
+	ClaimIds []uuid.UUID
+}
+
+type ListClaimAdjustmentsForClaimsRow struct {
+	ID                   uuid.UUID
+	ClaimID              uuid.UUID
+	VersionNo            int32
+	ClaimLineID          uuid.NullUUID
+	AdjustmentType       string
+	Amount               string
+	PayerAmount          string
+	MemberAmount         string
+	CurrencyCode         string
+	ReasonCode           string
+	ReasonText           *string
+	SourceType           string
+	SourceID             uuid.NullUUID
+	ReversesAdjustmentID uuid.NullUUID
+	CreatedBy            uuid.NullUUID
+	CreatedAt            time.Time
+}
+
+// The ledgers of a page of claims in one read, so a claim list can state every claim's net
+// totals without one query per claim. The rows are summed in Go by the same function the
+// readiness check uses; a `sum()` here would be a second place for the figure to be produced.
+func (q *Queries) ListClaimAdjustmentsForClaims(ctx context.Context, arg ListClaimAdjustmentsForClaimsParams) ([]ListClaimAdjustmentsForClaimsRow, error) {
+	rows, err := q.db.Query(ctx, listClaimAdjustmentsForClaims, arg.TenantID, arg.ClaimIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListClaimAdjustmentsForClaimsRow
+	for rows.Next() {
+		var i ListClaimAdjustmentsForClaimsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ClaimID,
+			&i.VersionNo,
+			&i.ClaimLineID,
+			&i.AdjustmentType,
+			&i.Amount,
+			&i.PayerAmount,
+			&i.MemberAmount,
+			&i.CurrencyCode,
+			&i.ReasonCode,
+			&i.ReasonText,
+			&i.SourceType,
+			&i.SourceID,
+			&i.ReversesAdjustmentID,
+			&i.CreatedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listClaimLines = `-- name: ListClaimLines :many
 SELECT l.id, l.version_id, l.line_no, l.service_definition_id, d.code AS service_code,
+       d.name AS service_name,
        l.unit_type, trim_scale(l.quantity)::text AS quantity,
        COALESCE(trim_scale(l.unit_amount)::text, '')::text AS unit_amount,
        trim_scale(l.line_amount)::text AS line_amount, l.currency_code, l.diagnosis_id,
@@ -1393,6 +1453,7 @@ type ListClaimLinesRow struct {
 	LineNo              int32
 	ServiceDefinitionID uuid.UUID
 	ServiceCode         *string
+	ServiceName         *string
 	UnitType            string
 	Quantity            string
 	UnitAmount          string
@@ -1423,6 +1484,7 @@ func (q *Queries) ListClaimLines(ctx context.Context, arg ListClaimLinesParams) 
 			&i.LineNo,
 			&i.ServiceDefinitionID,
 			&i.ServiceCode,
+			&i.ServiceName,
 			&i.UnitType,
 			&i.Quantity,
 			&i.UnitAmount,
@@ -1937,6 +1999,113 @@ func (q *Queries) LockClaim(ctx context.Context, arg LockClaimParams) (LockClaim
 	return i, err
 }
 
+const lockClaimAuthorizationLineage = `-- name: LockClaimAuthorizationLineage :one
+
+
+SELECT a.id
+  FROM service.authorization a
+  JOIN service.service_request r ON r.tenant_id = a.tenant_id AND r.id = a.request_id
+ WHERE a.tenant_id = $1
+   AND a.id = $2
+   AND r.person_id = $3
+   AND r.enrollment_id = $4
+   AND r.program_id = $5
+   AND (r.provider_tenant_organization_id IS NULL
+        OR r.provider_tenant_organization_id = $6)
+   AND CASE $7::text
+       WHEN 'HEALTH_CASE' THEN EXISTS (
+           SELECT 1 FROM health.health_case hc
+            WHERE hc.tenant_id = a.tenant_id AND hc.id = $8::uuid
+              AND hc.person_id = $3
+              AND hc.enrollment_id = $4
+              AND hc.program_id = $5
+              AND hc.provider_organization_id = $6
+              AND (hc.service_request_id IS NULL OR hc.service_request_id = a.request_id)
+            FOR SHARE OF hc)
+       WHEN 'INPATIENT_STAY' THEN EXISTS (
+           SELECT 1 FROM health.inpatient_stay s
+           JOIN health.health_case hc ON hc.tenant_id = s.tenant_id AND hc.id = s.case_id
+            WHERE s.tenant_id = a.tenant_id AND s.id = $8::uuid
+              AND s.case_id = $9::uuid
+              AND hc.person_id = $3
+              AND hc.enrollment_id = $4
+              AND hc.program_id = $5
+              AND s.provider_organization_id = $6
+              AND s.service_request_id = a.request_id AND s.authorization_id = a.id
+            FOR SHARE OF s, hc)
+       WHEN 'BOOKING' THEN EXISTS (
+           SELECT 1 FROM accommodation.booking b
+           JOIN accommodation.property p ON p.tenant_id = b.tenant_id AND p.id = b.property_id
+            WHERE b.tenant_id = a.tenant_id AND b.id = $8::uuid
+              AND b.person_id = $3
+              AND b.enrollment_id = $4
+              AND b.program_id = $5
+              AND p.provider_organization_id = $6
+              AND (b.service_request_id IS NULL OR b.service_request_id = a.request_id)
+            FOR SHARE OF b, p)
+       WHEN 'REIMBURSEMENT' THEN $8::uuid = a.request_id
+       ELSE TRUE
+       END
+ FOR UPDATE OF a
+ FOR SHARE OF r
+`
+
+type LockClaimAuthorizationLineageParams struct {
+	TenantID        uuid.UUID
+	AuthorizationID uuid.UUID
+	PersonID        uuid.UUID
+	EnrollmentID    uuid.UUID
+	ProgramID       uuid.UUID
+	ProviderID      uuid.NullUUID
+	SourceType      *string
+	SourceID        uuid.NullUUID
+	CaseID          uuid.NullUUID
+}
+
+// Claim, version, line, line decision and adjustment queries (WP-I5-04, v1.2 9.14, 10.3
+// steps 5-7, 12.5, 16.8).
+//
+// Three properties shape this file.
+//
+// **No statement here decides what a caller may see.** Every read returns the whole row,
+// including `description`, `diagnosis_id`, `medical_report_id` and `review_comment_medical`,
+// and the application service drops what the caller may not have before the record reaches
+// the wire. The projection is one decision made in one place, and a second copy of it in SQL
+// would be a second place for it to disagree.
+//
+// **The provider boundary is applied here rather than above.** `scope_ids` is a nullable
+// uuid[] of tenant organization ids: NULL means the caller sees every claim of the tenant,
+// and a non-null array binds it to the claims those organizations raised. It is applied in
+// every read including the single-row ones, so a claim outside it is answered 404 rather
+// than 403 — that such a claim exists at all is somebody else's business.
+//
+// **Every precondition is a predicate.** A status a command may not run from, or a
+// `row_version` somebody else has moved, matches no row and updates nothing; the caller
+// reads the affected count and answers 409 or 412 without ever having half-written anything.
+// ---------------------------------------------------------------------------
+// claim.claim
+// ---------------------------------------------------------------------------
+// A claim can consume only a hold raised for its own member and plan. A request
+// without an assigned provider may be fulfilled by the claim's provider; once
+// assigned, that provider must match. Source links are checked only when the
+// claim actually has that source and the source carries a request.
+func (q *Queries) LockClaimAuthorizationLineage(ctx context.Context, arg LockClaimAuthorizationLineageParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockClaimAuthorizationLineage,
+		arg.TenantID,
+		arg.AuthorizationID,
+		arg.PersonID,
+		arg.EnrollmentID,
+		arg.ProgramID,
+		arg.ProviderID,
+		arg.SourceType,
+		arg.SourceID,
+		arg.CaseID,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const providerHasTaxIdentity = `-- name: ProviderHasTaxIdentity :one
 SELECT EXISTS (
     SELECT 1
@@ -2284,11 +2453,13 @@ UPDATE claim.claim
        -- a BOOKING or REIMBURSEMENT source exactly where it was, because a header patch on
        -- a lodging claim has nothing to say about where that claim came from.
        source_type       = CASE
+                               WHEN source_type = 'INPATIENT_STAY' THEN source_type
                                WHEN $4::uuid IS NOT NULL THEN 'HEALTH_CASE'
                                WHEN source_type = 'HEALTH_CASE' THEN NULL
                                ELSE source_type
                            END,
        source_id         = CASE
+                               WHEN source_type = 'INPATIENT_STAY' THEN source_id
                                WHEN $4::uuid IS NOT NULL THEN $4::uuid
                                WHEN source_type = 'HEALTH_CASE' THEN NULL
                                ELSE source_id
@@ -2299,6 +2470,7 @@ UPDATE claim.claim
  WHERE tenant_id = $8
    AND id = $9
    AND status IN ('DRAFT', 'RETURNED')
+   AND (source_type IS DISTINCT FROM 'INPATIENT_STAY' OR case_id = $4::uuid)
    AND row_version = $10
 `
 

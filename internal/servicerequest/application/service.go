@@ -98,6 +98,9 @@ type ListFilter struct {
 	ServiceDateTo          *time.Time
 	CreatedFrom            *time.Time
 	CreatedTo              *time.Time
+	CreatedDateFrom        *time.Time
+	CreatedDateTo          *time.Time
+	CreatorID              *uuid.UUID
 }
 
 // withTx runs fn inside a tenant-bound transaction.
@@ -194,7 +197,7 @@ func (s *Service) GetStatusHistory(ctx context.Context, rc identity.RequestConte
 ) ([]StatusEventRecord, error) {
 	var out []StatusEventRecord
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := s.repo.GetRequest(ctx, tx, rc.TenantID, id, scopeOf(rc)); err != nil {
+		if _, err := s.repo.GetRequest(ctx, tx, rc.TenantID, id, scopeOf(rc, PermissionRead)); err != nil {
 			return err
 		}
 		events, err := s.repo.ListStatusEvents(ctx, tx, rc.TenantID, id)

@@ -1,15 +1,17 @@
 import type { MedicalReport, MedicalReportServiceInput } from '@kapsora/api-client';
-import { usePermission } from '@kapsora/auth';
+import { usePermission, useTenantId } from '@kapsora/auth';
 import { formatDate, formatDateTime, formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Breadcrumb,
   Button,
   Card,
+  CodeLabel,
   FormField,
   Input,
   PageHeader,
   ProblemAlert,
+  ServiceLabel,
   Select,
   Spinner,
   TBody,
@@ -22,31 +24,102 @@ import {
   useToast,
 } from '@kapsora/ui';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { DocumentsPanel } from '../documents';
+import { PurposeDialog } from '../../../backoffice/src/health/PurposeDialog';
+import { accessFor, needsPurpose, useAccessState } from '../../../backoffice/src/health/access';
+import { saveReportPDF } from '../../../backoffice/src/health/reportDownload';
 import { problemOf } from '../problems';
 import { useServiceDefinitions } from '../queries';
+import { useOps } from '../services';
 import {
   usePersonName,
   useCreateReport,
   useReport,
   useReportChain,
   useReportCommands,
+  useReportDetailSchemas,
 } from './queries';
-import { qty, reportTone, today } from './words';
+import { qty, reportTone } from './words';
 
-function HeaderForm({ report, onSaved }: { report: MedicalReport; onSaved: () => void }) {
+type ReportCommands = ReturnType<typeof useReportCommands>;
+
+function HeaderForm({
+  report,
+  commands,
+  isCurrent,
+}: {
+  report: MedicalReport;
+  commands: ReportCommands;
+  isCurrent: () => boolean;
+}) {
   const { t } = useTranslation();
   const toast = useToast();
-  const commands = useReportCommands(report.id);
   const [type, setType] = useState(report.reportType ?? '');
   const [subtype, setSubtype] = useState(report.reportSubtype ?? '');
   const [issuedAt, setIssuedAt] = useState(report.issuedAt.slice(0, 10));
   const [validFrom, setValidFrom] = useState(report.validFrom.slice(0, 10));
   const [validTo, setValidTo] = useState(report.validTo.slice(0, 10));
   const [summary, setSummary] = useState(report.clinicalSummary ?? '');
-  const ok = type.trim() !== '' && issuedAt !== '' && validFrom !== '' && validTo !== '';
+  const [externalReportNumber, setExternalReportNumber] = useState(
+    report.externalReportNumber ?? '',
+  );
+  const [preparationType, setPreparationType] = useState(report.preparationType ?? '');
+  const [attemptCount, setAttemptCount] = useState(
+    report.specialtyDetails?.attemptCount?.toString() ?? '',
+  );
+  const [factorCode, setFactorCode] = useState(report.specialtyDetails?.factorCode ?? '');
+  const [femaleDiagnosisCode, setFemaleDiagnosisCode] = useState(
+    report.specialtyDetails?.femaleDiagnosisCode ?? '',
+  );
+  const [maleDiagnosisCode, setMaleDiagnosisCode] = useState(
+    report.specialtyDetails?.maleDiagnosisCode ?? '',
+  );
+  const [diagnosisExplanation, setDiagnosisExplanation] = useState(
+    report.specialtyDetails?.diagnosisExplanation ?? '',
+  );
+  const [sharedChild, setSharedChild] = useState(
+    report.specialtyDetails?.sharedChild === undefined
+      ? ''
+      : String(report.specialtyDetails.sharedChild),
+  );
+  const [stemCellTreatment, setStemCellTreatment] = useState(
+    report.specialtyDetails?.stemCellTreatment === undefined
+      ? ''
+      : String(report.specialtyDetails.stemCellTreatment),
+  );
+  const [selectedService, setSelectedService] = useState(
+    report.specialtyDetails?.selectedServiceDefinitionId ?? '',
+  );
+  const [plannedAdmissionDate, setPlannedAdmissionDate] = useState(
+    report.specialtyDetails?.plannedAdmissionDate ?? '',
+  );
+  const schemaQuery = useReportDetailSchemas(
+    type.trim().toUpperCase(),
+    subtype.trim().toUpperCase(),
+  );
+  const matchingSchemas =
+    schemaQuery.data?.items.filter(
+      (item) =>
+        item.status === 'ACTIVE' &&
+        (item.reportSubtype ?? '') === subtype.trim().toUpperCase() &&
+        item.effectiveFrom <= issuedAt,
+    ) ?? [];
+  matchingSchemas.sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom));
+  const schema =
+    matchingSchemas.find((item) => item.schemaVersion === report.specialtyDetails?.schemaVersion) ??
+    matchingSchemas[0];
+  const allowed = new Set(schema?.allowedDetailKeys ?? []);
+  const services = useServiceDefinitions();
+  const ok =
+    type.trim() !== '' &&
+    issuedAt !== '' &&
+    validFrom !== '' &&
+    validTo !== '' &&
+    !schemaQuery.isPending &&
+    !schemaQuery.error &&
+    (!report.specialtyDetails || schema?.schemaVersion === report.specialtyDetails.schemaVersion);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -61,6 +134,42 @@ function HeaderForm({ report, onSaved }: { report: MedicalReport; onSaved: () =>
           validTo,
           reportSubtype: subtype.trim() ? subtype.trim().toUpperCase() : null,
           clinicalSummary: summary.trim() ? summary.trim() : null,
+          externalReportNumber: externalReportNumber.trim() || null,
+          preparationType: preparationType.trim().toUpperCase() || null,
+          ...(schema
+            ? {
+                specialtyDetails: {
+                  schemaVersion: schema.schemaVersion,
+                  ...(allowed.has('attemptCount') && attemptCount !== ''
+                    ? { attemptCount: Number(attemptCount) }
+                    : {}),
+                  ...(allowed.has('factorCode') && factorCode.trim()
+                    ? { factorCode: factorCode.trim() }
+                    : {}),
+                  ...(allowed.has('femaleDiagnosisCode') && femaleDiagnosisCode.trim()
+                    ? { femaleDiagnosisCode: femaleDiagnosisCode.trim() }
+                    : {}),
+                  ...(allowed.has('maleDiagnosisCode') && maleDiagnosisCode.trim()
+                    ? { maleDiagnosisCode: maleDiagnosisCode.trim() }
+                    : {}),
+                  ...(allowed.has('sharedChild') && sharedChild !== ''
+                    ? { sharedChild: sharedChild === 'true' }
+                    : {}),
+                  ...(allowed.has('stemCellTreatment') && stemCellTreatment !== ''
+                    ? { stemCellTreatment: stemCellTreatment === 'true' }
+                    : {}),
+                  ...(allowed.has('diagnosisExplanation') && diagnosisExplanation.trim()
+                    ? { diagnosisExplanation: diagnosisExplanation.trim() }
+                    : {}),
+                  ...(allowed.has('selectedServiceDefinitionId') && selectedService
+                    ? { selectedServiceDefinitionId: selectedService }
+                    : {}),
+                  ...(allowed.has('plannedAdmissionDate') && plannedAdmissionDate
+                    ? { plannedAdmissionDate }
+                    : {}),
+                },
+              }
+            : {}),
           caseId: report.caseId ?? null,
           // The patch replaces the whole header: what is not sent is gone, and a report
           // that lost its issuing provider would vanish from that provider's own list.
@@ -68,8 +177,7 @@ function HeaderForm({ report, onSaved }: { report: MedicalReport; onSaved: () =>
           issuingPractitionerId: report.issuingPractitionerId ?? null,
         },
       });
-      toast.notify({ tone: 'success', title: t('health.reports.header.saved') });
-      onSaved();
+      if (isCurrent()) toast.notify({ tone: 'success', title: t('health.reports.header.saved') });
     } catch {
       // Rendered below.
     }
@@ -156,8 +264,149 @@ function HeaderForm({ report, onSaved }: { report: MedicalReport; onSaved: () =>
           />
         </FormField>
       </div>
+      <FormField label={t('health.reports.specialty.externalReportNumber')}>
+        <Input
+          name="externalReportNumber"
+          value={externalReportNumber}
+          maxLength={128}
+          onChange={(e) => setExternalReportNumber(e.target.value)}
+        />
+      </FormField>
+      <FormField label={t('health.reports.specialty.preparationType')}>
+        {schema?.preparationTypes.length ? (
+          <Select
+            name="preparationType"
+            value={preparationType}
+            onChange={(e) => setPreparationType(e.target.value)}
+            placeholder={t('health.reports.specialty.unknown')}
+            options={schema.preparationTypes.map((code) => ({ value: code, label: code }))}
+          />
+        ) : (
+          <Input
+            name="preparationType"
+            value={preparationType}
+            maxLength={64}
+            onChange={(e) => setPreparationType(e.target.value)}
+          />
+        )}
+      </FormField>
+      {schema ? (
+        <div
+          className="md:col-span-3 grid gap-3 md:grid-cols-2"
+          data-testid="report-specialty-details"
+        >
+          {allowed.has('attemptCount') && (
+            <FormField label={t('health.reports.specialty.attemptCount')}>
+              <Input
+                name="attemptCount"
+                type="number"
+                min={0}
+                max={1000}
+                value={attemptCount}
+                onChange={(e) => setAttemptCount(e.target.value)}
+              />
+            </FormField>
+          )}
+          {allowed.has('factorCode') && (
+            <FormField label={t('health.reports.specialty.factorCode')}>
+              <Input
+                name="factorCode"
+                value={factorCode}
+                maxLength={128}
+                onChange={(e) => setFactorCode(e.target.value)}
+              />
+            </FormField>
+          )}
+          {allowed.has('femaleDiagnosisCode') && (
+            <FormField label={t('health.reports.specialty.femaleDiagnosisCode')}>
+              <Input
+                name="femaleDiagnosisCode"
+                value={femaleDiagnosisCode}
+                maxLength={128}
+                onChange={(e) => setFemaleDiagnosisCode(e.target.value)}
+              />
+            </FormField>
+          )}
+          {allowed.has('maleDiagnosisCode') && (
+            <FormField label={t('health.reports.specialty.maleDiagnosisCode')}>
+              <Input
+                name="maleDiagnosisCode"
+                value={maleDiagnosisCode}
+                maxLength={128}
+                onChange={(e) => setMaleDiagnosisCode(e.target.value)}
+              />
+            </FormField>
+          )}
+          {allowed.has('sharedChild') && (
+            <FormField label={t('health.reports.specialty.sharedChild')}>
+              <Select
+                name="sharedChild"
+                value={sharedChild}
+                onChange={(e) => setSharedChild(e.target.value)}
+                placeholder={t('health.reports.specialty.unknown')}
+                options={[
+                  { value: 'true', label: t('health.reports.specialty.yes') },
+                  { value: 'false', label: t('health.reports.specialty.no') },
+                ]}
+              />
+            </FormField>
+          )}
+          {allowed.has('stemCellTreatment') && (
+            <FormField label={t('health.reports.specialty.stemCellTreatment')}>
+              <Select
+                name="stemCellTreatment"
+                value={stemCellTreatment}
+                onChange={(e) => setStemCellTreatment(e.target.value)}
+                placeholder={t('health.reports.specialty.unknown')}
+                options={[
+                  { value: 'true', label: t('health.reports.specialty.yes') },
+                  { value: 'false', label: t('health.reports.specialty.no') },
+                ]}
+              />
+            </FormField>
+          )}
+          {allowed.has('selectedServiceDefinitionId') && (
+            <FormField label={t('health.reports.specialty.selectedServiceDefinitionId')}>
+              <Select
+                name="selectedServiceDefinitionId"
+                value={selectedService}
+                onChange={(e) => setSelectedService(e.target.value)}
+                placeholder={t('health.reports.specialty.unknown')}
+                options={schema.allowedServiceDefinitionIds.map((id) => ({
+                  value: id,
+                  label: services.data?.find((service) => service.value === id)?.label ?? id,
+                }))}
+              />
+            </FormField>
+          )}
+          {allowed.has('plannedAdmissionDate') && (
+            <FormField label="Planlanan yatış tarihi">
+              <Input
+                name="plannedAdmissionDate"
+                type="date"
+                value={plannedAdmissionDate}
+                onChange={(e) => setPlannedAdmissionDate(e.target.value)}
+              />
+            </FormField>
+          )}
+          {allowed.has('diagnosisExplanation') && (
+            <div className="md:col-span-2">
+              <FormField label={t('health.reports.specialty.diagnosisExplanation')}>
+                <Textarea
+                  name="diagnosisExplanation"
+                  value={diagnosisExplanation}
+                  maxLength={4000}
+                  onChange={(e) => setDiagnosisExplanation(e.target.value)}
+                  rows={3}
+                />
+              </FormField>
+            </div>
+          )}
+        </div>
+      ) : null}
       <div className="md:col-span-3">
         <ProblemAlert problem={commands.patch.error ? problemOf(commands.patch.error) : null} />
+        <ProblemAlert problem={schemaQuery.error ? problemOf(schemaQuery.error) : null} />
       </div>
       <div className="flex justify-end md:col-span-3">
         <Button type="submit" size="sm" loading={commands.patch.isPending} disabled={!ok}>
@@ -175,10 +424,17 @@ interface DraftService {
   notes: string;
 }
 
-function ServicesEditor({ report }: { report: MedicalReport }) {
+function ServicesEditor({
+  report,
+  commands,
+  isCurrent,
+}: {
+  report: MedicalReport;
+  commands: ReportCommands;
+  isCurrent: () => boolean;
+}) {
   const { t } = useTranslation();
   const toast = useToast();
-  const commands = useReportCommands(report.id);
   const options = useServiceDefinitions();
   const [rows, setRows] = useState<DraftService[]>(
     report.services.map((s) => ({
@@ -202,7 +458,7 @@ function ServicesEditor({ report }: { report: MedicalReport }) {
     }));
     try {
       await commands.putServices.mutateAsync({ rowVersion: report.rowVersion, body: { items } });
-      toast.notify({ tone: 'success', title: t('health.reports.services.saved') });
+      if (isCurrent()) toast.notify({ tone: 'success', title: t('health.reports.services.saved') });
     } catch {
       // Rendered below.
     }
@@ -213,7 +469,7 @@ function ServicesEditor({ report }: { report: MedicalReport }) {
       {rows.length === 0 ? (
         <p className="text-fg-muted text-sm">{t('health.reports.services.empty')}</p>
       ) : (
-        <Table data-testid="report-services-editor">
+        <Table data-testid="report-services-editor" className="min-w-[48rem]">
           <THead>
             <TR>
               <TH>{t('health.reports.services.service')}</TH>
@@ -317,16 +573,47 @@ function ServicesEditor({ report }: { report: MedicalReport }) {
  * that stands beside the decided one rather than replacing it.
  */
 export function ReportPage() {
+  const { reportId } = useParams({ from: '/app/reports/$reportId' });
+  return <ReportDetail key={reportId} reportId={reportId} />;
+}
+
+function ReportDetail({ reportId }: { reportId: string }) {
   const { t } = useTranslation();
   const toast = useToast();
+  const ops = useOps();
+  const tenantId = useTenantId();
+  const [printing, setPrinting] = useState(false);
   const navigate = useNavigate();
-  const { reportId } = useParams({ from: '/app/reports/$reportId' });
-  const query = useReport(reportId);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  const isCurrent = () => active.current;
+  const gate = useAccessState(reportId);
+  const access = accessFor(gate.state);
+  const query = useReport(reportId, access);
   const canManage = usePermission('health.medical_report.manage');
   const commands = useReportCommands(reportId);
   const createReport = useCreateReport();
+  // Keep every editor locked until the mutation's awaited refetch has settled.
+  const busy =
+    Object.values(commands).some((command) => command.isPending) || createReport.isPending;
   const personName = usePersonName(query.data?.data.personId);
   const chain = useReportChain(query.data?.data.rootReportId);
+
+  if (needsPurpose(query.error) && !gate.state.purpose && !gate.state.declined) {
+    return (
+      <PurposeDialog
+        open
+        defaultPurpose="TREATMENT"
+        onGrant={gate.grant}
+        onDecline={gate.decline}
+      />
+    );
+  }
 
   if (query.isPending) {
     return (
@@ -357,6 +644,8 @@ export function ReportPage() {
   const laterDraft = (chain.data ?? []).some((r) => r.versionNo > report.versionNo);
   const canCorrect =
     canManage &&
+    chain.isSuccess &&
+    !chain.isFetching &&
     clinical &&
     (report.status === 'APPROVED' || report.status === 'REJECTED') &&
     !laterDraft;
@@ -364,16 +653,19 @@ export function ReportPage() {
   async function run(action: 'submit' | 'cancel') {
     try {
       await commands[action].mutateAsync({ rowVersion: report.rowVersion });
-      toast.notify({
-        tone: 'success',
-        title: t(action === 'submit' ? 'health.reports.submitted' : 'health.reports.cancelled'),
-      });
+      if (isCurrent())
+        toast.notify({
+          tone: 'success',
+          title: t(action === 'submit' ? 'health.reports.submitted' : 'health.reports.cancelled'),
+        });
     } catch (err) {
-      toast.notify({ tone: 'danger', title: problemOf(err).title || t('problems.UNKNOWN') });
+      if (isCurrent())
+        toast.notify({ tone: 'danger', title: problemOf(err).title || t('problems.UNKNOWN') });
     }
   }
 
   async function correct() {
+    if (!canCorrect || busy) return;
     try {
       const created = await createReport.mutateAsync({
         personId: report.personId,
@@ -383,10 +675,29 @@ export function ReportPage() {
           ? { issuingProviderOrganizationId: report.issuingProviderOrganizationId }
           : {}),
       });
+      if (!isCurrent()) return;
       toast.notify({ tone: 'success', title: t('health.reports.correctionOpened') });
       await navigate({ to: '/reports/$reportId', params: { reportId: created.data.id } });
     } catch (err) {
-      toast.notify({ tone: 'danger', title: problemOf(err).title || t('problems.UNKNOWN') });
+      if (isCurrent())
+        toast.notify({ tone: 'danger', title: problemOf(err).title || t('problems.UNKNOWN') });
+    }
+  }
+
+  async function print() {
+    if (!clinical || printing) return;
+    setPrinting(true);
+    try {
+      saveReportPDF(
+        await ops.reports.print(tenantId, report.id, access),
+        report.reference,
+        report.versionNo,
+      );
+    } catch (err) {
+      if (isCurrent())
+        toast.notify({ tone: 'danger', title: problemOf(err).title || t('problems.UNKNOWN') });
+    } finally {
+      if (isCurrent()) setPrinting(false);
     }
   }
 
@@ -423,10 +734,22 @@ export function ReportPage() {
             <Badge tone={reportTone(report.status)} data-testid="report-status">
               {t(`health.reports.status.${report.status}`)}
             </Badge>
+            {clinical ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={printing}
+                disabled={printing}
+                onClick={() => void print()}
+              >
+                {t('health.reports.print')}
+              </Button>
+            ) : null}
             {draft && canManage && clinical ? (
               <Button
                 size="sm"
                 loading={commands.submit.isPending}
+                disabled={busy}
                 onClick={() => void run('submit')}
               >
                 {t('health.reports.commands.submit')}
@@ -437,6 +760,7 @@ export function ReportPage() {
                 size="sm"
                 variant="secondary"
                 loading={commands.cancel.isPending}
+                disabled={busy}
                 onClick={() => void run('cancel')}
               >
                 {t('health.reports.commands.cancel')}
@@ -447,6 +771,7 @@ export function ReportPage() {
                 size="sm"
                 variant="secondary"
                 loading={createReport.isPending}
+                disabled={busy}
                 onClick={() => void correct()}
               >
                 {t('health.reports.commands.correct')}
@@ -493,17 +818,19 @@ export function ReportPage() {
         <Card>
           <h2 className="text-base font-semibold">{t('health.reports.header.title')}</h2>
           {draft && canManage && clinical ? (
-            <div className="mt-3">
-              <HeaderForm report={report} onSaved={() => undefined} />
-            </div>
+            <fieldset disabled={busy} aria-busy={busy} className="mt-3 min-w-0">
+              <HeaderForm report={report} commands={commands} isCurrent={isCurrent} />
+            </fieldset>
           ) : (
             <dl className="mt-3 grid gap-x-6 gap-y-1 text-sm md:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
               {clinical ? (
                 <>
                   <dt className="text-fg-muted">{t('health.reports.header.type')}</dt>
-                  <dd className="font-mono">
-                    {report.reportType || '—'}
-                    {report.reportSubtype ? ` / ${report.reportSubtype}` : ''}
+                  <dd>
+                    <CodeLabel vocabulary="reportTypes" code={report.reportType} />
+                    {report.reportSubtype ? (
+                      <span className="font-mono text-xs"> / {report.reportSubtype}</span>
+                    ) : null}
                   </dd>
                 </>
               ) : null}
@@ -519,6 +846,38 @@ export function ReportPage() {
                   <dd className="break-words" data-testid="report-summary">
                     {report.clinicalSummary || '—'}
                   </dd>
+                  {report.externalReportNumber && (
+                    <>
+                      <dt>{t('health.reports.specialty.externalReportNumber')}</dt>
+                      <dd>{report.externalReportNumber}</dd>
+                    </>
+                  )}
+                  {report.preparationType && (
+                    <>
+                      <dt>{t('health.reports.specialty.preparationType')}</dt>
+                      <dd>{report.preparationType}</dd>
+                    </>
+                  )}
+                  {report.specialtyDetails &&
+                    Object.entries(report.specialtyDetails)
+                      .filter(
+                        ([key, value]) =>
+                          key !== 'schemaVersion' && value !== null && value !== undefined,
+                      )
+                      .map(([key, value]) => (
+                        <>
+                          <dt key={`${key}-label`}>{t(`health.reports.specialty.${key}`)}</dt>
+                          <dd key={`${key}-value`}>
+                            {typeof value === 'boolean'
+                              ? t(
+                                  value
+                                    ? 'health.reports.specialty.yes'
+                                    : 'health.reports.specialty.no',
+                                )
+                              : String(value)}
+                          </dd>
+                        </>
+                      ))}
                 </>
               ) : null}
             </dl>
@@ -532,7 +891,14 @@ export function ReportPage() {
           <h2 className="text-base font-semibold">{t('health.reports.services.title')}</h2>
           <p className="text-fg-muted mb-3 mt-1 text-sm">{t('health.reports.services.intro')}</p>
           {draft && canManage && clinical ? (
-            <ServicesEditor key={report.rowVersion} report={report} />
+            <fieldset disabled={busy} aria-busy={busy} className="min-w-0">
+              <ServicesEditor
+                key={`${report.id}:${report.rowVersion}`}
+                report={report}
+                commands={commands}
+                isCurrent={isCurrent}
+              />
+            </fieldset>
           ) : report.services.length === 0 ? (
             <p className="text-fg-muted text-sm">{t('health.reports.services.empty')}</p>
           ) : (
@@ -549,8 +915,7 @@ export function ReportPage() {
                 {report.services.map((s) => (
                   <TR key={s.id}>
                     <TD>
-                      <span className="font-mono">{s.serviceCode}</span>
-                      <span className="text-fg-muted"> · {s.serviceName}</span>
+                      <ServiceLabel name={s.serviceName} code={s.serviceCode} />
                     </TD>
                     <TD className="text-right font-mono">{qty(s.coveredQuantity)}</TD>
                     <TD className="text-right font-mono">
@@ -579,56 +944,87 @@ export function ReportPage() {
               aggregateId={report.id}
               requiredTypes={['MEDICAL_REPORT']}
               readOnly={!draft}
+              access={
+                access?.purpose
+                  ? {
+                      purposeCode: access.purpose,
+                      ...(access.reason ? { reasonText: access.reason } : {}),
+                    }
+                  : access?.projection
+                    ? { projection: access.projection }
+                    : undefined
+              }
+              uploadClassification="HEALTH"
+              requiredPermission="health.clinical.read"
             />
           </Card>
         ) : null}
 
-        {(chain.data?.length ?? 0) > 1 ? (
+        {chain.isPending || chain.isError || (chain.data?.length ?? 0) > 1 ? (
           <Card>
             <h2 className="text-base font-semibold">{t('health.reports.versions.title')}</h2>
-            <div className="mt-3">
-              <Table data-testid="report-versions">
-                <THead>
-                  <TR>
-                    <TH>{t('health.reports.columns.version')}</TH>
-                    <TH>{t('health.reports.columns.status')}</TH>
-                    <TH>{t('health.reports.columns.issuedAt')}</TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {chain.data!.map((r) => (
-                    <TR key={r.id}>
-                      <TD className="font-mono">
-                        {r.id === report.id ? (
-                          <>
-                            v{r.versionNo} · {t('health.reports.versions.current')}
-                          </>
-                        ) : (
-                          <Link
-                            to="/reports/$reportId"
-                            params={{ reportId: r.id }}
-                            className="underline-offset-2 hover:underline"
-                          >
-                            v{r.versionNo}
-                          </Link>
-                        )}
-                      </TD>
-                      <TD>
-                        <Badge tone={reportTone(r.status)}>
-                          {t(`health.reports.status.${r.status}`)}
-                        </Badge>
-                      </TD>
-                      <TD>{formatDate(r.issuedAt)}</TD>
+            {chain.isPending ? (
+              <div className="text-fg-muted mt-3 flex items-center gap-2 text-sm" aria-busy="true">
+                <Spinner /> {t('common.loading')}
+              </div>
+            ) : null}
+            {chain.isError ? (
+              <div className="mt-3 grid gap-2">
+                <ProblemAlert problem={problemOf(chain.error)} />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={chain.isFetching}
+                  disabled={chain.isFetching}
+                  onClick={() => void chain.refetch()}
+                >
+                  {t('common.retry')}
+                </Button>
+              </div>
+            ) : null}
+            {(chain.data?.length ?? 0) > 1 ? (
+              <div className="mt-3">
+                <Table data-testid="report-versions">
+                  <THead>
+                    <TR>
+                      <TH>{t('health.reports.columns.version')}</TH>
+                      <TH>{t('health.reports.columns.status')}</TH>
+                      <TH>{t('health.reports.columns.issuedAt')}</TH>
                     </TR>
-                  ))}
-                </TBody>
-              </Table>
-            </div>
+                  </THead>
+                  <TBody>
+                    {chain.data!.map((r) => (
+                      <TR key={r.id}>
+                        <TD className="font-mono">
+                          {r.id === report.id ? (
+                            <>
+                              v{r.versionNo} · {t('health.reports.versions.current')}
+                            </>
+                          ) : (
+                            <Link
+                              to="/reports/$reportId"
+                              params={{ reportId: r.id }}
+                              className="underline-offset-2 hover:underline"
+                            >
+                              v{r.versionNo}
+                            </Link>
+                          )}
+                        </TD>
+                        <TD>
+                          <Badge tone={reportTone(r.status)}>
+                            {t(`health.reports.status.${r.status}`)}
+                          </Badge>
+                        </TD>
+                        <TD>{formatDate(r.issuedAt)}</TD>
+                      </TR>
+                    ))}
+                  </TBody>
+                </Table>
+              </div>
+            ) : null}
           </Card>
         ) : null}
       </div>
     </>
   );
 }
-
-export { today };

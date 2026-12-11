@@ -14,6 +14,13 @@ export type CreateUpload = components['schemas']['CreateUpload'];
 export type CompleteUpload = components['schemas']['CompleteUpload'];
 export type LegalHold = components['schemas']['LegalHold'];
 
+export interface DocumentAccessOptions {
+  purposeCode?: components['parameters']['AccessPurposeHeader'];
+  /** Sent as percent-encoded UTF-8 in X-Access-Reason on metadata requests. */
+  reasonText?: string;
+  projection?: components['parameters']['AccessProjectionHeader'];
+}
+
 export interface DocumentListQuery {
   cursor?: string;
   limit?: number;
@@ -21,15 +28,20 @@ export interface DocumentListQuery {
   classification?: DocumentClassification;
   aggregateType?: string;
   aggregateId?: string;
+  access?: DocumentAccessOptions;
 }
 
 /**
  * Documents: where a file is, what it is, who may see it and what the scanner said.
  *
- * The API never carries file bytes. `createUpload` answers a short-lived presigned URL the
- * browser PUTs the file to directly, and `download` answers another one pointing at the
- * secure bucket. Neither URL should be logged, put in a query key, or kept: they are
- * capabilities with a short life.
+ * With local storage, `createUpload` and `download` return same-origin byte routes.
+ * Those requests carry the active session, tenant, app, and access headers and are
+ * authorized again when bytes move. S3 deployments continue to return presigned URLs.
+ *
+ * In the member app, the server binds each new logical object to the PERSON resolved from
+ * the current grant. No request field sets that owner, and legacy unbound documents are not
+ * inferred from uploader, links, or reimbursement history. Staff access keeps its existing
+ * organization and tenant rules.
  *
  * `downloadable` on a Document is the one place the product decides whether a file can be
  * had: clean, in the secure bucket and not purged. A screen offers the download when that
@@ -41,6 +53,11 @@ export function documentOperations(client: KapsoraClient) {
   const command = (tenantId: string, idempotencyKey: string) => ({
     'X-Tenant-ID': tenantId,
     'Idempotency-Key': idempotencyKey,
+  });
+  const accessHeaders = (access?: DocumentAccessOptions) => ({
+    ...(access?.purposeCode ? { 'X-Access-Purpose': access.purposeCode } : {}),
+    ...(access?.reasonText ? { 'X-Access-Reason': encodeURIComponent(access.reasonText) } : {}),
+    ...(access?.projection ? { 'X-Access-Projection': access.projection } : {}),
   });
 
   return {
@@ -54,46 +71,62 @@ export function documentOperations(client: KapsoraClient) {
       if (query.aggregateId) q.aggregateId = query.aggregateId;
       return (
         await unwrap(
-          client.GET('/api/v1/documents', { params: { header: header(tenantId), query: q } }),
+          client.GET('/api/v1/documents', {
+            params: { header: { ...header(tenantId), ...accessHeaders(query.access) }, query: q },
+          }),
         )
       ).data;
     },
 
-    async get(tenantId: string, documentId: string): Promise<Versioned<Document>> {
+    async get(
+      tenantId: string,
+      documentId: string,
+      access?: DocumentAccessOptions,
+    ): Promise<Versioned<Document>> {
       const r = await unwrap(
         client.GET('/api/v1/documents/{documentId}', {
-          params: { header: header(tenantId), path: { documentId } },
+          params: {
+            header: { ...header(tenantId), ...accessHeaders(access) },
+            path: { documentId },
+          },
         }),
       );
       return versioned(r.data, r.response);
     },
 
-    /** Reserves the row and answers the presigned PUT the browser uploads to. */
+    /** Reserves an upload; access context also authorizes protected exact receipt replays. */
     async createUpload(
       tenantId: string,
       body: CreateUpload,
       idempotencyKey: string = randomId(),
+      access?: DocumentAccessOptions,
     ): Promise<DocumentUpload> {
       return (
         await unwrap(
           client.POST('/api/v1/documents', {
-            params: { header: command(tenantId, idempotencyKey) },
+            params: {
+              header: { ...command(tenantId, idempotencyKey), ...accessHeaders(access) },
+            },
             body,
           }),
         )
       ).data;
     },
 
-    /** Tells the server the bytes are there, which is what enqueues the scan. */
+    /** Completes the caller's authorized logical object and queues its scan. */
     async completeUpload(
       tenantId: string,
       documentId: string,
       body: CompleteUpload,
       idempotencyKey: string = randomId(),
+      access?: DocumentAccessOptions,
     ): Promise<Versioned<Document>> {
       const r = await unwrap(
         client.POST('/api/v1/documents/{documentId}/complete', {
-          params: { header: command(tenantId, idempotencyKey), path: { documentId } },
+          params: {
+            header: { ...command(tenantId, idempotencyKey), ...accessHeaders(access) },
+            path: { documentId },
+          },
           body,
         }),
       );
@@ -121,10 +154,16 @@ export function documentOperations(client: KapsoraClient) {
       ).data;
     },
 
+    /** Member linking is limited to an own SERVICE_REQUEST / RECEIPT pair. */
     async link(
       tenantId: string,
       documentId: string,
-      body: { aggregateType: string; aggregateId: string; documentTypeCode: string },
+      body: {
+        aggregateType: string;
+        aggregateId: string;
+        documentTypeCode: string;
+        requiredPermission?: string;
+      },
       idempotencyKey: string = randomId(),
     ): Promise<DocumentLink> {
       return (
@@ -137,6 +176,7 @@ export function documentOperations(client: KapsoraClient) {
       ).data;
     },
 
+    /** Members may remove only their own supported SERVICE_REQUEST / RECEIPT link. */
     async unlink(tenantId: string, documentId: string, linkId: string): Promise<void> {
       await unwrap(
         client.DELETE('/api/v1/documents/{documentId}/links/{linkId}', {

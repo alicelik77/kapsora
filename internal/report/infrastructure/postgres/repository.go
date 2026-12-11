@@ -211,6 +211,21 @@ func (Repository) NextRunNo(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, 
 	return int(n), nil
 }
 
+// OpenDifferenceItemExists implements application.Repository.
+func (Repository) OpenDifferenceItemExists(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
+	from, to time.Time, currency string,
+) (bool, error) {
+	open, err := sqlcgen.New(tx).OpenReconciliationDifferenceExists(ctx,
+		sqlcgen.OpenReconciliationDifferenceExistsParams{
+			TenantID: tenantID, PeriodFrom: dateParam(from), PeriodTo: dateParam(to),
+			CurrencyCode: currency,
+		})
+	if err != nil {
+		return false, fmt.Errorf("report: look for an open reconciliation difference: %w", err)
+	}
+	return open, nil
+}
+
 // CreateRun implements application.Repository.
 func (Repository) CreateRun(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	in application.NewRun,
@@ -448,10 +463,10 @@ func (Repository) CreateExport(ctx context.Context, tx pgx.Tx, tenantID uuid.UUI
 
 // GetExport implements application.Repository.
 func (Repository) GetExport(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID,
-	requestedBy *uuid.UUID,
+	requestedBy *uuid.UUID, scopeIDs []uuid.UUID,
 ) (application.Export, error) {
 	row, err := sqlcgen.New(tx).GetExport(ctx, sqlcgen.GetExportParams{
-		TenantID: tenantID, ID: id, RequestedBy: optUUID(requestedBy),
+		TenantID: tenantID, ID: id, RequestedBy: optUUID(requestedBy), ScopeIds: scopeIDs,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.Export{}, application.ErrExportNotFound
@@ -484,6 +499,7 @@ func (Repository) ListExports(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID
 	params := sqlcgen.ListExportsParams{
 		TenantID: tenantID, RequestedBy: optUUID(q.RequestedBy),
 		Kind: emptyToNil(q.Kind), Status: emptyToNil(q.Status),
+		ScopeIds: q.ScopeIDs,
 		PageSize: int32(q.PageSize), //nolint:gosec // clamped by httpx.ClampLimit
 	}
 	if q.After != nil {

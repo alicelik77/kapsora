@@ -261,6 +261,7 @@ func (f *fixture) rc(actor uuid.UUID) identity.RequestContext {
 	return identity.RequestContext{
 		TenantID: f.tenant, MembershipID: uuid.New(),
 		Principal: identity.Principal{ActorID: actor}, StepUpValid: true, Permissions: perms,
+		EntitlementReadUnrestricted: true,
 	}
 }
 

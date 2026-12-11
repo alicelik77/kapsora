@@ -391,6 +391,182 @@ describe('the exports (WP-I7-05 §2.5)', () => {
   });
 });
 
+describe('report.read resource authority in the mock', () => {
+  it('uses only report.read grants for statements and reconciliation before pagination', async () => {
+    const s = await signIn('billing.a');
+    const account = api.session!.account;
+    const own = account.memberships[0]!.scopes![0]!.id!;
+    const foreign = api.world.relationships.find(
+      (r) => r.tenantId === s.tenantId && r.relationshipRole === 'PROVIDER' && r.id !== own,
+    )!.id;
+    account.memberships.push({
+      tenantCode: 'DEMO_A',
+      permissions: ['report.export'],
+      scopes: [{ type: 'ORGANIZATION', id: foreign }],
+    });
+
+    const statement = (providerId: string) =>
+      s.c.GET('/api/v1/providers/{providerId}/statement', {
+        params: {
+          header: tenant(s),
+          path: { providerId },
+          query: { periodFrom: '2000-01-01', periodTo: '2100-01-01' },
+        },
+      });
+    expect((await refusal(statement(foreign))).code).toBe('REPORT_PROVIDER_SCOPE');
+    expect((await unwrap(statement(own))).data.providerOrganizationId).toBe(own);
+
+    const template = api.world.reconciliationRuns.find((r) => r.providerOrganizationId === own)!;
+    const foreignRun = {
+      ...template,
+      id: randomId(),
+      providerOrganizationId: foreign,
+      createdAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    api.world.reconciliationRuns.push(foreignRun);
+    const page = await unwrap(
+      s.c.GET('/api/v1/reconciliation-runs', {
+        params: { header: tenant(s), query: { limit: 1 } },
+      }),
+    );
+    expect(page.data.items).toHaveLength(1);
+    expect(page.data.items[0]!.providerOrganizationId).toBe(own);
+    expect(
+      (
+        await refusal(
+          s.c.GET('/api/v1/reconciliation-runs/{runId}', {
+            params: { header: tenant(s), path: { runId: foreignRun.id } },
+          }),
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await refusal(
+          s.c.GET('/api/v1/reconciliation-runs', {
+            params: { header: tenant(s), query: { providerOrganizationId: foreign } },
+          }),
+        )
+      ).code,
+    ).toBe('REPORT_PROVIDER_SCOPE');
+
+    account.memberships.push({ tenantCode: 'DEMO_A', permissions: ['report.export'] });
+    expect((await refusal(statement(foreign))).code).toBe('REPORT_PROVIDER_SCOPE');
+    account.memberships.push({ tenantCode: 'DEMO_A', permissions: ['report.read'] });
+    expect((await unwrap(statement(foreign))).data.providerOrganizationId).toBe(foreign);
+  });
+
+  it('does not treat a malformed mixed tenant/provider mock grant as tenant report authority', async () => {
+    const s = await signIn('billing.a');
+    api.session!.app = 'provider';
+    const own = api.session!.account.memberships[0]!.scopes![0]!.id!;
+    const foreign = api.world.relationships.find(
+      (r) => r.tenantId === s.tenantId && r.relationshipRole === 'PROVIDER' && r.id !== own,
+    )!.id;
+    api.session!.account.memberships.push({
+      tenantCode: 'DEMO_A',
+      permissions: ['report.read'],
+      scopes: [
+        { type: 'TENANT', id: null },
+        { type: 'ORGANIZATION', id: foreign },
+      ],
+    });
+    const problem = await refusal(
+      s.c.GET('/api/v1/providers/{providerId}/statement', {
+        params: {
+          header: tenant(s),
+          path: { providerId: foreign },
+          query: { periodFrom: '2000-01-01', periodTo: '2100-01-01' },
+        },
+      }),
+    );
+    expect(problem.code).toBe('REPORT_PROVIDER_SCOPE');
+  });
+
+  it('links provider batch SLA to the review queue and its authorized batch', async () => {
+    const s = await signIn('billing.a');
+    const own = api.session!.account.memberships[0]!.scopes![0]!.id!;
+    const foreign = api.world.relationships.find(
+      (r) => r.tenantId === s.tenantId && r.relationshipRole === 'PROVIDER' && r.id !== own,
+    )!.id;
+    const queue = {
+      ...api.world.workQueues[0]!,
+      id: randomId(),
+      tenantId: s.tenantId,
+      code: 'BATCH_REVIEW',
+    };
+    api.world.workQueues.push(queue);
+    const template = api.world.batches[0]!;
+    const ownBatch = {
+      ...template,
+      id: randomId(),
+      tenantId: s.tenantId,
+      providerOrganizationId: own,
+      status: 'SUBMITTED' as const,
+    };
+    const foreignBatch = { ...ownBatch, id: randomId(), providerOrganizationId: foreign };
+    api.world.batches.push(ownBatch, foreignBatch);
+    const item = api.world.workItems[0]!;
+    const orphanDue = new Date(Date.now() - 6 * 3_600_000).toISOString();
+    const foreignDue = new Date(Date.now() - 4 * 3_600_000).toISOString();
+    const ownDue = new Date(Date.now() - 2 * 3_600_000).toISOString();
+    api.world.workItems.push(
+      {
+        ...item,
+        id: randomId(),
+        tenantId: s.tenantId,
+        queueId: queue.id,
+        aggregateType: 'BATCH',
+        aggregateId: randomId(),
+        status: 'OPEN',
+        dueAt: orphanDue,
+      },
+      {
+        ...item,
+        id: randomId(),
+        tenantId: s.tenantId,
+        queueId: queue.id,
+        aggregateType: 'BATCH',
+        aggregateId: foreignBatch.id,
+        status: 'OPEN',
+        dueAt: foreignDue,
+      },
+      {
+        ...item,
+        id: randomId(),
+        tenantId: s.tenantId,
+        queueId: queue.id,
+        aggregateType: 'BATCH',
+        aggregateId: ownBatch.id,
+        status: 'OPEN',
+        dueAt: ownDue,
+      },
+    );
+
+    const provider = (
+      await unwrap(s.c.GET('/api/v1/operations/dashboard', { params: { header: tenant(s) } }))
+    ).data;
+    expect(Date.parse(provider.batchesAwaitingReview.oldestSlaDueAt!)).toBe(Date.parse(ownDue));
+    expect(provider.reimbursements).toMatchObject({
+      reimbursementCount: 0,
+      requestedTotal: '0',
+      oldestSubmittedAt: null,
+    });
+    expect(provider.workItemsPastSla).toMatchObject({ itemCount: 0, oldestDueAt: null });
+
+    const payer = await signIn('financial.reviewer');
+    const tenantBoard = (
+      await unwrap(
+        payer.c.GET('/api/v1/operations/dashboard', { params: { header: tenant(payer) } }),
+      )
+    ).data;
+    expect(Date.parse(tenantBoard.batchesAwaitingReview.oldestSlaDueAt!)).toBe(
+      Date.parse(orphanDue),
+    );
+    expect(tenantBoard.workItemsPastSla.itemCount).toBeGreaterThan(0);
+  });
+});
+
 /** Subtracts two exact decimals in micro-units, for the run's own arithmetic. */
 function subtract(a: string, b: string): string {
   const micros = (value: string): bigint => {

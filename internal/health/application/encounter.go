@@ -11,6 +11,7 @@ import (
 	"github.com/celikbros/kapsora/internal/audit"
 	"github.com/celikbros/kapsora/internal/health/domain"
 	"github.com/celikbros/kapsora/internal/identity"
+	"github.com/celikbros/kapsora/internal/platform/idempotency"
 )
 
 // NewEncounterInput is the create command of an encounter.
@@ -46,9 +47,14 @@ func (s *Service) CreateEncounter(ctx context.Context, rc identity.RequestContex
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		// The case is read through the caller's scope first, so an encounter can never be
 		// hung on a case the caller could not have seen.
-		record, err := s.repo.LockCase(ctx, tx, rc.TenantID, in.CaseID, scopeOf(rc))
+		record, err := s.repo.LockCase(ctx, tx, rc.TenantID, in.CaseID, caseScopeFor(rc, PermissionCaseManage))
 		if err != nil {
 			return err
+		}
+		if !ClinicalGrantFor(rc, PermissionClinicalRead, ClinicalResource{
+			PersonID: record.PersonID, ProviderOrganizationID: record.ProviderOrganizationID,
+		}) {
+			return ErrClinicalReadRequired
 		}
 		if record.Status == domain.StatusClosed {
 			return ErrCaseClosed
@@ -98,11 +104,11 @@ func (s *Service) GetEncounter(ctx context.Context, rc identity.RequestContext, 
 		if err := s.validateAccess(ctx, tx, req); err != nil {
 			return err
 		}
-		encounter, err := s.repo.GetEncounter(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		encounter, err := s.repo.GetEncounter(ctx, tx, rc.TenantID, id, caseScopeFor(rc, PermissionCaseRead))
 		if err != nil {
 			return err
 		}
-		record, err := s.repo.GetCase(ctx, tx, rc.TenantID, encounter.CaseID, scopeOf(rc))
+		record, err := s.repo.GetCase(ctx, tx, rc.TenantID, encounter.CaseID, caseScopeFor(rc, PermissionCaseRead))
 		if err != nil {
 			return err
 		}
@@ -128,7 +134,14 @@ func (s *Service) viewEncounter(ctx context.Context, tx pgx.Tx, rc identity.Requ
 	record CaseRecord, encounter EncounterRecord, req AccessRequest,
 	accessType audit.AccessType, mode readMode,
 ) (EncounterView, error) {
-	d, err := decide(rc, record.Sensitivity, req)
+	d, err := decide(rc, record.Sensitivity, req, ClinicalResource{
+		PersonID: record.PersonID, ProviderOrganizationID: record.ProviderOrganizationID,
+	})
+	idempotency.RecordClinicalAuthority(ctx, idempotency.ClinicalAuthority{
+		Kind: "ENCOUNTER", ResourceID: encounter.ID, PersonID: record.PersonID,
+		ProviderOrganizationID: record.ProviderOrganizationID,
+		Projection:             string(d.projection), Sensitive: record.Sensitivity == domain.SensitivitySensitive,
+	})
 	if err != nil && mode.demandPurpose {
 		return EncounterView{}, err
 	}
@@ -157,4 +170,58 @@ func utcPtr(t *time.Time) *time.Time {
 	}
 	utc := t.UTC()
 	return &utc
+}
+
+// EndEncounter shares the parent lock with case closure and diagnosis writes. The
+// second scoped read observes the version after acquiring that lock, so concurrent
+// endings cannot overwrite each other or race case closure.
+func (s *Service) EndEncounter(ctx context.Context, rc identity.RequestContext, id uuid.UUID, endedAt time.Time, expected int64) (EncounterView, error) {
+	var out EncounterView
+	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
+		encounter, err := s.repo.GetEncounter(ctx, tx, rc.TenantID, id, caseScopeFor(rc, PermissionCaseManage))
+		if err != nil {
+			return err
+		}
+		record, err := s.repo.LockCase(ctx, tx, rc.TenantID, encounter.CaseID, caseScopeFor(rc, PermissionCaseManage))
+		if err != nil {
+			return err
+		}
+		if !ClinicalGrantFor(rc, PermissionClinicalRead, ClinicalResource{
+			PersonID: record.PersonID, ProviderOrganizationID: record.ProviderOrganizationID,
+		}) {
+			return ErrClinicalReadRequired
+		}
+		if record.Status == domain.StatusClosed {
+			return ErrCaseClosed
+		}
+		encounter, err = s.repo.GetEncounter(ctx, tx, rc.TenantID, id, caseScopeFor(rc, PermissionCaseManage))
+		if err != nil {
+			return err
+		}
+		if encounter.EndedAt != nil {
+			return ErrEncounterEnded
+		}
+		if encounter.RowVersion != expected {
+			return ErrVersionMismatch
+		}
+		if endedAt.IsZero() {
+			return fieldError("endedAt", "REQUIRED", "bitiş zamanı zorunlu")
+		}
+		if err := domain.ValidateNewEncounter(domain.NewEncounter{EncounterType: encounter.EncounterType, StartedAt: encounter.StartedAt, EndedAt: &endedAt}); err != nil {
+			return err
+		}
+		if err := s.repo.EndEncounter(ctx, tx, rc.TenantID, id, endedAt.UTC(), actorPtr(rc.Principal.ActorID), expected); err != nil {
+			return err
+		}
+		if err := s.record(ctx, tx, rc, "health_encounter.end", domain.AggregateEncounter, id, map[string]any{"case": record.ID, "person": record.PersonID}); err != nil {
+			return err
+		}
+		encounter, err = s.repo.GetEncounter(ctx, tx, rc.TenantID, id, caseScopeFor(rc, PermissionCaseManage))
+		if err != nil {
+			return err
+		}
+		out, err = s.viewEncounter(ctx, tx, rc, record, encounter, AccessRequest{}, audit.AccessView, commandRead)
+		return err
+	})
+	return out, err
 }

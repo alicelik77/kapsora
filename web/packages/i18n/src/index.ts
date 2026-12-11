@@ -12,8 +12,10 @@ import helpMemberTr from './locales/help/tr/member.json';
 import helpProviderTr from './locales/help/tr/provider.json';
 import helpTermsTr from './locales/help/tr/terms.json';
 import tr from './locales/tr.json';
+import tourTr from './locales/tour/tr.json';
 
 export { Trans, useTranslation } from 'react-i18next';
+export * from './calendar';
 export * from './format';
 
 /**
@@ -35,6 +37,7 @@ export const resources = {
         member: helpMemberTr,
       },
     },
+    tour: tourTr,
   },
   en: {
     common: en,
@@ -59,7 +62,7 @@ export function initI18n(locale: Locale = 'tr'): i18n {
       lng: locale,
       fallbackLng: 'tr',
       defaultNS: 'common',
-      ns: ['common', 'help'],
+      ns: ['common', 'help', 'tour'],
       interpolation: { escapeValue: false },
       returnNull: false,
       initImmediate: false,
@@ -112,6 +115,10 @@ export interface HelpPage {
   sections?: HelpEntry[];
   actions?: HelpEntry[];
   statuses?: HelpEntry[];
+  /** Short, explicit instructions for the page guide. */
+  guideSteps?: HelpEntry[];
+  tips?: HelpEntry[];
+  cautions?: HelpEntry[];
 }
 
 export type HelpApp = 'backoffice' | 'provider' | 'member';

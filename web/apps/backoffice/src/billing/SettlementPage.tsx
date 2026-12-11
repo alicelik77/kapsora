@@ -1,4 +1,4 @@
-import { useStepUp } from '@kapsora/auth';
+import { usePermission, useStepUp } from '@kapsora/auth';
 import { formatDate, formatDateTime, formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
@@ -26,6 +26,8 @@ import {
   useCreatePaymentRecord,
   useSettlement,
 } from './queries';
+import { settlementOverdue } from './overdue';
+import { DueDate } from './SettlementDue';
 import { settlementTone } from './status';
 
 /**
@@ -39,6 +41,10 @@ export function SettlementPage() {
   const { t } = useTranslation();
   const toast = useToast();
   const stepUp = useStepUp();
+  const mayApprove = usePermission('settlement.approve');
+  const mayRecordPayment = usePermission('settlement.record_payment');
+  const canReadClaims = usePermission('claim.read');
+  const canReadBatch = usePermission('invoice.read');
   const settlement = useSettlement(settlementId);
   const approve = useApproveSettlement(settlementId);
   const cancel = useCancelSettlement(settlementId);
@@ -53,13 +59,21 @@ export function SettlementPage() {
   if (settlement.isPending) return <Spinner />;
   if (settlement.isError) return <ProblemAlert problem={problemOf(settlement.error)} />;
   if (!record) return null;
-  const canApprove = record.status === 'PENDING_APPROVAL';
+  const canApprove = mayApprove && record.status === 'PENDING_APPROVAL';
   const canPay =
-    record.status === 'APPROVED' ||
-    record.status === 'POSTED' ||
-    record.status === 'PARTIALLY_PAID';
+    (mayRecordPayment || mayApprove) &&
+    (record.status === 'APPROVED' ||
+      record.status === 'POSTED' ||
+      record.status === 'PARTIALLY_PAID');
+  const approvalBusy = approve.isPending || stepUp.required || cancel.isPending;
+  const paymentReady =
+    payment.externalReference.trim() !== '' &&
+    payment.amount.trim() !== '' &&
+    payment.paidAt !== '' &&
+    Number.isFinite(Date.parse(payment.paidAt));
 
   async function onApprove() {
+    if (!canApprove || approvalBusy || cancelOpen || !etag) return;
     try {
       const result = await stepUp.run(() => approve.mutateAsync(etag));
       if (result) {
@@ -72,6 +86,7 @@ export function SettlementPage() {
 
   function onCancel(e: FormEvent) {
     e.preventDefault();
+    if (!canApprove || approvalBusy || !cancelOpen || !etag || !reasonCode.trim()) return;
     cancel.mutate(
       {
         etag,
@@ -91,6 +106,7 @@ export function SettlementPage() {
 
   function onPay(e: FormEvent) {
     e.preventDefault();
+    if (!canPay || pay.isPending || !paymentReady) return;
     pay.mutate(
       {
         externalReference: payment.externalReference.trim(),
@@ -119,13 +135,34 @@ export function SettlementPage() {
       />
       <PageHeader
         title={record.reference}
-        description={`${record.providerName ?? ''} · ${t('billing.office.batch')} ${record.batchReference}`}
+        description={record.providerName}
         actions={
-          <Badge tone={settlementTone(record.status)} data-testid="settlement-status">
-            {t(`billing.settlementStatus.${record.status}`)}
-          </Badge>
+          <span className="flex flex-wrap items-center gap-2">
+            <Badge tone={settlementTone(record.status)} data-testid="settlement-status">
+              {t(`billing.settlementStatus.${record.status}`)}
+            </Badge>
+            {settlementOverdue(record) ? (
+              <Badge tone="danger" data-testid="settlement-overdue">
+                {t('billing.office.overdue')}
+              </Badge>
+            ) : null}
+          </span>
         }
       />
+      <p className="text-fg-muted text-sm">
+        {t('billing.office.batch')}{' '}
+        {canReadBatch ? (
+          <Link
+            to="/billing/batches/$batchId"
+            params={{ batchId: record.batchId }}
+            className="text-primary font-mono underline underline-offset-4"
+          >
+            {record.batchReference || record.batchId}
+          </Link>
+        ) : (
+          <span className="font-mono">{record.batchReference || record.batchId}</span>
+        )}
+      </p>
       <BillingNav />
 
       <Card>
@@ -156,7 +193,9 @@ export function SettlementPage() {
             {formatMoney(record.paidAmount, record.currencyCode)}
           </dd>
           <dt className="text-fg-muted">{t('billing.office.due')}</dt>
-          <dd className="text-right">{formatDate(record.dueDate)}</dd>
+          <dd className="text-right">
+            <DueDate settlement={record} />
+          </dd>
         </dl>
         <p className="text-fg-muted mt-2 text-xs">{t('billing.totals.arithmetic')}</p>
       </Card>
@@ -169,13 +208,19 @@ export function SettlementPage() {
           <ul className="mt-2 grid gap-1 text-sm" data-testid="recovery-list">
             {record.recoveries.map((r) => (
               <li key={r.id} className="flex justify-between gap-3">
-                <Link
-                  to="/claims/$claimId"
-                  params={{ claimId: r.claimId }}
-                  className="text-primary font-mono text-xs underline-offset-4 hover:underline"
-                >
-                  {t('claims.title')} · {r.claimId.slice(0, 8)}
-                </Link>
+                {canReadClaims ? (
+                  <Link
+                    to="/claims/$claimId"
+                    params={{ claimId: r.claimId }}
+                    className="text-primary font-mono text-xs underline-offset-4 hover:underline"
+                  >
+                    {t('claims.title')} · {r.claimId.slice(0, 8)}
+                  </Link>
+                ) : (
+                  <span className="font-mono text-xs">
+                    {t('claims.title')} · {r.claimId.slice(0, 8)}
+                  </span>
+                )}
                 <span className="font-mono tabular-nums">
                   {formatMoney(r.amount, record.currencyCode)}
                 </span>
@@ -237,16 +282,28 @@ export function SettlementPage() {
             <Button
               onClick={() => void onApprove()}
               loading={approve.isPending}
+              disabled={approvalBusy || cancelOpen || !etag}
               data-testid="approve-settlement"
             >
               {t('billing.office.approveSettlement')}
             </Button>
-            <Button variant="secondary" onClick={() => setCancelOpen((v) => !v)}>
-              {t('billing.office.cancelSettlement')}
+            <Button
+              variant="secondary"
+              disabled={approvalBusy || !etag}
+              aria-expanded={cancelOpen}
+              aria-controls={cancelOpen ? 'settlement-cancel-form' : undefined}
+              onClick={() => {
+                approve.reset();
+                cancel.reset();
+                setCancelOpen((v) => !v);
+              }}
+            >
+              {t(cancelOpen ? 'common.close' : 'billing.office.cancelSettlement')}
             </Button>
           </div>
           {cancelOpen ? (
             <form
+              id="settlement-cancel-form"
               onSubmit={onCancel}
               className="border-line mt-3 grid gap-3 border-t pt-3 sm:grid-cols-2"
               noValidate
@@ -274,7 +331,13 @@ export function SettlementPage() {
                 />
               </FormField>
               <div className="sm:col-span-2">
-                <Button type="submit" size="sm" variant="secondary" loading={cancel.isPending}>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="secondary"
+                  loading={cancel.isPending}
+                  disabled={approvalBusy || !etag || !reasonCode.trim()}
+                >
                   {t('billing.office.cancelSettlement')}
                 </Button>
               </div>
@@ -347,11 +410,7 @@ export function SettlementPage() {
                 type="submit"
                 size="sm"
                 loading={pay.isPending}
-                disabled={
-                  payment.externalReference.trim() === '' ||
-                  payment.amount.trim() === '' ||
-                  payment.paidAt === ''
-                }
+                disabled={!paymentReady}
                 data-testid="record-payment"
               >
                 {t('billing.office.recordPayment')}

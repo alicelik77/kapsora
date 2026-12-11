@@ -301,7 +301,7 @@ func (h *Handler) GetMyReimbursements(w http.ResponseWriter, r *http.Request) {
 	var fields []domain.FieldError
 	filter := application.ReimbursementFilter{
 		Cursor: r.URL.Query().Get("cursor"), Limit: queryLimit(r),
-		PersonID: &personID, Status: r.URL.Query().Get("status"),
+		PersonID: &personID, OwnOnly: true, Status: r.URL.Query().Get("status"),
 	}
 	if len(fields) > 0 {
 		writeValidation(w, r, fields)
@@ -317,6 +317,10 @@ func (h *Handler) writeReimbursementPage(w http.ResponseWriter, r *http.Request,
 ) {
 	page, err := h.svc.ListReimbursements(r.Context(), rc, filter)
 	if err != nil {
+		if filter.OwnOnly && errors.Is(err, identity.ErrPersonScope) {
+			h.writePersonError(w, r, err, PermissionServiceRequestRead)
+			return
+		}
 		h.writeError(w, r, err)
 		return
 	}
@@ -656,6 +660,14 @@ func reimbursementBody(rec application.ReimbursementRecord) kapsorav1.Reimbursem
 	if rec.DuplicateReference != "" {
 		reference := rec.DuplicateReference
 		out.DuplicateOfReference = &reference
+	}
+	if rec.ServiceName != "" {
+		name := rec.ServiceName
+		out.ServiceName = &name
+	}
+	if rec.ProviderName != "" {
+		name := rec.ProviderName
+		out.ProviderName = &name
 	}
 	if rec.DecisionReasonCode != "" {
 		code := rec.DecisionReasonCode

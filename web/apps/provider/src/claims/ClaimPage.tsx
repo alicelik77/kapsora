@@ -1,16 +1,26 @@
 import type { Claim, ClaimException, ClaimLine } from '@kapsora/api-client';
-import { usePermission } from '@kapsora/auth';
-import { formatDate, formatDateTime, formatMoney, useTranslation } from '@kapsora/i18n';
+import { usePermission, useSession, useTenantId } from '@kapsora/auth';
+import {
+  formatDate,
+  formatDateTime,
+  formatDeduction,
+  formatMoney,
+  isZeroDecimal,
+  useTranslation,
+} from '@kapsora/i18n';
 import {
   Badge,
   Breadcrumb,
   Button,
   Card,
+  CodeLabel,
   Dialog,
   FormField,
+  HelpHint,
   Input,
   PageHeader,
   ProblemAlert,
+  ServiceLabel,
   Spinner,
   TBody,
   TD,
@@ -22,13 +32,14 @@ import {
   useToast,
 } from '@kapsora/ui';
 import { Link, useParams } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { usePersonName } from '../health/queries';
 import { REASON_CODE, claimTone, qty } from '../health/words';
 import { problemOf } from '../problems';
 import { useServiceName } from '../queries';
 import { LinesEditor, draftFrom, linesValid, toNewLines, type DraftLine } from './LinesEditor';
+import { ReportCandidateSelect } from './ReportCandidateSelect';
 import {
   useClaim,
   useClaimCommands,
@@ -37,26 +48,153 @@ import {
   useReadiness,
 } from './queries';
 
+/**
+ * The service by its catalogue name with the code beside it. The line carries the name when the
+ * server could read the definition; only a line without it falls back to the catalogue read.
+ */
 function ServiceCell({ line }: { line: ClaimLine }) {
-  const name = useServiceName(line.serviceDefinitionId);
-  if (line.serviceCode) {
-    return (
-      <>
-        <span className="font-mono">{line.serviceCode}</span>
-        {name ? <span className="text-fg-muted"> · {name}</span> : null}
-      </>
-    );
-  }
-  return <>{name === undefined ? '…' : (name ?? '—')}</>;
+  const lookedUp = useServiceName(line.serviceName ? null : line.serviceDefinitionId);
+  const name = line.serviceName ?? lookedUp;
+  return <ServiceLabel name={name} code={line.serviceCode} pending={name === undefined} />;
 }
 
+/**
+ * The claim's decided totals, as the server summed them: the figures block, approved
+ * emphasised, payer and member beside it. The claim carries them only once every line is
+ * decided and in one currency; before that the block is absent, because a partial sum would
+ * read as the answer.
+ *
+ * When something was taken off (or given back) after the decision — an icmal cut spread over
+ * the invoice's claims, a recovery, a correction — the block reads as a small sum, every figure
+ * the server's: the lines' approved total, the adjustment as a deduction, then the net approved
+ * total emphasised and the shares after it, with the sentence that says why the two differ.
+ */
+function DecidedTotals({ claim }: { claim: Claim }) {
+  const { t } = useTranslation();
+  if (!claim.approvedTotal || !claim.currencyCode) return null;
+  const currency = claim.currencyCode;
+  const adjusted = Boolean(
+    claim.lineTotal && claim.adjustmentTotal && !isZeroDecimal(claim.adjustmentTotal),
+  );
+  const rule = adjusted ? 'border-border border-t pt-1' : '';
+  return (
+    <div className="mt-4" data-testid="claim-decided-totals">
+      <h3 className="text-sm font-semibold">{t('claims.totals.title')}</h3>
+      <dl className="mt-2 grid max-w-sm grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
+        {adjusted ? (
+          <>
+            <dt className="text-fg-muted">{t('claims.totals.lineTotal')}</dt>
+            <dd className="text-right font-mono tabular-nums" data-testid="claim-total-lines">
+              {formatMoney(claim.lineTotal, currency)}
+            </dd>
+            <dt className="text-fg-muted inline-flex items-center gap-1.5">
+              {t('claims.totals.adjustment')}
+              <HelpHint term="kesinti" />
+            </dt>
+            <dd className="text-right font-mono tabular-nums" data-testid="claim-total-adjustment">
+              {formatDeduction(claim.adjustmentTotal, currency)}
+            </dd>
+          </>
+        ) : null}
+        <dt className={`font-medium ${rule}`}>
+          {adjusted ? t('claims.totals.netTotal') : t('claims.readiness.approvedTotal')}
+        </dt>
+        <dd
+          className={`text-right font-mono text-base font-semibold tabular-nums ${rule}`}
+          data-testid="claim-total-approved"
+        >
+          {formatMoney(claim.approvedTotal, currency)}
+        </dd>
+        {claim.payerTotal ? (
+          <>
+            <dt className="text-fg-muted">{t('claims.readiness.payerTotal')}</dt>
+            <dd className="text-right font-mono tabular-nums" data-testid="claim-total-payer">
+              {formatMoney(claim.payerTotal, currency)}
+            </dd>
+          </>
+        ) : null}
+        {claim.memberTotal ? (
+          <>
+            <dt className="text-fg-muted">{t('claims.readiness.memberTotal')}</dt>
+            <dd className="text-right font-mono tabular-nums" data-testid="claim-total-member">
+              {formatMoney(claim.memberTotal, currency)}
+            </dd>
+          </>
+        ) : null}
+      </dl>
+      {adjusted ? (
+        <>
+          <p className="text-fg-muted mt-2 max-w-prose text-sm" data-testid="claim-total-adjusted">
+            {claim.adjustmentTotal!.trim().startsWith('-')
+              ? t('claims.totals.increased')
+              : t('claims.totals.reduced')}
+          </p>
+        </>
+      ) : (
+        <p className="text-fg-muted mt-1 text-xs">{t('claims.totals.note')}</p>
+      )}
+    </div>
+  );
+}
+
+function SpecialtyDetails({ line }: { line: ClaimLine }) {
+  const { t } = useTranslation();
+  if (!line.deviceItem && !line.surgery && !line.pricingEvidence) return null;
+  const evidence = line.pricingEvidence;
+  return (
+    <div className="text-fg-muted mt-1 grid gap-0.5 text-xs">
+      {line.deviceItem ? (
+        <span>
+          {t('claims.specialty.device')}:{' '}
+          <span className="font-mono">{line.deviceItem.barcode}</span>
+          {' · '}
+          {line.deviceItem.codeSystemCode}/{line.deviceItem.codeSystemVersion}
+        </span>
+      ) : null}
+      {line.surgery ? (
+        <span>
+          {t('claims.specialty.surgery')}:{' '}
+          <span className="font-mono">{line.surgery.operatorPractitionerId}</span>
+          {line.surgery.specialCircumstanceCodes.length
+            ? ` · ${line.surgery.specialCircumstanceCodes.join(', ')}`
+            : ''}
+        </span>
+      ) : null}
+      {evidence ? (
+        <span>
+          {t('claims.specialty.base')}: {evidence.baseContractAmount} ·{' '}
+          {t('claims.specialty.result')}: {evidence.resultingContractAmount}
+          {evidence.appliedCriterionCodes.length
+            ? ` · ${t('claims.specialty.applied')}: ${evidence.appliedCriterionCodes.join(', ')}`
+            : ''}
+          {evidence.unpricedCriterionCodes.length
+            ? ` · ${t('claims.specialty.unpriced')}: ${evidence.unpricedCriterionCodes.join(', ')}`
+            : ''}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** The statuses in which the payer is still looking at the claim. */
+const UNDER_REVIEW: ReadonlySet<Claim['status']> = new Set([
+  'SUBMITTED',
+  'AUTO_ADJUDICATED',
+  'PENDING_MEDICAL',
+  'PENDING_FINANCIAL',
+]);
+
 /** The exceptions panel: why a person is looking at this claim at all, before anything else. */
-function Exceptions({ items }: { items: ClaimException[] }) {
+function Exceptions({ items, status }: { items: ClaimException[]; status: Claim['status'] }) {
   const { t } = useTranslation();
   if (items.length === 0) return null;
+  // Once decided the panel is what the system found at submission, not why it is in review.
+  const reviewing = UNDER_REVIEW.has(status);
   return (
     <Card data-testid="claim-exceptions">
-      <h2 className="text-base font-semibold">{t('claims.exceptions.title')}</h2>
+      <h2 className="text-base font-semibold">
+        {t(reviewing ? 'claims.exceptions.title' : 'claims.exceptions.titleDecided')}
+      </h2>
       <p className="text-fg-muted mt-1 text-sm">{t('claims.exceptions.intro')}</p>
       <ul className="mt-3 grid gap-2 text-sm">
         {items.map((e, index) => (
@@ -103,7 +241,7 @@ export function LinesTable({
           <Badge tone="neutral">{t(`claims.stage.${line.decision.stage}`)}</Badge>
         </span>
         <span className="text-fg-muted text-xs">
-          <span className="font-mono">{line.decision.reasonCode}</span>
+          <CodeLabel vocabulary="decisionReasons" code={line.decision.reasonCode} />
           {line.decision.reasonText ? ` · ${line.decision.reasonText}` : ''}
         </span>
       </div>
@@ -132,6 +270,7 @@ export function LinesTable({
             {clinical && line.description ? (
               <p className="break-words">{line.description}</p>
             ) : null}
+            {clinical ? <SpecialtyDetails line={line} /> : null}
             <dl className="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)] gap-x-3 gap-y-1">
               <dt className="text-fg-muted">{t('claims.lines.asked')}</dt>
               <dd className="font-mono">{formatMoney(line.lineAmount, line.currencyCode)}</dd>
@@ -175,7 +314,12 @@ export function LinesTable({
             <TD>
               <ServiceCell line={line} />
             </TD>
-            {clinical ? <TD className="break-words">{line.description ?? '—'}</TD> : null}
+            {clinical ? (
+              <TD className="break-words">
+                {line.description ?? '—'}
+                <SpecialtyDetails line={line} />
+              </TD>
+            ) : null}
             <TD className="text-right font-mono">
               {qty(line.quantity)} {t(`units.${line.unitType}`)}
             </TD>
@@ -201,31 +345,84 @@ export function LinesTable({
   );
 }
 
-function DraftLines({ claim }: { claim: Claim }) {
+function DraftLines({
+  claim,
+  commands,
+  busy,
+  onSaved,
+}: {
+  claim: Claim;
+  commands: ReturnType<typeof useClaimCommands>;
+  busy: boolean;
+  onSaved: () => void;
+}) {
   const { t } = useTranslation();
-  const toast = useToast();
-  const commands = useClaimCommands(claim.id);
   const [lines, setLines] = useState<DraftLine[]>(draftFrom(claim.lines));
   async function save() {
+    if (busy || !linesValid(lines)) return;
     try {
       await commands.putLines.mutateAsync({
         rowVersion: claim.rowVersion,
-        body: { lines: toNewLines(lines) },
+        body: { lines: toNewLines(lines, claim.projection === 'CLINICAL') },
       });
-      toast.notify({ tone: 'success', title: t('claims.lines.saved') });
+      onSaved();
     } catch {
       // Rendered below.
     }
   }
   return (
     <div className="grid gap-3">
-      <LinesEditor lines={lines} onChange={setLines} />
+      <fieldset disabled={busy} aria-busy={busy}>
+        <LinesEditor
+          lines={lines}
+          onChange={setLines}
+          serviceDate={claim.serviceDateFrom}
+          {...(claim.projection === 'FINANCIAL'
+            ? {
+                fixedServices: claim.lines.map((line) => ({
+                  value: line.serviceDefinitionId,
+                  label: line.serviceName
+                    ? line.serviceCode
+                      ? `${line.serviceName} (${line.serviceCode})`
+                      : line.serviceName
+                    : (line.serviceCode ?? line.serviceDefinitionId),
+                  unitType: line.unitType,
+                })),
+              }
+            : {})}
+        />
+        {claim.projection === 'CLINICAL'
+          ? lines.map((line, index) =>
+              line.serviceDefinitionId ? (
+                <ReportCandidateSelect
+                  key={`${index}:${line.serviceDefinitionId}`}
+                  scope={{
+                    programId: claim.programId,
+                    personId: claim.personId,
+                    ...(claim.caseId ? { caseId: claim.caseId } : {}),
+                    providerOrganizationId: claim.providerOrganizationId,
+                    serviceDefinitionId: line.serviceDefinitionId,
+                    serviceDate: claim.serviceDateFrom,
+                  }}
+                  value={line.medicalReportId}
+                  onChange={(id) =>
+                    setLines((all) =>
+                      all.map((item, i) => (i === index ? { ...item, medicalReportId: id } : item)),
+                    )
+                  }
+                  disabled={busy}
+                  clinical
+                />
+              ) : null,
+            )
+          : null}
+      </fieldset>
       <ProblemAlert problem={commands.putLines.error ? problemOf(commands.putLines.error) : null} />
       <div className="flex justify-end">
         <Button
           size="sm"
           loading={commands.putLines.isPending}
-          disabled={!linesValid(lines)}
+          disabled={busy || !linesValid(lines)}
           onClick={() => void save()}
         >
           {t('claims.lines.save')}
@@ -243,13 +440,10 @@ function DraftLines({ claim }: { claim: Claim }) {
  */
 export function ClaimPage() {
   const { t } = useTranslation();
-  const toast = useToast();
+  const tenantId = useTenantId();
+  const actorId = useSession((s) => s.session?.actorId ?? '');
   const { claimId } = useParams({ from: '/app/claims/$claimId' });
   const query = useClaim(claimId);
-  const canEdit = usePermission('claim.create');
-  const canSubmit = usePermission('claim.submit');
-  const canCancel = usePermission('claim.cancel');
-  const commands = useClaimCommands(claimId);
   const personName = usePersonName(query.data?.data.personId);
   const claim = query.data?.data;
   const previousNo =
@@ -260,9 +454,6 @@ export function ClaimPage() {
   const versions = useClaimVersions(claimId);
   const decided = claim?.status === 'APPROVED' || claim?.status === 'PARTIALLY_APPROVED';
   const readiness = useReadiness(claimId, Boolean(decided));
-  const [cancelling, setCancelling] = useState(false);
-  const [reasonCode, setReasonCode] = useState('');
-
   if (query.isPending) {
     return (
       <div className="text-fg-muted flex items-center gap-2 p-6 text-sm" aria-busy="true">
@@ -283,7 +474,60 @@ export function ClaimPage() {
       />
     );
   }
+  return (
+    <ClaimDetail
+      key={`${tenantId}:${actorId}:${claim.id}:${claim.caseId ?? ''}:${claim.programId}:${claim.personId}:${claim.providerOrganizationId}:${claim.serviceDateFrom}`}
+      claim={claim}
+      personName={personName}
+      previousNo={previousNo}
+      previous={previous}
+      versions={versions}
+      readiness={readiness}
+    />
+  );
+}
+
+function ClaimDetail({
+  claim,
+  personName,
+  previousNo,
+  previous,
+  versions,
+  readiness,
+}: {
+  claim: Claim;
+  personName: string | null | undefined;
+  previousNo: number | null;
+  previous: ReturnType<typeof useClaimVersion>;
+  versions: ReturnType<typeof useClaimVersions>;
+  readiness: ReturnType<typeof useReadiness>;
+}) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const canEdit = usePermission('claim.create');
+  const canSubmit = usePermission('claim.submit');
+  const canCancel = usePermission('claim.cancel');
+  const canOpenEarnings = usePermission('claim.read');
+  const commands = useClaimCommands(claim.id);
+  const busy = Object.values(commands).some((command) => command.isPending);
+  const mounted = useRef(true);
+  const cancelToken = useRef(0);
+  const cancelPending = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      cancelToken.current += 1;
+    };
+  }, []);
+  const [opened, setOpened] = useState<{
+    rowVersion: number;
+    status: Claim['status'];
+    projection: Claim['projection'];
+  } | null>(null);
+  const [reasonCode, setReasonCode] = useState('');
   const clinical = claim.projection === 'CLINICAL';
+  const decided = claim.status === 'APPROVED' || claim.status === 'PARTIALLY_APPROVED';
   const editable = (claim.status === 'DRAFT' || claim.status === 'RETURNED') && canEdit;
   const submittable =
     (claim.status === 'DRAFT' || claim.status === 'RETURNED') &&
@@ -295,22 +539,60 @@ export function ClaimPage() {
       claim.status === 'RETURNED' ||
       claim.status === 'PENDING_MEDICAL' ||
       claim.status === 'PENDING_FINANCIAL');
+  const cancelling =
+    opened !== null &&
+    opened.rowVersion === claim.rowVersion &&
+    opened.status === claim.status &&
+    opened.projection === claim.projection &&
+    cancellable;
+  if (opened && !cancelling) {
+    setOpened(null);
+    setReasonCode('');
+  }
+
+  function closeCancel() {
+    cancelToken.current += 1;
+    setOpened(null);
+    setReasonCode('');
+    if (!cancelPending.current) commands.cancel.reset();
+  }
+
+  function openCancel() {
+    if (!cancellable || busy || cancelPending.current) return;
+    commands.cancel.reset();
+    setReasonCode('');
+    cancelToken.current += 1;
+    setOpened({
+      rowVersion: claim.rowVersion,
+      status: claim.status,
+      projection: claim.projection,
+    });
+  }
 
   async function submit() {
+    if (busy || cancelPending.current || !submittable) return;
     try {
-      await commands.submit.mutateAsync({ rowVersion: claim!.rowVersion });
-      toast.notify({ tone: 'success', title: t('claims.toast.submitted') });
+      await commands.submit.mutateAsync({ rowVersion: claim.rowVersion });
+      if (mounted.current) toast.notify({ tone: 'success', title: t('claims.toast.submitted') });
     } catch (err) {
-      toast.notify({ tone: 'danger', title: problemOf(err).title || t('problems.UNKNOWN') });
+      if (mounted.current)
+        toast.notify({ tone: 'danger', title: problemOf(err).title || t('problems.UNKNOWN') });
     }
   }
   async function cancel() {
+    if (!cancelling || !REASON_CODE.test(reasonCode) || busy || cancelPending.current) return;
+    const attempt = cancelToken.current;
+    cancelPending.current = true;
     try {
-      await commands.cancel.mutateAsync({ rowVersion: claim!.rowVersion, reasonCode });
-      toast.notify({ tone: 'success', title: t('claims.toast.cancelled') });
-      setCancelling(false);
+      await commands.cancel.mutateAsync({ rowVersion: claim.rowVersion, reasonCode });
+      if (mounted.current && cancelToken.current === attempt) {
+        toast.notify({ tone: 'success', title: t('claims.toast.cancelled') });
+        closeCancel();
+      }
     } catch {
       // The dialog shows the problem.
+    } finally {
+      cancelPending.current = false;
     }
   }
 
@@ -339,21 +621,43 @@ export function ClaimPage() {
               {t(`claims.status.${claim.status}`)}
             </Badge>
             {submittable ? (
-              <Button size="sm" loading={commands.submit.isPending} onClick={() => void submit()}>
+              <Button
+                size="sm"
+                loading={commands.submit.isPending}
+                disabled={busy}
+                onClick={() => void submit()}
+              >
                 {t('claims.commands.submit')}
               </Button>
             ) : null}
             {cancellable ? (
-              <Button size="sm" variant="secondary" onClick={() => setCancelling(true)}>
+              <Button size="sm" variant="secondary" disabled={busy} onClick={openCancel}>
                 {t('claims.commands.cancel')}
               </Button>
+            ) : null}
+            {canEdit && claim.status !== 'DRAFT' && claim.status !== 'RETURNED' ? (
+              <Link to="/claims/new" search={{ repeatClaimId: claim.id }}>
+                <Button size="sm" variant="secondary" disabled={busy}>
+                  {t('claims.repeat.action')}
+                </Button>
+              </Link>
             ) : null}
           </div>
         }
       />
 
       <div className="grid gap-4">
-        <Exceptions items={claim.exceptions} />
+        {commands.submit.error ? (
+          <div>
+            <ProblemAlert problem={problemOf(commands.submit.error)} />
+            {problemOf(commands.submit.error).code === 'REQUIRED_TREATMENT_REPORT' && clinical ? (
+              <p role="alert" className="text-danger mt-2 text-sm">
+                {t('claims.reportPicker.unresolved')}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        <Exceptions items={claim.exceptions} status={claim.status} />
 
         {claim.status === 'RETURNED' && previousNo ? (
           <Card data-testid="correction">
@@ -389,7 +693,16 @@ export function ClaimPage() {
                   {t('claims.returned.current', { n: claim.currentVersionNo })}
                 </h3>
                 {editable ? (
-                  <DraftLines key={claim.rowVersion} claim={claim} />
+                  <DraftLines
+                    key={`${claim.id}:${claim.rowVersion}:${claim.status}:${claim.projection}`}
+                    claim={claim}
+                    commands={commands}
+                    busy={busy}
+                    onSaved={() => {
+                      if (mounted.current)
+                        toast.notify({ tone: 'success', title: t('claims.lines.saved') });
+                    }}
+                  />
                 ) : (
                   <LinesTable lines={claim.lines} clinical={clinical} testId="claim-lines" />
                 )}
@@ -401,23 +714,47 @@ export function ClaimPage() {
             <h2 className="text-base font-semibold">{t('claims.lines.title')}</h2>
             <p className="text-fg-muted mb-3 mt-1 text-sm">{t('claims.lines.intro')}</p>
             {claim.status === 'DRAFT' && editable ? (
-              <DraftLines key={claim.rowVersion} claim={claim} />
+              <DraftLines
+                key={`${claim.id}:${claim.rowVersion}:${claim.status}:${claim.projection}`}
+                claim={claim}
+                commands={commands}
+                busy={busy}
+                onSaved={() => {
+                  if (mounted.current)
+                    toast.notify({ tone: 'success', title: t('claims.lines.saved') });
+                }}
+              />
             ) : claim.lines.length === 0 ? (
               <p className="text-fg-muted text-sm">{t('claims.lines.empty')}</p>
             ) : (
               <LinesTable lines={claim.lines} clinical={clinical} testId="claim-lines" />
             )}
+            {/* An approved claim's totals are in the readiness card below. */}
+            {decided ? null : <DecidedTotals claim={claim} />}
           </Card>
         )}
 
         {decided ? (
           <Card data-testid="readiness">
-            <h2 className="text-base font-semibold">{t('claims.readiness.title')}</h2>
-            {readiness.isPending ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold">{t('claims.readiness.title')}</h2>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={readiness.isFetching}
+                onClick={() => void readiness.refetch()}
+              >
+                {t('claims.readiness.refresh')}
+              </Button>
+            </div>
+            {readiness.isPending || readiness.isFetching ? (
               <p className="text-fg-muted mt-2 text-sm">{t('common.loading')}</p>
             ) : readiness.error ? (
               <div className="mt-2">
                 <ProblemAlert problem={problemOf(readiness.error)} />
+                <Button size="sm" variant="secondary" onClick={() => void readiness.refetch()}>
+                  {t('common.retry')}
+                </Button>
               </div>
             ) : readiness.data ? (
               <>
@@ -427,6 +764,23 @@ export function ClaimPage() {
                     : t('claims.readiness.notReady')}
                 </p>
                 <dl className="mt-3 grid gap-x-6 gap-y-1 text-sm md:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+                  {/* An adjustment written after the decision is why the approved total is not
+                      the lines' total; the readiness answer carries both, so both are shown. */}
+                  {isZeroDecimal(readiness.data.adjustmentTotal) ? null : (
+                    <>
+                      <dt className="text-fg-muted">{t('claims.totals.lineTotal')}</dt>
+                      <dd className="font-mono" data-testid="readiness-line-total">
+                        {formatMoney(readiness.data.lineTotal, readiness.data.currencyCode)}
+                      </dd>
+                      <dt className="text-fg-muted">{t('claims.totals.adjustment')}</dt>
+                      <dd className="font-mono" data-testid="readiness-adjustment">
+                        {formatDeduction(
+                          readiness.data.adjustmentTotal,
+                          readiness.data.currencyCode,
+                        )}
+                      </dd>
+                    </>
+                  )}
                   <dt className="text-fg-muted">{t('claims.readiness.approvedTotal')}</dt>
                   <dd className="font-mono">
                     {formatMoney(readiness.data.approvedTotal, readiness.data.currencyCode)}
@@ -455,6 +809,18 @@ export function ClaimPage() {
                   </div>
                 ) : null}
               </>
+            ) : null}
+            {canOpenEarnings ? (
+              <div className="mt-4 border-t border-line pt-3">
+                <p className="text-fg-muted mb-2 text-sm">{t('claims.readiness.billingHint')}</p>
+                <Link
+                  to="/billing"
+                  search={{ claimId: claim.id }}
+                  className="text-primary text-sm underline-offset-4 hover:underline"
+                >
+                  {t('claims.readiness.openBilling')}
+                </Link>
+              </div>
             ) : null}
           </Card>
         ) : null}
@@ -490,17 +856,19 @@ export function ClaimPage() {
 
       <Dialog
         open={cancelling}
-        onOpenChange={setCancelling}
+        onOpenChange={(open) => {
+          if (!open) closeCancel();
+        }}
         title={t('claims.reasonDialog.cancel')}
         actions={
           <>
-            <Button variant="secondary" onClick={() => setCancelling(false)}>
+            <Button variant="secondary" onClick={closeCancel}>
               {t('common.cancel')}
             </Button>
             <Button
               variant="danger"
               loading={commands.cancel.isPending}
-              disabled={!REASON_CODE.test(reasonCode)}
+              disabled={!cancelling || busy || !REASON_CODE.test(reasonCode)}
               onClick={() => void cancel()}
             >
               {t('claims.commands.cancel')}

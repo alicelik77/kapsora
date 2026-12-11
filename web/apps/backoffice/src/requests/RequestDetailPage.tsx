@@ -12,6 +12,7 @@ import {
   Breadcrumb,
   Button,
   Card,
+  CodeLabel,
   Dialog,
   FormField,
   HelpHint,
@@ -19,6 +20,7 @@ import {
   PageHeader,
   ProblemAlert,
   Select,
+  ServiceLabel,
   Spinner,
   TBody,
   TD,
@@ -43,6 +45,8 @@ import {
   useRequestRules,
   useRequestVersions,
 } from './queries';
+import { RequestAuthorization } from './RequestAuthorization';
+import { requestReviewCopy } from './reviewCopy';
 import { allowedCommands, isReturned, requestTone } from './status';
 
 type Command = 'submit' | 'return' | 'reject' | 'approve' | 'partiallyApprove' | 'cancel';
@@ -59,14 +63,24 @@ function money(amount: string | null | undefined, currency: string | null | unde
   return formatMoney(amount, currency ?? 'TRY');
 }
 
-function ServiceCell({ definitionId }: { definitionId: string }) {
-  const name = useServiceName(definitionId);
+/**
+ * The service by its catalogue name, with its code beside it. The line carries both when the
+ * server could read the definition; only a line without them falls back to a catalogue read
+ * under `catalog.read`, and a role without that grant is told the name is not on this view
+ * rather than shown an id it cannot use.
+ */
+function ServiceCell({ item }: { item: ServiceRequestItem }) {
+  const { t } = useTranslation();
+  const lookedUp = useServiceName(item.serviceName ? null : item.serviceDefinitionId);
+  const name = item.serviceName ?? lookedUp;
+  if (name || item.serviceCode) {
+    return <ServiceLabel name={name} code={item.serviceCode} pending={name === undefined} />;
+  }
+  if (name === undefined) return <>…</>;
   return (
-    <>
-      {name === undefined
-        ? '…'
-        : (name ?? <code className="font-mono text-xs">{definitionId}</code>)}
-    </>
+    <span className="text-fg-muted" data-testid="service-name-unavailable">
+      {t('requests.items.serviceNameUnavailable')}
+    </span>
   );
 }
 
@@ -97,7 +111,7 @@ function ItemsTable({ items }: { items: ServiceRequestItem[] }) {
           <TR key={item.id}>
             <TD className="font-mono text-xs tabular-nums">{item.lineNo}</TD>
             <TD>
-              <ServiceCell definitionId={item.serviceDefinitionId} />
+              <ServiceCell item={item} />
             </TD>
             <TD>{t(`units.${item.unitType}`)}</TD>
             <TD className="text-right font-mono text-xs tabular-nums">
@@ -127,7 +141,9 @@ function ItemsTable({ items }: { items: ServiceRequestItem[] }) {
                     {t(`requests.itemStatus.${item.status}`)}
                   </Badge>
                   {item.decisionReasonCode ? (
-                    <p className="mt-1 font-mono text-xs">{item.decisionReasonCode}</p>
+                    <p className="text-fg-muted mt-1 text-xs">
+                      <CodeLabel vocabulary="decisionReasons" code={item.decisionReasonCode} />
+                    </p>
                   ) : null}
                 </TD>
               </>
@@ -520,82 +536,119 @@ function PartialApprovalDialog({
   );
 }
 
+/**
+ * Which halves of "what the system said" a role reads on this request. The coverage check the
+ * request carries is readable by anyone who may read the request — the server answers the
+ * evaluation attached to a readable request under service_request.read — while a checker
+ * (eligibility.check) also sees that a request carries none. The rule trace stays behind
+ * rule.read. A half the role cannot read is absent, not "unreachable".
+ */
+function systemSaidHalves(
+  request: ServiceRequest,
+  grants: { canReadEligibility: boolean; canReadRequest: boolean; canReadRules: boolean },
+): { eligibility: boolean; rules: boolean } {
+  return {
+    eligibility:
+      grants.canReadEligibility ||
+      (grants.canReadRequest && Boolean(request.eligibilityEvaluationId)),
+    rules: grants.canReadRules,
+  };
+}
+
 /** What the system said: the evaluation the submit was decided against, in its own words. */
-function SystemSaid({ request }: { request: ServiceRequest }) {
+function SystemSaid({
+  request,
+  canReadEligibility,
+  canReadRules,
+}: {
+  request: ServiceRequest;
+  canReadEligibility: boolean;
+  canReadRules: boolean;
+}) {
   const { t } = useTranslation();
-  const eligibility = useRequestEligibility(request.eligibilityEvaluationId);
-  const rules = useRequestRules(request.ruleEvaluationId);
+  // A half the role cannot read is never asked for. A refusal or a 404 on the evaluation is
+  // the quiet "unavailable" sentence below, never an error box with a trace id.
+  const eligibility = useRequestEligibility(
+    canReadEligibility ? request.eligibilityEvaluationId : null,
+  );
+  const rules = useRequestRules(canReadRules ? request.ruleEvaluationId : null);
   const fired = (rules.data?.results ?? []).filter((r) => r.matched);
 
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      <div>
-        {/* The mark sits beside the heading, not inside it: it is not part of the name. */}
-        <div className="flex items-baseline gap-1.5">
-          <h3 className="text-sm font-medium">{t('requests.eligibility.title')}</h3>
-          <HelpHint term="uygunluk" />
+    <div
+      className={canReadEligibility && canReadRules ? 'grid gap-4 md:grid-cols-2' : 'grid gap-4'}
+    >
+      {canReadEligibility ? (
+        <div>
+          {/* The mark sits beside the heading, not inside it: it is not part of the name. */}
+          <div className="flex items-baseline gap-1.5">
+            <h3 className="text-sm font-medium">{t('requests.eligibility.title')}</h3>
+            <HelpHint term="uygunluk" />
+          </div>
+          {!request.eligibilityEvaluationId ? (
+            <p className="text-fg-muted mt-1 text-sm">{t('requests.eligibility.none')}</p>
+          ) : eligibility.isPending ? (
+            <Spinner />
+          ) : eligibility.error || !eligibility.data ? (
+            <p className="text-fg-muted mt-1 text-sm">{t('requests.eligibility.unavailable')}</p>
+          ) : (
+            <div className="mt-1 grid gap-2 text-sm">
+              <Badge tone={eligibility.data.result.eligible ? 'success' : 'danger'}>
+                {t(
+                  `eligibility.outcomes.${eligibility.data.result.eligible ? 'ELIGIBLE' : 'INELIGIBLE'}`,
+                )}
+              </Badge>
+              <ul className="grid gap-1">
+                {eligibility.data.result.explanations.map((e, i) => (
+                  <li
+                    key={i}
+                    className={
+                      e.severity === 'ERROR'
+                        ? 'text-danger'
+                        : e.severity === 'WARNING'
+                          ? 'text-warning'
+                          : undefined
+                    }
+                  >
+                    <code className="mr-2 font-mono text-xs">{e.code}</code>
+                    {e.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
-        {!request.eligibilityEvaluationId ? (
-          <p className="text-fg-muted mt-1 text-sm">{t('requests.eligibility.none')}</p>
-        ) : eligibility.isPending ? (
-          <Spinner />
-        ) : eligibility.error || !eligibility.data ? (
-          <p className="text-fg-muted mt-1 text-sm">{t('requests.eligibility.unavailable')}</p>
-        ) : (
-          <div className="mt-1 grid gap-2 text-sm">
-            <Badge tone={eligibility.data.result.eligible ? 'success' : 'danger'}>
-              {t(
-                `eligibility.outcomes.${eligibility.data.result.eligible ? 'ELIGIBLE' : 'INELIGIBLE'}`,
-              )}
-            </Badge>
-            <ul className="grid gap-1">
-              {eligibility.data.result.explanations.map((e, i) => (
-                <li
-                  key={i}
-                  className={
-                    e.severity === 'ERROR'
-                      ? 'text-danger'
-                      : e.severity === 'WARNING'
-                        ? 'text-warning'
-                        : undefined
-                  }
-                >
-                  <code className="mr-2 font-mono text-xs">{e.code}</code>
-                  {e.message}
+      ) : null}
+      {canReadRules ? (
+        <div>
+          {/* The mark sits beside the heading, not inside it: it is not part of the name. */}
+          <div className="flex items-baseline gap-1.5">
+            <h3 className="text-sm font-medium">{t('requests.rules.title')}</h3>
+            <HelpHint term="kural" />
+          </div>
+          {!request.ruleEvaluationId ? (
+            <p className="text-fg-muted mt-1 text-sm">{t('requests.rules.none')}</p>
+          ) : rules.isPending ? (
+            <Spinner />
+          ) : rules.error || !rules.data ? (
+            <p className="text-fg-muted mt-1 text-sm">{t('requests.rules.unavailable')}</p>
+          ) : fired.length === 0 ? (
+            <p className="text-fg-muted mt-1 text-sm">{t('requests.rules.none')}</p>
+          ) : (
+            <ul className="mt-1 grid gap-1 text-sm">
+              {fired.map((r) => (
+                <li key={r.sequence}>
+                  <code className="mr-2 font-mono text-xs">{r.ruleCode}</code>
+                  <span className="text-fg-muted">{r.explanationCode}</span>
+                  {r.actionType ? (
+                    <span className="ml-2 font-mono text-xs">{r.actionType}</span>
+                  ) : null}
                 </li>
               ))}
             </ul>
-          </div>
-        )}
-      </div>
-      <div>
-        {/* The mark sits beside the heading, not inside it: it is not part of the name. */}
-        <div className="flex items-baseline gap-1.5">
-          <h3 className="text-sm font-medium">{t('requests.rules.title')}</h3>
-          <HelpHint term="kural" />
+          )}
         </div>
-        {!request.ruleEvaluationId ? (
-          <p className="text-fg-muted mt-1 text-sm">{t('requests.rules.none')}</p>
-        ) : rules.isPending ? (
-          <Spinner />
-        ) : rules.error || !rules.data ? (
-          <p className="text-fg-muted mt-1 text-sm">{t('requests.rules.unavailable')}</p>
-        ) : fired.length === 0 ? (
-          <p className="text-fg-muted mt-1 text-sm">{t('requests.rules.none')}</p>
-        ) : (
-          <ul className="mt-1 grid gap-1 text-sm">
-            {fired.map((r) => (
-              <li key={r.sequence}>
-                <code className="mr-2 font-mono text-xs">{r.ruleCode}</code>
-                <span className="text-fg-muted">{r.explanationCode}</span>
-                {r.actionType ? (
-                  <span className="ml-2 font-mono text-xs">{r.actionType}</span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      ) : null}
     </div>
   );
 }
@@ -642,7 +695,8 @@ function VersionsList({ versions }: { versions: ServiceRequestVersionSummary[] }
  * disabled. Return and reject look different because they ask for different things.
  */
 export function RequestDetailPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const copy = requestReviewCopy(i18n.resolvedLanguage ?? i18n.language);
   const toast = useToast();
   const { requestId } = useParams({ from: '/app/requests/$requestId' });
   const query = useRequest(requestId);
@@ -652,6 +706,9 @@ export function RequestDetailPage() {
   const canSubmit = usePermission('service_request.submit');
   const canReview = usePermission('service_request.review');
   const canCancel = usePermission('service_request.cancel');
+  const canCheckEligibility = usePermission('eligibility.check');
+  const canReadRequest = usePermission('service_request.read');
+  const canReadRules = usePermission('rule.read');
   const self = useSelfPersonId();
   const [dialog, setDialog] = useState<Command | null>(null);
 
@@ -681,6 +738,13 @@ export function RequestDetailPage() {
   // The names come with the row (WP-I5-05 section 2.6) rather than from two more reads.
   const personName = request.personDisplayName;
   const providerName = request.providerDisplayName;
+  const said = systemSaidHalves(request, {
+    canReadEligibility: canCheckEligibility,
+    canReadRequest,
+    canReadRules,
+  });
+  // With neither half readable the section is absent rather than empty.
+  const showSystemSaid = said.eligibility || said.rules;
   const allowed = allowedCommands(request.status);
   const returned = isReturned(request);
   const decided =
@@ -826,120 +890,228 @@ export function RequestDetailPage() {
         </section>
       ) : null}
 
-      {ownPending ? <OwnFileNotice className="mb-4" /> : null}
-      {anyCommand ? (
-        <div className="mb-4 flex flex-wrap gap-2" data-testid="request-commands">
-          {offer.submit ? (
-            <Button onClick={() => setDialog('submit')}>{t('requests.commands.submit')}</Button>
-          ) : null}
-          {offer.approve ? (
-            <Button onClick={() => setDialog('approve')}>{t('requests.commands.approve')}</Button>
-          ) : null}
-          {offer.partiallyApprove ? (
-            <Button variant="secondary" onClick={() => setDialog('partiallyApprove')}>
-              {t('requests.commands.partiallyApprove')}
-            </Button>
-          ) : null}
-          {offer.return ? (
-            <Button variant="secondary" onClick={() => setDialog('return')}>
-              {t('requests.commands.return')}
-            </Button>
-          ) : null}
-          {offer.reject ? (
-            <Button variant="danger" onClick={() => setDialog('reject')}>
-              {t('requests.commands.reject')}
-            </Button>
-          ) : null}
-          {offer.cancel ? (
-            <Button variant="ghost" onClick={() => setDialog('cancel')}>
-              {t('requests.commands.cancel')}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div className="grid gap-4">
-        <Card>
-          <h2 className="text-base font-semibold">{t('requests.sections.asked')}</h2>
-          <dl className="mt-3 grid grid-cols-[max-content_minmax(0,1fr)] [&>dd]:min-w-0 [&>dd]:break-words gap-x-6 gap-y-1 text-sm">
-            <dt className="text-fg-muted">{t('requests.columns.type')}</dt>
-            <dd>{t(`requests.type.${request.requestType}`)}</dd>
-            <dt className="text-fg-muted">{t('requests.columns.channel')}</dt>
-            <dd>{t(`requests.channel.${request.channel}`)}</dd>
-            <dt className="text-fg-muted">{t('requests.columns.serviceDate')}</dt>
-            <dd>{formatDate(request.serviceDate)}</dd>
-            {request.submittedAt ? (
-              <>
-                <dt className="text-fg-muted">{t('requests.columns.submittedAt')}</dt>
-                <dd>{formatDateTime(request.submittedAt)}</dd>
-              </>
-            ) : null}
-          </dl>
-          <div className="mt-4">
-            {allowed.edit && canCreate ? (
-              <>
-                <ProblemAlert
-                  problem={commands.items.error ? problemOf(commands.items.error) : null}
-                  className="mb-3"
-                />
-                <ItemsEditor
-                  key={request.rowVersion}
-                  items={request.items}
-                  saving={commands.items.isPending}
-                  onSave={(body) => void commands.items.mutateAsync({ etag, body })}
-                />
-              </>
-            ) : (
-              <ItemsTable items={request.items} />
-            )}
-          </div>
-        </Card>
-
-        <Card>
-          <h2 className="mb-3 text-base font-semibold">{t('requests.sections.said')}</h2>
-          <SystemSaid request={request} />
-        </Card>
-
-        <Card>
-          <h2 className="mb-3 text-base font-semibold">{t('requests.sections.decided')}</h2>
-          {versions.isPending ? (
-            <Spinner />
-          ) : (versions.data ?? []).length === 0 ? (
-            <p className="text-fg-muted text-sm">{t('common.none')}</p>
+      <nav
+        className="bg-surface-raised border-line mb-4 rounded-lg border p-4 text-sm"
+        aria-label={copy.nextStep}
+        data-testid="request-next-step"
+      >
+        <h2 className="font-semibold">{copy.nextStep}</h2>
+        <p className="text-fg-muted mt-1">
+          {allowed.edit
+            ? copy.editDraft
+            : request.status === 'PENDING_REVIEW'
+              ? copy.reviewPending
+              : request.status === 'PENDING_DOCUMENT'
+                ? copy.documentPending
+                : copy.outcome}
+        </p>
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
+          {allowed.edit ||
+          request.status === 'PENDING_REVIEW' ||
+          request.status === 'PENDING_DOCUMENT' ? (
+            <>
+              <a className="text-primary font-medium hover:underline" href="#request-items-section">
+                {copy.items}
+              </a>
+              {request.status === 'PENDING_REVIEW' && showSystemSaid ? (
+                <a
+                  className="text-primary font-medium hover:underline"
+                  href="#request-system-section"
+                >
+                  {copy.system}
+                </a>
+              ) : null}
+              <a
+                className="text-primary font-medium hover:underline"
+                href="#request-documents-section"
+              >
+                {copy.documentsSection}
+              </a>
+              {anyCommand || ownPending ? (
+                <a
+                  className="text-primary font-medium hover:underline"
+                  href="#request-review-section"
+                >
+                  {copy.decision}
+                </a>
+              ) : null}
+            </>
           ) : (
-            <VersionsList versions={versions.data ?? []} />
+            <a className="text-primary font-medium hover:underline" href="#request-outcome-section">
+              {copy.outcomeSection}
+            </a>
           )}
-          <div className="border-line mt-4 border-t pt-3 text-sm" data-testid="request-decision">
-            <h3 className="font-medium">{t('requests.decision.title')}</h3>
-            <p className="mt-1">{t(`requests.decision.${decided ? request.status : 'none'}`)}</p>
-            {request.rejectReasonCode ? (
-              <p className="mt-1">
-                <code className="font-mono text-xs">{request.rejectReasonCode}</code>
-              </p>
-            ) : null}
-            {request.reviewComment ? <p className="mt-1">{request.reviewComment}</p> : null}
-            {request.closedAt ? (
-              <p className="text-fg-muted mt-1">
-                {t('requests.decision.closedAt')}: {formatDateTime(request.closedAt)}
-              </p>
-            ) : null}
-          </div>
-        </Card>
+        </div>
+      </nav>
 
-        <Card>
-          <h2 className="mb-1 text-base font-semibold">{t('requests.sections.missing')}</h2>
-          {request.requiredDocumentTypes === null || request.requiredDocumentTypes === undefined ? (
-            <p className="text-fg-muted mb-3 text-sm">{t('requests.eligibility.none')}</p>
-          ) : request.requiredDocumentTypes.length === 0 ? (
-            <p className="text-fg-muted mb-3 text-sm">{t('requests.requiredDocuments.none')}</p>
-          ) : null}
-          <DocumentsPanel
-            aggregateType="SERVICE_REQUEST"
-            aggregateId={request.id}
-            requiredTypes={request.requiredDocumentTypes}
-            readOnly={closed}
-          />
-        </Card>
+      <div className="grid min-w-0 gap-4">
+        <section
+          id="request-items-section"
+          data-testid="request-items-section"
+          className="min-w-0 scroll-mt-24"
+        >
+          <Card>
+            <h2 className="text-base font-semibold">{t('requests.sections.asked')}</h2>
+            <dl className="mt-3 grid grid-cols-[max-content_minmax(0,1fr)] [&>dd]:min-w-0 [&>dd]:break-words gap-x-6 gap-y-1 text-sm">
+              <dt className="text-fg-muted">{t('requests.columns.type')}</dt>
+              <dd>{t(`requests.type.${request.requestType}`)}</dd>
+              <dt className="text-fg-muted">{t('requests.columns.channel')}</dt>
+              <dd>{t(`requests.channel.${request.channel}`)}</dd>
+              <dt className="text-fg-muted">{t('requests.columns.serviceDate')}</dt>
+              <dd>{formatDate(request.serviceDate)}</dd>
+              {request.submittedAt ? (
+                <>
+                  <dt className="text-fg-muted">{t('requests.columns.submittedAt')}</dt>
+                  <dd>{formatDateTime(request.submittedAt)}</dd>
+                </>
+              ) : null}
+            </dl>
+            <div className="mt-4">
+              {allowed.edit && canCreate ? (
+                <>
+                  <ProblemAlert
+                    problem={commands.items.error ? problemOf(commands.items.error) : null}
+                    className="mb-3"
+                  />
+                  <ItemsEditor
+                    key={request.rowVersion}
+                    items={request.items}
+                    saving={commands.items.isPending}
+                    onSave={(body) => void commands.items.mutateAsync({ etag, body })}
+                  />
+                </>
+              ) : (
+                <ItemsTable items={request.items} />
+              )}
+            </div>
+          </Card>
+        </section>
+
+        {showSystemSaid ? (
+          <section
+            id="request-system-section"
+            data-testid="request-system-section"
+            className="min-w-0 scroll-mt-24"
+          >
+            <Card>
+              <h2 className="mb-3 text-base font-semibold">{t('requests.sections.said')}</h2>
+              <SystemSaid
+                request={request}
+                canReadEligibility={said.eligibility}
+                canReadRules={said.rules}
+              />
+            </Card>
+          </section>
+        ) : null}
+
+        <section
+          id="request-documents-section"
+          data-testid="request-documents-section"
+          className="min-w-0 scroll-mt-24"
+        >
+          <Card>
+            <h2 className="mb-1 text-base font-semibold">{t('requests.sections.missing')}</h2>
+            {request.requiredDocumentTypes === null ||
+            request.requiredDocumentTypes === undefined ? (
+              <p className="text-fg-muted mb-3 text-sm">{t('requests.eligibility.none')}</p>
+            ) : request.requiredDocumentTypes.length === 0 ? (
+              <p className="text-fg-muted mb-3 text-sm">{t('requests.requiredDocuments.none')}</p>
+            ) : null}
+            <DocumentsPanel
+              aggregateType="SERVICE_REQUEST"
+              aggregateId={request.id}
+              requiredTypes={request.requiredDocumentTypes}
+              additionalTypes={['SIGNED_PROVISION']}
+              uploadOwnerOrganizationId={request.providerOrganizationId ?? undefined}
+              readOnly={closed}
+            />
+          </Card>
+        </section>
+
+        <section
+          id="request-review-section"
+          data-testid="request-review-section"
+          className="min-w-0 scroll-mt-24"
+        >
+          <Card>
+            <h2 className="mb-3 text-base font-semibold">
+              {decided ? copy.outcomeSection : copy.decision}
+            </h2>
+            {ownPending ? <OwnFileNotice className="mb-4" /> : null}
+            {anyCommand ? (
+              <div className="mb-4 flex flex-wrap gap-2" data-testid="request-commands">
+                {offer.submit ? (
+                  <Button onClick={() => setDialog('submit')}>
+                    {t('requests.commands.submit')}
+                  </Button>
+                ) : null}
+                {offer.approve ? (
+                  <Button onClick={() => setDialog('approve')}>
+                    {t('requests.commands.approve')}
+                  </Button>
+                ) : null}
+                {offer.partiallyApprove ? (
+                  <Button variant="secondary" onClick={() => setDialog('partiallyApprove')}>
+                    {t('requests.commands.partiallyApprove')}
+                  </Button>
+                ) : null}
+                {offer.return ? (
+                  <Button variant="secondary" onClick={() => setDialog('return')}>
+                    {t('requests.commands.return')}
+                  </Button>
+                ) : null}
+                {offer.reject ? (
+                  <Button variant="danger" onClick={() => setDialog('reject')}>
+                    {t('requests.commands.reject')}
+                  </Button>
+                ) : null}
+                {offer.cancel ? (
+                  <Button variant="ghost" onClick={() => setDialog('cancel')}>
+                    {t('requests.commands.cancel')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+            <div
+              id="request-outcome-section"
+              data-testid="request-outcome-section"
+              className="scroll-mt-24 text-sm"
+            >
+              <div data-testid="request-decision">
+                <h3 className="font-medium">{t('requests.decision.title')}</h3>
+                <p className="mt-1">
+                  {t(`requests.decision.${decided ? request.status : 'none'}`)}
+                </p>
+                {request.rejectReasonCode ? (
+                  <p className="mt-1">
+                    <code className="font-mono text-xs">{request.rejectReasonCode}</code>
+                  </p>
+                ) : null}
+                {request.reviewComment ? <p className="mt-1">{request.reviewComment}</p> : null}
+                {request.closedAt ? (
+                  <p className="text-fg-muted mt-1">
+                    {t('requests.decision.closedAt')}: {formatDateTime(request.closedAt)}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+            <details open className="border-line mt-4 border-t pt-3 text-sm">
+              <summary className="cursor-pointer font-medium">{copy.history}</summary>
+              <div className="mt-3">
+                {versions.isPending ? (
+                  <Spinner />
+                ) : (versions.data ?? []).length === 0 ? (
+                  <p className="text-fg-muted">{t('common.none')}</p>
+                ) : (
+                  <VersionsList versions={versions.data ?? []} />
+                )}
+              </div>
+            </details>
+          </Card>
+        </section>
+        {decided && request.status !== 'REJECTED' && request.status !== 'ELIGIBILITY_FAILED' ? (
+          <RequestAuthorization key={request.id} request={request} />
+        ) : null}
       </div>
 
       {dialog === 'submit' || dialog === 'approve' ? (

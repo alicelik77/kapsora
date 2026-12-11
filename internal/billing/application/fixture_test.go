@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	auditpg "github.com/celikbros/kapsora/internal/audit/postgres"
 	"github.com/celikbros/kapsora/internal/benefit/ledger"
@@ -25,7 +26,11 @@ import (
 	billingpg "github.com/celikbros/kapsora/internal/billing/infrastructure/postgres"
 	claimapp "github.com/celikbros/kapsora/internal/claim/application"
 	claimpg "github.com/celikbros/kapsora/internal/claim/infrastructure/postgres"
+	documentapp "github.com/celikbros/kapsora/internal/document/application"
+	documentpg "github.com/celikbros/kapsora/internal/document/infrastructure/postgres"
 	healthapp "github.com/celikbros/kapsora/internal/health/application"
+	policyapp "github.com/celikbros/kapsora/internal/healthfinancepolicy/application"
+	policypg "github.com/celikbros/kapsora/internal/healthfinancepolicy/infrastructure/postgres"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/crypto/localkey"
 	"github.com/celikbros/kapsora/internal/platform/dbtest"
@@ -69,7 +74,32 @@ type fixture struct {
 	document   uuid.UUID
 }
 
-func newFixture(t *testing.T) *fixture { //nolint:funlen // one linear fixture reads better whole
+func newFixture(t *testing.T) *fixture { return newFixtureWithPolicy(t, nil) }
+
+func fixturePolicyResolver(shadow policyapp.InvoiceObserver) policyapp.InvoicePolicyResolver {
+	if shadow != nil {
+		return nil // Explicit observer fixtures preserve focused 3d compatibility tests.
+	}
+	return policypg.InvoicePolicyResolver{}
+}
+
+func newFixtureWithPolicy(t *testing.T, shadow policyapp.InvoiceObserver) *fixture { //nolint:funlen // one linear fixture reads better whole
+	return newFixtureWithObservers(t, shadow, policypg.BatchObserver{})
+}
+
+func newFixtureWithObservers(t *testing.T, shadow policyapp.InvoiceObserver, batchObserver policyapp.BatchObserver) *fixture { //nolint:funlen // one linear fixture reads better whole
+	return newFixtureWithFinance(t, shadow, batchObserver, policypg.FinancePolicyResolver{}, policypg.FinanceObserver{})
+}
+
+func newFixtureWithFinance(t *testing.T, shadow policyapp.InvoiceObserver, batchObserver policyapp.BatchObserver, financeResolver policyapp.FinancePolicyResolver, financeObserver policyapp.FinanceObserver) *fixture { //nolint:funlen // one linear fixture reads better whole
+	return newFixtureWithFinanceAndCounts(t, shadow, batchObserver, financeResolver, financeObserver, policypg.BatchCountPolicyResolver{})
+}
+
+func newFixtureWithFinanceAndCounts(t *testing.T, shadow policyapp.InvoiceObserver, batchObserver policyapp.BatchObserver, financeResolver policyapp.FinancePolicyResolver, financeObserver policyapp.FinanceObserver, countResolver policyapp.BatchCountPolicyResolver) *fixture { //nolint:funlen // one linear fixture reads better whole
+	return newFixtureWithFinanceAndCountsAndRefresh(t, shadow, batchObserver, financeResolver, financeObserver, countResolver, nil)
+}
+
+func newFixtureWithFinanceAndCountsAndRefresh(t *testing.T, shadow policyapp.InvoiceObserver, batchObserver policyapp.BatchObserver, financeResolver policyapp.FinancePolicyResolver, financeObserver policyapp.FinanceObserver, countResolver policyapp.BatchCountPolicyResolver, refresh func(context.Context, pgx.Tx, identity.RequestContext) (identity.RequestContext, error)) *fixture { //nolint:funlen // one linear fixture reads better whole
 	t.Helper()
 	h := dbtest.New(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -93,17 +123,28 @@ func newFixture(t *testing.T) *fixture { //nolint:funlen // one linear fixture r
 	if err != nil {
 		t.Fatalf("cipher: %v", err)
 	}
+	batchEligibility := policypg.NewPublicationRepository(h.App, nil)
 	invoices, err := application.New(application.Deps{
 		Pool: h.App, Repo: billingpg.New(), Batches: billingpg.NewBatchRepository(),
-		Settlements: billingpg.NewSettlementRepository(),
-		Claims:      billinggw.NewClaims(claims), WorkItems: billingpg.NewWorkItems(logger),
+		RefreshContextTx: refresh,
+		DocumentSource:   documentapp.NewInvoiceSourceAuthority(documentpg.New()),
+		Settlements:      billingpg.NewSettlementRepository(),
+		Claims:           billinggw.NewClaims(claims), WorkItems: billingpg.NewWorkItems(logger),
 		// The real ledger, for the same reason: a reimbursement that consumed a fake wallet
 		// would prove nothing about conservation.
 		Entitlements: billinggw.NewEntitlements(
 			ledger.NewLedger(func() time.Time { return fixtureNow })),
-		Payments: application.RecordingPaymentOrders{},
-		Cipher:   keys,
-		Audit:    auditpg.New(), Cursors: cursors, Logger: logger,
+		Payments:                 application.RecordingPaymentOrders{},
+		Cipher:                   keys,
+		PolicyShadow:             shadow,
+		PolicyResolver:           fixturePolicyResolver(shadow),
+		BatchPolicyObserver:      batchObserver,
+		BatchCountPolicyResolver: countResolver,
+		BatchEligibilityResolver: batchEligibility,
+		BatchEligibilityRecorder: batchEligibility,
+		FinancePolicyResolver:    financeResolver,
+		FinanceObserver:          financeObserver,
+		Audit:                    auditpg.New(), Cursors: cursors, Logger: logger,
 		Now: func() time.Time { return fixtureNow },
 	})
 	if err != nil {
@@ -267,10 +308,19 @@ func (f *fixture) setSetting(key, jsonValue string) {
 // own organization, exactly as PROVIDER_BILLING is issued in roles.go.
 func (f *fixture) providerRC() identity.RequestContext {
 	return identity.RequestContext{
-		TenantID: f.tenant, MembershipID: uuid.New(),
+		TenantID: f.tenant, MembershipID: uuid.New(), App: identity.AppProvider,
 		Principal: identity.Principal{ActorID: f.actor},
 		Permissions: map[string]struct{}{
 			application.PermissionRead: {}, application.PermissionManage: {},
+			documentapp.PermissionLink: {},
+		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead: {{Type: application.ScopeOrganization,
+				ID: uuid.NullUUID{UUID: f.provider, Valid: true}}},
+			application.PermissionManage: {{Type: application.ScopeOrganization,
+				ID: uuid.NullUUID{UUID: f.provider, Valid: true}}},
+			documentapp.PermissionLink: {{Type: application.ScopeOrganization,
+				ID: uuid.NullUUID{UUID: f.provider, Valid: true}}},
 		},
 		Scopes: []identity.Scope{{
 			Type: application.ScopeOrganization,
@@ -283,10 +333,16 @@ func (f *fixture) providerRC() identity.RequestContext {
 // which is what FINANCIAL_REVIEWER holds in roles.go.
 func (f *fixture) financialRC() identity.RequestContext {
 	return identity.RequestContext{
-		TenantID: f.tenant, MembershipID: uuid.New(),
+		TenantID: f.tenant, MembershipID: uuid.New(), App: identity.AppBackoffice,
 		Principal: identity.Principal{ActorID: f.actor},
 		Permissions: map[string]struct{}{
 			application.PermissionRead: {}, application.PermissionManage: {},
+			documentapp.PermissionLink: {},
+		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:   {{Type: "TENANT"}},
+			application.PermissionManage: {{Type: "TENANT"}},
+			documentapp.PermissionLink:   {{Type: "TENANT"}},
 		},
 	}
 }
@@ -295,9 +351,12 @@ func (f *fixture) financialRC() identity.RequestContext {
 // WP-I7-02 §2.3, and the absence of health.clinical.read is the whole of it.
 func (f *fixture) sponsorHRRC() identity.RequestContext {
 	return identity.RequestContext{
-		TenantID: f.tenant, MembershipID: uuid.New(),
+		TenantID: f.tenant, MembershipID: uuid.New(), App: identity.AppBackoffice,
 		Principal:   identity.Principal{ActorID: f.actor},
 		Permissions: map[string]struct{}{application.PermissionRead: {}},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead: {{Type: "TENANT"}},
+		},
 	}
 }
 
@@ -306,13 +365,21 @@ func (f *fixture) sponsorHRRC() identity.RequestContext {
 // somebody, rather than merely absent for everyone.
 func (f *fixture) clinicalRC() identity.RequestContext {
 	return identity.RequestContext{
-		TenantID: f.tenant, MembershipID: uuid.New(),
+		TenantID: f.tenant, MembershipID: uuid.New(), App: identity.AppBackoffice,
 		Principal: identity.Principal{ActorID: f.actor},
 		Permissions: map[string]struct{}{
 			application.PermissionRead:        {},
 			healthapp.PermissionClinicalRead:  {},
 			healthapp.PermissionSensitiveRead: {},
 			application.PermissionManage:      {},
+			documentapp.PermissionLink:        {},
+		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:        {{Type: "TENANT"}},
+			application.PermissionManage:      {{Type: "TENANT"}},
+			documentapp.PermissionLink:        {{Type: "TENANT"}},
+			healthapp.PermissionClinicalRead:  {{Type: "TENANT"}},
+			healthapp.PermissionSensitiveRead: {{Type: "TENANT"}},
 		},
 	}
 }

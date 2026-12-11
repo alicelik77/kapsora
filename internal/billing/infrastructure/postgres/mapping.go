@@ -43,6 +43,7 @@ type invoiceRow struct {
 	CreatedAt              time.Time
 	RowVersion             int64
 	ProviderName           string
+	PayerName              *string
 }
 
 func createdInvoiceRow(r sqlcgen.CreateInvoiceRow) invoiceRow {
@@ -97,6 +98,7 @@ func listInvoicesRow(r sqlcgen.ListInvoicesRow) summaryRow {
 			SupersededByInvoiceID: r.SupersededByInvoiceID, SubmittedAt: r.SubmittedAt,
 			DocumentID: r.DocumentID, BatchID: r.BatchID, Notes: r.Notes,
 			CreatedAt: r.CreatedAt, RowVersion: r.RowVersion, ProviderName: r.ProviderName,
+			PayerName: r.PayerName,
 		},
 		AllocationTotal: r.AllocationTotal, AllocationCount: r.AllocationCount,
 	}
@@ -110,8 +112,9 @@ func chainRow(r sqlcgen.ListInvoiceChainRow) summaryRow {
 func invoiceOf(r invoiceRow) application.InvoiceRecord {
 	return application.InvoiceRecord{
 		ID: r.ID, ProviderOrganizationID: r.ProviderOrganizationID,
-		ProviderName: r.ProviderName, PayerOrganizationID: uuidPtr(r.PayerOrganizationID),
-		Source: r.Source, EDocumentID: uuidPtr(r.EdocumentID),
+		ProviderName: r.ProviderName, PayerName: r.PayerName,
+		PayerOrganizationID: uuidPtr(r.PayerOrganizationID),
+		Source:              r.Source, EDocumentID: uuidPtr(r.EdocumentID),
 		InvoiceNumber: r.InvoiceNumber, InvoiceDate: dateValue(r.InvoiceDate),
 		FiscalYear: int(r.FiscalYear), CurrencyCode: r.CurrencyCode,
 		LineExtensionAmount: r.LineExtensionAmount, TaxAmount: r.TaxAmount,

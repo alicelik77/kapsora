@@ -19,19 +19,31 @@ import (
 var eicar = []byte(`X5O!P%@AP[4\PZX54(P^)7CC)7}$` + `EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*`)
 
 // liveClamd returns a client against the clamd the local runbook starts natively
-// (ADR-021: no container), or skips.
+// (ADR-021: no container), or skips unless the caller requires live services.
 func liveClamd(t *testing.T) *antivirus.Clamd {
 	t.Helper()
-	addr := os.Getenv("KAPSORA_CLAMAV_ADDR")
-	if strings.TrimSpace(addr) == "" {
-		addr = "127.0.0.1:3310"
+	address := strings.TrimSpace(os.Getenv("KAPSORA_CLAMAV_ADDR"))
+	options := antivirus.ClamdOptions{Timeout: 30 * time.Second}
+	target := address
+	if address != "" {
+		options.Address = address
+	} else {
+		socket := os.Getenv("CLAMD_SOCKET")
+		if strings.TrimSpace(socket) == "" {
+			socket = "/run/clamav/clamd.ctl"
+		}
+		options.Socket = socket
+		target = socket
 	}
-	scanner, err := antivirus.NewClamd(antivirus.ClamdOptions{Address: addr, Timeout: 30 * time.Second})
+	scanner, err := antivirus.NewClamd(options)
 	if err != nil {
 		t.Fatalf("new clamd client: %v", err)
 	}
 	if err := scanner.Ping(t.Context()); err != nil {
-		t.Skipf("clamd on %s is not answering (scripts/native/up.*): %v", addr, err)
+		if os.Getenv("KAPSORA_TEST_REQUIRE_LIVE_DOCUMENT_SERVICES") == "1" {
+			t.Fatalf("required clamd on %s is not answering: %v", target, err)
+		}
+		t.Skipf("clamd on %s is not answering: %v", target, err)
 	}
 	return scanner
 }

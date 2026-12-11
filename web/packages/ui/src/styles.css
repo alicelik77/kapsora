@@ -7,16 +7,29 @@
 
 @layer components {
   .k-table {
-    @apply w-full border-collapse text-sm;
+    @apply w-full border-separate border-spacing-0 text-sm;
+    font-variant-numeric: tabular-nums;
   }
   .k-table th {
-    @apply bg-surface-sunken text-fg-muted border-line border-b px-3 py-2 text-left text-xs font-semibold tracking-wide uppercase;
+    @apply bg-surface-sunken/65 text-fg-muted border-line border-b px-4 py-3 text-left text-xs leading-4 font-semibold tracking-[0.08em] whitespace-nowrap uppercase;
   }
   .k-table td {
-    @apply border-line border-b px-3 py-2 align-middle;
+    @apply border-line border-b px-4 py-3 align-middle leading-5;
+  }
+  /* A right-aligned monospace cell is a figure: an amount with its currency code, or a
+     quantity with its unit. It is one value and never breaks across lines; a narrow table
+     scrolls inside its own container instead. */
+  .k-table td.font-mono.text-right {
+    @apply whitespace-nowrap;
+  }
+  .k-table tbody tr:last-child td {
+    @apply border-b-0;
   }
   .k-table tbody tr:hover {
-    @apply bg-primary-soft/40;
+    @apply bg-primary-soft/45;
+  }
+  .k-table tbody tr[aria-selected='true'] {
+    @apply bg-primary-soft/65;
   }
   .k-table tbody tr[data-clickable='true'] {
     @apply cursor-pointer;

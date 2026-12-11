@@ -103,7 +103,9 @@ const (
 	// AdjustmentAmount replaces the covered amount with Value.
 	AdjustmentAmount AdjustmentKind = "ADJUST_PRICE_AMOUNT"
 	// AdjustmentPercent scales the covered amount to Value per cent of itself.
-	AdjustmentPercent AdjustmentKind = "ADJUST_PRICE_PERCENT"
+	AdjustmentPercent         AdjustmentKind = "ADJUST_PRICE_PERCENT"
+	AdjustmentContractAmount  AdjustmentKind = "ADJUST_CONTRACT_AMOUNT"
+	AdjustmentContractPercent AdjustmentKind = "ADJUST_CONTRACT_PERCENT"
 	// AdjustmentReview marks the line as needing a person to look at it.
 	AdjustmentReview AdjustmentKind = "REVIEW"
 )
@@ -113,6 +115,13 @@ type Adjustment struct {
 	RuleCode string
 	Kind     AdjustmentKind
 	Value    Money
+}
+
+// QuantityCover is a non-monetary entitlement (sessions, nights, counts, etc.).
+// Required is already multiplied by the plan mapping's unit factor. It is never money.
+type QuantityCover struct {
+	Required       domain.Quantity
+	AllowOverdraft bool
 }
 
 // Item is one requested line.
@@ -130,10 +139,23 @@ type Item struct {
 	NoPriceReason string
 	// Available is the entitlement balance this line may draw on.
 	Available Money
+	// QuantityCover changes Available's unit from money to entitlement quantity.
+	// Nil preserves the monetary cap; a quantity balance only gates service coverage.
+	QuantityCover *QuantityCover
 	// AccountKey identifies the entitlement account behind Available. Lines sharing a key
 	// share one balance: two services drawing on the same account cannot each be told the
 	// whole of it. An empty key means the line has a balance of its own.
 	AccountKey string
+	// Held is what the line's own authorization still holds for it on the account behind
+	// AccountKey, in Available's unit. Available leaves every reservation out, this one
+	// included, so a line priced against Available alone would be told the money or the
+	// sessions set aside for it were not there. The line's ceiling is Available plus Held.
+	// It is zero for every caller but a claim bound to an authorization.
+	Held Money
+	// HoldKey identifies the hold behind Held. Lines sharing a key share one hold, so it is
+	// counted once however many lines draw on it. Held counts only when both HoldKey and
+	// AccountKey are set.
+	HoldKey string
 	// Eligible is the eligibility answer for this line.
 	Eligible bool
 	// Adjustments are the rule actions that bear on this line.
@@ -145,6 +167,7 @@ type LineResult struct {
 	LineNo       int
 	Outcome      Outcome
 	Requested    Money
+	BaseContract Money
 	Contract     Money
 	Covered      Money
 	Payer        Money
@@ -172,6 +195,10 @@ func Calculate(items []Item, minorUnits int) Result {
 	// two lines against a 300 balance would each be quoted 300 of cover and the member
 	// would be told they owe nothing for 600 of services.
 	pools := make(map[string]Money, len(items))
+	// One pool per hold, beside the account's. A line draws on its own hold first and on the
+	// unreserved balance only for the rest, so a hold is counted once across the lines that
+	// share it, and what one service's hold has left is never offered to another service.
+	holds := make(map[string]Money, len(items))
 	for _, item := range items {
 		if item.AccountKey != "" {
 			if remaining, seen := pools[item.AccountKey]; seen {
@@ -180,9 +207,43 @@ func Calculate(items []Item, minorUnits int) Result {
 				pools[item.AccountKey] = item.Available
 			}
 		}
+		held, holdKey := domain.ZeroQuantity(), ""
+		if item.AccountKey != "" && item.HoldKey != "" {
+			holdKey = item.HoldKey
+			if remaining, seen := holds[holdKey]; seen {
+				held = remaining
+			} else {
+				if item.Held.IsPositive() {
+					held = item.Held
+				}
+				holds[holdKey] = held
+			}
+			item.Available = item.Available.Add(held)
+		}
+		quantityShort := item.QuantityCover != nil &&
+			!item.QuantityCover.AllowOverdraft && item.QuantityCover.Required.Cmp(item.Available) > 0
+		if quantityShort {
+			item.Eligible = false
+		}
 		line := calculateLine(item, minorUnits)
+		if quantityShort {
+			line.Explanations = append(line.Explanations,
+				Explanation{Code: ExplanationBalanceShort, Severity: SeverityWarning})
+		}
 		if item.AccountKey != "" {
-			left := pools[item.AccountKey].Sub(line.Payer)
+			draw := line.Payer
+			if item.QuantityCover != nil {
+				draw = domain.ZeroQuantity()
+				if item.Eligible && line.Outcome != OutcomeReviewRequired {
+					draw = item.QuantityCover.Required
+				}
+			}
+			if holdKey != "" {
+				fromHold := draw.Min(held)
+				holds[holdKey] = held.Sub(fromHold)
+				draw = draw.Sub(fromHold)
+			}
+			left := pools[item.AccountKey].Sub(draw)
 			if left.IsNegative() {
 				left = domain.ZeroQuantity()
 			}
@@ -219,6 +280,19 @@ func calculateLine(item Item, minorUnits int) LineResult {
 
 	contract, explanations := contractAmount(*item.Price, item.Quantity, item.Requested)
 	line.Explanations = append(line.Explanations, explanations...)
+	if contract.IsNegative() {
+		contract = domain.ZeroQuantity()
+	}
+	for _, adj := range item.Adjustments {
+		switch adj.Kind {
+		case AdjustmentContractAmount:
+			contract = adj.Value
+			line.Explanations = append(line.Explanations, Explanation{Code: ExplanationPriceAdjusted, Severity: SeverityInfo, Source: adj.RuleCode})
+		case AdjustmentContractPercent:
+			contract = contract.Percent(adj.Value)
+			line.Explanations = append(line.Explanations, Explanation{Code: ExplanationPriceAdjusted, Severity: SeverityInfo, Source: adj.RuleCode})
+		}
+	}
 	if contract.IsNegative() {
 		contract = domain.ZeroQuantity()
 	}
@@ -272,7 +346,10 @@ func calculateLine(item Item, minorUnits int) LineResult {
 			Explanation{Code: ExplanationNotEligible, Severity: SeverityWarning})
 	}
 
-	payer := covered.Min(item.Available)
+	payer := covered
+	if item.QuantityCover == nil {
+		payer = covered.Min(item.Available)
+	}
 	if payer.IsNegative() {
 		payer = domain.ZeroQuantity()
 	}

@@ -276,14 +276,14 @@ func CanCancel(status string) bool {
 	return status == StatusDraft || status == StatusReturned
 }
 
-// CanSupersede reports whether an invoice may be corrected by a new one. A returned invoice
-// is the ordinary case; a rejected one is the same situation with a harder word on it.
+// CanSupersede reports whether an invoice may be corrected by a new one. Only a returned
+// invoice is open to correction; rejection is a terminal payer decision.
 //
 // A SUBMITTED invoice is deliberately not correctable: it is in front of a reviewer, and the
 // answer to "I sent the wrong figures" while somebody is looking at them is to have it
 // returned, not to slide a second document underneath.
 func CanSupersede(status string) bool {
-	return status == StatusReturned || status == StatusRejected
+	return status == StatusReturned
 }
 
 // ClaimIsInvoiceable reports whether a claim in this status may be allocated. It is the same

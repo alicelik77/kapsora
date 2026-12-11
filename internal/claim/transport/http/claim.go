@@ -432,9 +432,35 @@ func newLines(rows []kapsorav1.NewClaimLine) []application.NewLineInput {
 			LineAmount: row.LineAmount, CurrencyCode: row.CurrencyCode,
 			DiagnosisID: row.DiagnosisId, MedicalReportID: row.MedicalReportId,
 			PractitionerID: row.PractitionerId, Description: row.Description,
+			DeviceItem: deviceFromWire(row.DeviceItem), Surgery: surgeryFromWire(row.Surgery),
 		})
 	}
 	return out
+}
+
+func deviceFromWire(in *kapsorav1.NewClaimDeviceItem) *application.DeviceItem {
+	if in == nil {
+		return nil
+	}
+	return &application.DeviceItem{Barcode: in.Barcode, CodeSystemCode: in.CodeSystemCode, CodeSystemVersion: in.CodeSystemVersion}
+}
+
+func surgeryFromWire(in *kapsorav1.NewClaimSurgery) *application.SurgeryItem {
+	if in == nil {
+		return nil
+	}
+	return &application.SurgeryItem{OperatorPractitionerID: in.OperatorPractitionerId,
+		AnesthetistPractitionerID:        in.AnesthetistPractitionerId,
+		OperatingRoomServiceDefinitionID: in.OperatingRoomServiceDefinitionId,
+		SpecialCircumstanceCodeSystemID:  in.SpecialCircumstanceCodeSystemId,
+		SpecialCircumstanceCodes:         in.SpecialCircumstanceCodes}
+}
+
+func uuidValue(id *uuid.UUID) uuid.UUID {
+	if id == nil {
+		return uuid.Nil
+	}
+	return *id
 }
 
 // claimView maps a projected claim onto the wire. It can only render what the service gave it:
@@ -465,7 +491,19 @@ func claimView(view application.ClaimView) kapsorav1.Claim {
 	}
 	if record.SourceType != nil {
 		source := kapsorav1.ClaimSourceType(*record.SourceType)
+		// API v1 identifies the health episode; exact inpatient provenance stays internal.
+		if *record.SourceType == "INPATIENT_STAY" {
+			source = kapsorav1.ClaimSourceType("HEALTH_CASE")
+			out.SourceId = record.CaseID
+		}
 		out.SourceType = &source
+	}
+	// The decided totals net of adjustments, only once every line carries a decision. They are
+	// the readiness check's figures, computed by the same function.
+	if totals, ok := view.Totals(); ok {
+		out.LineTotal, out.AdjustmentTotal = &totals.LineTotal, &totals.AdjustmentTotal
+		out.ApprovedTotal, out.PayerTotal = &totals.ApprovedTotal, &totals.PayerTotal
+		out.MemberTotal, out.CurrencyCode = &totals.MemberTotal, &totals.CurrencyCode
 	}
 	return out
 }
@@ -476,12 +514,46 @@ func lineViews(rows []application.LineView) []kapsorav1.ClaimLine {
 		line := kapsorav1.ClaimLine{
 			Id: row.Line.ID, LineNo: row.Line.LineNo,
 			ServiceDefinitionId: row.Line.ServiceDefinitionID, ServiceCode: row.Line.ServiceCode,
-			UnitType: row.Line.UnitType, Quantity: row.Line.Quantity,
+			ServiceName: row.Line.ServiceName,
+			UnitType:    row.Line.UnitType, Quantity: row.Line.Quantity,
 			UnitAmount: row.Line.UnitAmount, LineAmount: row.Line.LineAmount,
 			CurrencyCode: row.Line.CurrencyCode, DiagnosisId: row.Line.DiagnosisID,
 			MedicalReportId: row.Line.MedicalReportID, PractitionerId: row.Line.PractitionerID,
 			Description: row.Line.Description,
 			CreatedAt:   row.Line.CreatedAt, RowVersion: row.Line.RowVersion,
+		}
+		if row.Line.DeviceItem != nil {
+			d := row.Line.DeviceItem
+			line.DeviceItem = &kapsorav1.ClaimDeviceItem{Barcode: d.Barcode, CodeSystemCode: d.CodeSystemCode,
+				CodeSystemVersion: d.CodeSystemVersion, CatalogItemId: uuidValue(d.CatalogItemID), PriceSource: d.PriceSource}
+		}
+		if row.Line.Surgery != nil {
+			s := row.Line.Surgery
+			line.Surgery = &kapsorav1.ClaimSurgery{OperatorPractitionerId: s.OperatorPractitionerID,
+				AnesthetistPractitionerId:            s.AnesthetistPractitionerID,
+				OperatingRoomServiceDefinitionId:     s.OperatingRoomServiceDefinitionID,
+				SpecialCircumstanceCodeSystemId:      s.SpecialCircumstanceCodeSystemID,
+				SpecialCircumstanceCodeSystemVersion: s.SpecialCircumstanceCodeSystemVersion,
+				SpecialCircumstanceCodes:             s.SpecialCircumstanceCodes}
+		}
+		if row.PricingEvidence != nil {
+			e := row.PricingEvidence
+			wire := kapsorav1.ClaimLinePricingEvidence{
+				BaseContractAmount: e.BaseContractAmount, ResultingContractAmount: e.ResultingContractAmount,
+				PriceItemId: e.PriceItemID, RuleSetVersionIds: e.RuleSetVersionIDs,
+				AppliedCriterionCodes: e.AppliedCriterionCodes, UnpricedCriterionCodes: e.UnpricedCriterionCodes,
+				Explanations: make([]struct {
+					Code   string  `json:"code"`
+					Source *string `json:"source,omitempty"`
+				}, 0, len(e.Explanations)),
+			}
+			for _, explanation := range e.Explanations {
+				wire.Explanations = append(wire.Explanations, struct {
+					Code   string  `json:"code"`
+					Source *string `json:"source,omitempty"`
+				}{Code: explanation.Code, Source: explanation.Source})
+			}
+			line.PricingEvidence = &wire
 		}
 		if row.Decision != nil {
 			decision := decisionView(*row.Decision)

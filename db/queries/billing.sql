@@ -13,11 +13,13 @@
 -- name: CreateInvoice :one
 -- The header, as entered. `provider_tax_id_hash` is copied from the directory by the caller;
 -- it is the VKN's blind index and the plaintext never reaches this statement.
+-- created_at is the service clock's moment when one is passed, so the invoice is entered when
+-- the command says it was rather than when the database happened to run it.
 INSERT INTO billing.invoice (
     tenant_id, provider_organization_id, payer_organization_id, source, invoice_number,
     invoice_date, fiscal_year, provider_tax_id_hash, currency_code, line_extension_amount,
     tax_amount, payable_amount, vat_rate, domain_code, supersedes_invoice_id, document_id,
-    notes, created_by, updated_by)
+    notes, created_by, updated_by, created_at, updated_at)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('provider_organization_id'),
         sqlc.narg('payer_organization_id'), sqlc.arg('source'), sqlc.arg('invoice_number'),
         sqlc.arg('invoice_date'), sqlc.arg('fiscal_year'), sqlc.arg('provider_tax_id_hash'),
@@ -25,7 +27,9 @@ VALUES (sqlc.arg('tenant_id'), sqlc.arg('provider_organization_id'),
         sqlc.arg('tax_amount')::text::numeric, sqlc.arg('payable_amount')::text::numeric,
         sqlc.narg('vat_rate')::text::numeric, sqlc.arg('domain_code'),
         sqlc.narg('supersedes_invoice_id'), sqlc.narg('document_id'), sqlc.narg('notes'),
-        sqlc.narg('actor_id'), sqlc.narg('actor_id'))
+        sqlc.narg('actor_id'), sqlc.narg('actor_id'),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()))
 RETURNING id, provider_organization_id, payer_organization_id, source, edocument_id,
           invoice_number, invoice_date, fiscal_year, currency_code,
           trim_scale(line_extension_amount)::text AS line_extension_amount,
@@ -47,11 +51,15 @@ SELECT i.id, i.provider_organization_id, i.payer_organization_id, i.source, i.ed
        COALESCE(trim_scale(i.vat_rate)::text, '')::text AS vat_rate,
        i.domain_code, i.status, i.supersedes_invoice_id, i.superseded_by_invoice_id,
        i.submitted_at, i.document_id, i.batch_id, i.notes, i.created_at, i.row_version,
-       o.display_name AS provider_name
+       o.display_name AS provider_name,
+       payer_org.display_name AS payer_name
   FROM billing.invoice i
   JOIN directory.tenant_organization t
     ON t.tenant_id = i.tenant_id AND t.id = i.provider_organization_id
   JOIN directory.organization o ON o.id = t.organization_id
+  LEFT JOIN directory.tenant_organization payer_rel
+    ON payer_rel.tenant_id = i.tenant_id AND payer_rel.id = i.payer_organization_id
+  LEFT JOIN directory.organization payer_org ON payer_org.id = payer_rel.organization_id
  WHERE i.tenant_id = sqlc.arg('tenant_id')
    AND i.id = sqlc.arg('id')
    AND (cardinality(sqlc.arg('scope_ids')::uuid[]) = 0
@@ -90,12 +98,16 @@ SELECT i.id, i.provider_organization_id, i.payer_organization_id, i.source, i.ed
        i.domain_code, i.status, i.supersedes_invoice_id, i.superseded_by_invoice_id,
        i.submitted_at, i.document_id, i.batch_id, i.notes, i.created_at, i.row_version,
        o.display_name AS provider_name,
+       payer_org.display_name AS payer_name,
        trim_scale(a.total)::text AS allocation_total,
        a.allocation_count
   FROM billing.invoice i
   JOIN directory.tenant_organization t
     ON t.tenant_id = i.tenant_id AND t.id = i.provider_organization_id
   JOIN directory.organization o ON o.id = t.organization_id
+  LEFT JOIN directory.tenant_organization payer_rel
+    ON payer_rel.tenant_id = i.tenant_id AND payer_rel.id = i.payer_organization_id
+  LEFT JOIN directory.organization payer_org ON payer_org.id = payer_rel.organization_id
   JOIN LATERAL (
       SELECT COALESCE(sum(ic.allocated_amount), 0) AS total,
              count(*)::int AS allocation_count
@@ -112,6 +124,13 @@ SELECT i.id, i.provider_organization_id, i.payer_organization_id, i.source, i.ed
    AND (sqlc.narg('date_from')::date IS NULL OR i.invoice_date >= sqlc.narg('date_from')::date)
    AND (sqlc.narg('date_to')::date IS NULL OR i.invoice_date <= sqlc.narg('date_to')::date)
    AND (sqlc.narg('batch_id')::uuid IS NULL OR i.batch_id = sqlc.narg('batch_id')::uuid)
+   AND (sqlc.narg('created_date_from')::date IS NULL OR i.created_at >=
+        (sqlc.narg('created_date_from')::date::timestamp AT TIME ZONE
+         (SELECT default_time_zone FROM platform.tenant WHERE id=sqlc.arg('tenant_id'))))
+   AND (sqlc.narg('created_date_to')::date IS NULL OR i.created_at <
+        ((sqlc.narg('created_date_to')::date+1)::timestamp AT TIME ZONE
+         (SELECT default_time_zone FROM platform.tenant WHERE id=sqlc.arg('tenant_id'))))
+   AND (sqlc.narg('creator_id')::uuid IS NULL OR i.created_by=sqlc.narg('creator_id')::uuid)
    AND (sqlc.narg('after_created_at')::timestamptz IS NULL
         OR (i.created_at, i.id) < (sqlc.narg('after_created_at')::timestamptz,
                                    sqlc.narg('after_id')::uuid))
@@ -143,6 +162,7 @@ SELECT i.id, i.provider_organization_id, i.payer_organization_id, i.source, i.ed
        i.domain_code, i.status, i.supersedes_invoice_id, i.superseded_by_invoice_id,
        i.submitted_at, i.document_id, i.batch_id, i.notes, i.created_at, i.row_version,
        o.display_name AS provider_name,
+       payer_org.display_name AS payer_name,
        trim_scale(a.total)::text AS allocation_total,
        a.allocation_count
   FROM billing.invoice i
@@ -150,6 +170,9 @@ SELECT i.id, i.provider_organization_id, i.payer_organization_id, i.source, i.ed
   JOIN directory.tenant_organization t
     ON t.tenant_id = i.tenant_id AND t.id = i.provider_organization_id
   JOIN directory.organization o ON o.id = t.organization_id
+  LEFT JOIN directory.tenant_organization payer_rel
+    ON payer_rel.tenant_id = i.tenant_id AND payer_rel.id = i.payer_organization_id
+  LEFT JOIN directory.organization payer_org ON payer_org.id = payer_rel.organization_id
   JOIN LATERAL (
       SELECT COALESCE(sum(ic.allocated_amount), 0) AS total,
              count(*)::int AS allocation_count
@@ -203,7 +226,7 @@ UPDATE billing.invoice
        updated_by               = sqlc.narg('actor_id')
  WHERE tenant_id = sqlc.arg('tenant_id')
    AND id = sqlc.arg('id')
-   AND status IN ('DRAFT', 'RETURNED', 'SUBMITTED', 'REJECTED');
+   AND status = 'RETURNED';
 
 -- name: ListInvoiceAllocations :many
 -- The claims one invoice covers, with what each of them is worth now. `approved_total` is
@@ -341,13 +364,16 @@ DO NOTHING;
 -- a CHECK: what is below is only the shape of each command.
 
 -- name: CreateBatch :one
+-- created_at is the service clock's moment when one is passed (see CreateInvoice).
 INSERT INTO billing.batch (
     tenant_id, reference, provider_organization_id, payer_organization_id, domain_code,
-    currency_code, period_from, period_to, created_by, updated_by)
+    currency_code, period_from, period_to, created_by, updated_by, created_at, updated_at)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('reference'), sqlc.arg('provider_organization_id'),
         sqlc.narg('payer_organization_id'), sqlc.arg('domain_code'), sqlc.arg('currency_code'),
         sqlc.arg('period_from'), sqlc.arg('period_to'), sqlc.narg('actor_id'),
-        sqlc.narg('actor_id'))
+        sqlc.narg('actor_id'),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()))
 RETURNING id, reference, provider_organization_id, payer_organization_id, domain_code,
           currency_code, period_from, period_to, status, submitted_at, submitted_by,
           decided_at, decided_by, invoice_count,
@@ -371,11 +397,15 @@ SELECT b.id, b.reference, b.provider_organization_id, b.payer_organization_id, b
        trim_scale(b.returned_total)::text AS returned_total,
        trim_scale(b.rejected_total)::text AS rejected_total,
        b.created_at, b.row_version,
-       o.display_name AS provider_name
+       o.display_name AS provider_name,
+       payer_org.display_name AS payer_name
   FROM billing.batch b
   JOIN directory.tenant_organization t
     ON t.tenant_id = b.tenant_id AND t.id = b.provider_organization_id
   JOIN directory.organization o ON o.id = t.organization_id
+  LEFT JOIN directory.tenant_organization payer_rel
+    ON payer_rel.tenant_id = b.tenant_id AND payer_rel.id = b.payer_organization_id
+  LEFT JOIN directory.organization payer_org ON payer_org.id = payer_rel.organization_id
  WHERE b.tenant_id = sqlc.arg('tenant_id')
    AND b.id = sqlc.arg('id')
    AND (cardinality(sqlc.arg('scope_ids')::uuid[]) = 0
@@ -399,11 +429,15 @@ SELECT b.id, b.reference, b.provider_organization_id, b.payer_organization_id, b
        trim_scale(b.returned_total)::text AS returned_total,
        trim_scale(b.rejected_total)::text AS rejected_total,
        b.created_at, b.row_version,
-       COALESCE(o.display_name, '')::text AS provider_name
+       COALESCE(o.display_name, '')::text AS provider_name,
+       payer_org.display_name AS payer_name
   FROM billing.batch b
   LEFT JOIN directory.tenant_organization t
          ON t.tenant_id = b.tenant_id AND t.id = b.provider_organization_id
   LEFT JOIN directory.organization o ON o.id = t.organization_id
+  LEFT JOIN directory.tenant_organization payer_rel
+         ON payer_rel.tenant_id = b.tenant_id AND payer_rel.id = b.payer_organization_id
+  LEFT JOIN directory.organization payer_org ON payer_org.id = payer_rel.organization_id
  WHERE b.tenant_id = sqlc.arg('tenant_id')
    AND b.id = sqlc.arg('id')
    AND (cardinality(sqlc.arg('scope_ids')::uuid[]) = 0
@@ -421,11 +455,15 @@ SELECT b.id, b.reference, b.provider_organization_id, b.payer_organization_id, b
        trim_scale(b.returned_total)::text AS returned_total,
        trim_scale(b.rejected_total)::text AS rejected_total,
        b.created_at, b.row_version,
-       o.display_name AS provider_name
+       o.display_name AS provider_name,
+       payer_org.display_name AS payer_name
   FROM billing.batch b
   JOIN directory.tenant_organization t
     ON t.tenant_id = b.tenant_id AND t.id = b.provider_organization_id
   JOIN directory.organization o ON o.id = t.organization_id
+  LEFT JOIN directory.tenant_organization payer_rel
+    ON payer_rel.tenant_id = b.tenant_id AND payer_rel.id = b.payer_organization_id
+  LEFT JOIN directory.organization payer_org ON payer_org.id = payer_rel.organization_id
  WHERE b.tenant_id = sqlc.arg('tenant_id')
    AND (cardinality(sqlc.arg('scope_ids')::uuid[]) = 0
         OR b.provider_organization_id = ANY(sqlc.arg('scope_ids')::uuid[]))
@@ -439,11 +477,38 @@ SELECT b.id, b.reference, b.provider_organization_id, b.payer_organization_id, b
         OR b.currency_code = sqlc.narg('currency_code')::text)
    AND (sqlc.narg('date_from')::date IS NULL OR b.period_to >= sqlc.narg('date_from')::date)
    AND (sqlc.narg('date_to')::date IS NULL OR b.period_from <= sqlc.narg('date_to')::date)
+   AND (sqlc.narg('created_date_from')::date IS NULL OR b.created_at >=
+        (sqlc.narg('created_date_from')::date::timestamp AT TIME ZONE
+         (SELECT default_time_zone FROM platform.tenant WHERE id=sqlc.arg('tenant_id'))))
+   AND (sqlc.narg('created_date_to')::date IS NULL OR b.created_at <
+        ((sqlc.narg('created_date_to')::date+1)::timestamp AT TIME ZONE
+         (SELECT default_time_zone FROM platform.tenant WHERE id=sqlc.arg('tenant_id'))))
+   AND (sqlc.narg('creator_id')::uuid IS NULL OR b.created_by=sqlc.narg('creator_id')::uuid)
    AND (sqlc.narg('after_created_at')::timestamptz IS NULL
         OR (b.created_at, b.id) < (sqlc.narg('after_created_at')::timestamptz,
                                    sqlc.narg('after_id')::uuid))
  ORDER BY b.created_at DESC, b.id DESC
  LIMIT sqlc.arg('page_size');
+
+-- name: ListInvoiceCreators :many
+SELECT DISTINCT a.id AS actor_id,a.display_name
+  FROM billing.invoice i JOIN iam.actor a ON a.id=i.created_by
+ WHERE i.tenant_id=sqlc.arg('tenant_id')
+   AND (cardinality(sqlc.arg('scope_ids')::uuid[])=0 OR i.provider_organization_id=ANY(sqlc.arg('scope_ids')::uuid[]))
+   AND (sqlc.arg('creator_q')::text='' OR a.id::text=sqlc.arg('creator_q')::text
+        OR strpos(lower(a.display_name),lower(sqlc.arg('creator_q')::text))>0)
+ ORDER BY a.display_name,a.id
+ OFFSET sqlc.arg('creator_offset')::int LIMIT sqlc.arg('creator_page_size')::int;
+
+-- name: ListBatchCreators :many
+SELECT DISTINCT a.id AS actor_id,a.display_name
+  FROM billing.batch b JOIN iam.actor a ON a.id=b.created_by
+ WHERE b.tenant_id=sqlc.arg('tenant_id')
+   AND (cardinality(sqlc.arg('scope_ids')::uuid[])=0 OR b.provider_organization_id=ANY(sqlc.arg('scope_ids')::uuid[]))
+   AND (sqlc.arg('creator_q')::text='' OR a.id::text=sqlc.arg('creator_q')::text
+        OR strpos(lower(a.display_name),lower(sqlc.arg('creator_q')::text))>0)
+ ORDER BY a.display_name,a.id
+ OFFSET sqlc.arg('creator_offset')::int LIMIT sqlc.arg('creator_page_size')::int;
 
 -- name: SubmitBatch :execrows
 -- DRAFT to SUBMITTED, with the count and the submitted total the server computed from the
@@ -624,9 +689,18 @@ UPDATE billing.batch_invoice_adjustment
 -- holds is a statement about the batch *and what it covers*, and a membership replaced under a
 -- stale If-Match is exactly the race this guards. It is the same move `putInvoiceAllocations`
 -- makes on the invoice, for the same reason.
-UPDATE billing.batch
-   SET updated_by = sqlc.narg('actor_id')
- WHERE tenant_id = sqlc.arg('tenant_id')
-   AND id = sqlc.arg('id')
-   AND status = 'DRAFT'
-   AND row_version = sqlc.arg('expected_row_version');
+--
+-- The stored count follows the membership it just replaced. `invoice_count` is what every list
+-- and export reads, and a draft that said 0 while it carried invoices was a list nobody could
+-- trust; SubmitBatch still writes the frozen count, so a submitted batch is unaffected.
+UPDATE billing.batch b
+   SET updated_by    = sqlc.narg('actor_id'),
+       invoice_count = (SELECT count(*)::int
+                          FROM billing.batch_invoice bi
+                         WHERE bi.tenant_id = b.tenant_id
+                           AND bi.batch_id = b.id
+                           AND bi.active)
+ WHERE b.tenant_id = sqlc.arg('tenant_id')
+   AND b.id = sqlc.arg('id')
+   AND b.status = 'DRAFT'
+   AND b.row_version = sqlc.arg('expected_row_version');

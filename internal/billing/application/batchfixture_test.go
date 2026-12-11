@@ -32,6 +32,8 @@ func (f *fixture) providerBatchRC() identity.RequestContext {
 	rc := f.providerRC()
 	rc.Permissions[application.PermissionBatchCreate] = struct{}{}
 	rc.Permissions[application.PermissionBatchSubmit] = struct{}{}
+	rc.PermissionScopes[application.PermissionBatchCreate] = []identity.Scope{{Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.provider, Valid: true}}}
+	rc.PermissionScopes[application.PermissionBatchSubmit] = []identity.Scope{{Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: f.provider, Valid: true}}}
 	return rc
 }
 
@@ -45,6 +47,10 @@ func (f *fixture) reviewerRC(actorID uuid.UUID) identity.RequestContext {
 		Permissions: map[string]struct{}{
 			application.PermissionRead:        {},
 			application.PermissionBatchReview: {},
+		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:        {{Type: "TENANT"}},
+			application.PermissionBatchReview: {{Type: "TENANT"}},
 		},
 	}
 }

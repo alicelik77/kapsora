@@ -10,10 +10,10 @@ import type {
   RejectMedicalReport,
 } from '@kapsora/api-client';
 import { etagOf } from '@kapsora/api-client';
-import { useTenantId } from '@kapsora/auth';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSession, useTenantId } from '@kapsora/auth';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { useOps } from '../api';
+import { directoryContextKey, useOps } from '../api';
 
 /**
  * The review desk's reads and commands. Every read of a claim or a report carries the
@@ -21,12 +21,14 @@ import { useOps } from '../api';
  * 428 is not retried: it is the server asking a question the screen puts to the operator.
  */
 
-export function useClaims(query: ClaimListQuery) {
+export function useClaims(query: ClaimListQuery, enabled = true) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const context = useSession(directoryContextKey);
   return useQuery({
-    queryKey: ['claims', tenantId, 'list', query],
+    queryKey: ['claims', tenantId, 'list', context, query],
     queryFn: () => ops.claims.list(tenantId, query),
+    enabled,
   });
 }
 
@@ -126,9 +128,19 @@ export function useClaimCommands(claimId: string, access: AccessContext | undefi
 export function useReports(query: MedicalReportListQuery) {
   const ops = useOps();
   const tenantId = useTenantId();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ['reports', tenantId, 'list', query],
-    queryFn: () => ops.reports.list(tenantId, query),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      ops.reports.list(tenantId, { ...query, ...(pageParam ? { cursor: pageParam } : {}) }),
+    getNextPageParam: (lastPage, pages, lastPageParam) => {
+      const cursor = lastPage.nextCursor;
+      return !cursor ||
+        cursor === lastPageParam ||
+        pages.slice(0, -1).some((page) => page.nextCursor === cursor)
+        ? undefined
+        : cursor;
+    },
   });
 }
 
@@ -172,29 +184,36 @@ export function useReportCommands(reportId: string) {
 
 // --- a person's health, as the sponsor's HR and the auditor see it ---------------------------
 
-export function useCasesOfPerson(personId: string) {
+/** A person's cases; `enabled` is the caller's `health.case.read`, which the endpoint requires. */
+export function useCasesOfPerson(personId: string, enabled = true) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
     queryKey: ['health', tenantId, 'cases', 'person', personId],
     queryFn: () => ops.health.listCases(tenantId, { personId, limit: 50 }),
+    enabled,
   });
 }
 
-export function useClaimsOfPerson(personId: string) {
+/** A person's claims; `enabled` is the caller's `claim.read`, which the endpoint requires. */
+export function useClaimsOfPerson(personId: string, enabled = true) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
     queryKey: ['claims', tenantId, 'list', { personId, limit: 50 }],
     queryFn: () => ops.claims.list(tenantId, { personId, limit: 50 }),
+    enabled,
   });
 }
 
-export function useAccessLog(query: HealthAccessLogQuery) {
+export function useAccessLog(query: HealthAccessLogQuery, enabled = true) {
   const ops = useOps();
   const tenantId = useTenantId();
+  const actorId = useSession((s) => s.session?.actorId ?? null);
+  const context = useSession(directoryContextKey);
   return useQuery({
-    queryKey: ['health', tenantId, 'access-log', query],
+    queryKey: ['health', tenantId, actorId, context, 'access-log', query],
     queryFn: () => ops.health.listAccessLog(tenantId, query),
+    enabled,
   });
 }

@@ -1,157 +1,381 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="tr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KAPSORA Demo Rehberi</title>
+<title>KAPSORA demo rehberi: sunum yolu</title>
 <style>
-  :root { --ink: #14202e; --muted: #4b5a6b; --line: #dce2ea; --paper: #f7f8fa; --card: #ffffff; --blue: #1f5fa8; --soft: #e3edf8; --warn: #fbf1d6; --warn-ink: #7a5200; }
+  :root {
+    --ink: #1c2430;
+    --muted: #5a6575;
+    --line: #d9dee6;
+    --soft: #f5f7fa;
+    --accent: #1f4f8a;
+    --say-bg: #eef4fb;
+    --say-line: #1f4f8a;
+    --warn: #8a4b0f;
+    --warn-bg: #fdf6ee;
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.55 system-ui, "Segoe UI", Arial, sans-serif; }
-  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
-  h1 { font-size: 26px; margin: 0 0 4px; }
-  h2 { font-size: 18px; margin: 32px 0 10px; }
-  h3 { font-size: 15px; margin: 0 0 6px; }
-  p { margin: 6px 0; }
-  .lead { color: var(--muted); margin-bottom: 20px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin: 12px 0; }
-  .warn { background: var(--warn); border-color: #ecd9a4; color: var(--warn-ink); }
-  .apps { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
-  .apps a { color: var(--blue); font-weight: 600; text-decoration: none; }
-  .apps a:hover { text-decoration: underline; }
-  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { background: #eef1f5; font-size: 12px; text-transform: uppercase; letter-spacing: .02em; color: var(--muted); }
-  code, .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; background: var(--soft); padding: 1px 6px; border-radius: 4px; }
-  ol { margin: 6px 0 0; padding-left: 22px; }
-  li { margin: 3px 0; }
-  .tag { display: inline-block; font-size: 12px; font-weight: 600; color: var(--blue); background: var(--soft); border-radius: 999px; padding: 1px 9px; margin-left: 6px; vertical-align: 2px; }
-  .table-wrap { overflow-x: auto; }
+  html { font-size: 16px; }
+  body {
+    margin: 0;
+    padding: 32px 20px 64px;
+    font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+    color: var(--ink);
+    background: #fff;
+    line-height: 1.5;
+  }
+  main { max-width: 880px; margin: 0 auto; }
+  h1 { font-size: 1.9rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  h2 {
+    font-size: 1.3rem;
+    margin: 40px 0 12px;
+    padding-bottom: 6px;
+    border-bottom: 2px solid var(--line);
+  }
+  h2 .min { font-weight: 400; color: var(--muted); font-size: 1rem; }
+  p, li { margin: 0 0 8px; }
+  ul, ol { padding-left: 22px; margin: 0 0 12px; }
+  a { color: var(--accent); }
+  .story { font-size: 1.05rem; }
+  .check li { margin-bottom: 10px; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 0.95rem; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { background: var(--soft); font-weight: 600; }
+  code, .acc {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 0.9em;
+  }
+  .acc {
+    display: inline-block;
+    background: var(--soft);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 0 6px;
+    white-space: nowrap;
+  }
+  .q { font-weight: 600; }
+  .step {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 14px 16px 10px;
+    margin: 0 0 14px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .step h3 { margin: 0 0 8px; font-size: 1.05rem; }
+  .step h3 .n {
+    display: inline-block;
+    min-width: 1.8em;
+    color: var(--accent);
+  }
+  .row { display: grid; grid-template-columns: 112px 1fr; gap: 10px; margin: 0 0 6px; }
+  .row > .k { color: var(--muted); font-size: 0.9rem; padding-top: 1px; }
+  .say {
+    background: var(--say-bg);
+    border-left: 4px solid var(--say-line);
+    padding: 8px 12px;
+    margin: 8px 0;
+    font-size: 1.08rem;
+    font-style: italic;
+  }
+  .say::before { content: "Söyleyin: "; font-style: normal; font-weight: 600; color: var(--say-line); }
+  .no { color: var(--warn); }
+  .no::before { content: "Tıklamayın: "; font-weight: 600; }
+  .note {
+    background: var(--warn-bg);
+    border-left: 4px solid var(--warn);
+    padding: 10px 14px;
+    margin: 12px 0;
+  }
+  .small { font-size: 0.9rem; color: var(--muted); }
+  @media (max-width: 640px) {
+    .row { grid-template-columns: 1fr; gap: 0; }
+  }
+  @media print {
+    @page { size: A4; margin: 14mm 13mm; }
+    body { padding: 0; font-size: 10.5pt; color: #000; }
+    main { max-width: none; }
+    h1 { font-size: 18pt; }
+    h2 { font-size: 13pt; margin-top: 18pt; break-after: avoid; page-break-after: avoid; }
+    th, .acc, .say, .note { background: none !important; }
+    .say { border-left: 3px solid #000; }
+    .note { border-left: 3px solid #000; }
+    .step { border-color: #999; }
+    a { color: #000; text-decoration: none; }
+    tr, li { break-inside: avoid; page-break-inside: avoid; }
+  }
 </style>
 </head>
 <body>
 <main>
-  <h1>KAPSORA Demo Rehberi</h1>
-  <p class="lead">Üç uygulama bu bilgisayarda, örnek verilerle açılır. Sunucu ya da veritabanı gerekmez.</p>
 
-  <h2>Açmak ve kapatmak</h2>
-  <div class="card">
-    <p><strong>Açmak:</strong> masaüstündeki <strong>KAPSORA Demo Başlat</strong> dosyasına çift tıklayın. Arka planda üç küçük pencere açılır, on saniye kadar sonra tarayıcıda üç sekme ve bu rehber açılır. İlk açılışta sayfa birkaç saniye geç gelebilir.</p>
-    <p><strong>Kapatmak:</strong> <strong>KAPSORA Demo Durdur</strong> dosyasına çift tıklayın ya da o üç küçük pencereyi kapatın.</p>
-  </div>
+<h1>KAPSORA demo rehberi</h1>
+<p class="sub">Barındırılan demo: <a href="https://bioindex.net/">bioindex.net</a> · masaüstü · yaklaşık 15 dakika · örnek veriler “Demo Kurum A”</p>
 
-  <div class="apps">
-    <div class="card"><h3>Yönetim paneli</h3><p>Ödeyici kurumun ekranı: hak sahipleri, claim'ler, icmal ve ödeme.</p><a href="http://127.0.0.1:5181/">127.0.0.1:5181</a></div>
-    <div class="card"><h3>Sağlayıcı portalı</h3><p>Hastanenin, kliniğin, otelin ekranı: vaka, fatura, icmal, kontenjan.</p><a href="http://127.0.0.1:5182/">127.0.0.1:5182</a></div>
-    <div class="card"><h3>Üye uygulaması</h3><p>Hak sahibinin telefonu: kalan haklar, konaklama, geri ödeme.</p><a href="http://127.0.0.1:5183/">127.0.0.1:5183</a></div>
-  </div>
+<h2>Hikâye</h2>
+<p class="story">
+  Melis Üye, Demo Kurum A’nın sağlık programındaki bir çalışan. Bel ağrısıyla Demo Hastane’ye gidiyor:
+  poliklinik muayenesi 1.500 TRY tutuyor, bunun 1.200 TRY’sini kurum, 300 TRY’sini Melis ödüyor. Hekim
+  10 seans fizik tedavi raporu yazıyor; rapor tıbbi incelemede onaylanıyor, klinik 10 seanslık talebi
+  gönderiyor ve onay alıyor. Melis 6 seansa geliyor, hastane bunu 2.400 TRY olarak faturalıyor. Ödeyici,
+  aylık icmal incelemesinde bir seansın imzalı katılım formu eksik olduğu için 400 TRY kesiyor; hasar,
+  fatura ve icmal aynı kesintiyi gösteriyor ve 2.000 TRY onaylanıyor. Ayrıca Melis, kendi cebinden ödediği
+  bir poliklinik muayenesi için 1.200 TRY’lik makbuzla geri ödeme istemiş; başvuru incelemede. Sunumda bu
+  yolu klinikten ödemeye ve sonunda Melis’in kendi ekranına kadar izliyoruz.
+</p>
 
-  <h2>Bilmeniz gereken beş şey</h2>
-  <div class="card warn">
-    <ol>
-      <li><strong>Sayfayı yenilemeyin, adres çubuğuna adres yazmayın.</strong> Demo verisi tarayıcının içinde yaşar. Yenileyince her şey başa döner ve oturumunuz kapanır. Uygulamanın içinde menülerle ve bağlantılarla gezin.</li>
-      <li><strong>Her uygulamanın verisi ayrıdır.</strong> Sağlayıcı portalında gönderdiğiniz icmal yönetim panelinde görünmez. Üç uygulama birbirine bağlı değildir. Bu, yalnızca bu demoya özgüdür; gerçek kurulumda üçü tek veritabanını paylaşır.</li>
-      <li><strong>Her uygulamaya kendi sekmesinden girin.</strong> Gerçek kurulumda bir kez giriş yapmak yeter: sistem sizi hesabınızın uygulamasına kendisi götürür, iki uygulamada göreviniz varsa hangisinden devam edeceğinizi sorar. Bu demoda uygulamalar ayrı çalıştığı için her sekmede kendi hesabınızla girersiniz.</li>
-      <li><strong>Yüklenen dosyanın virüs taraması demoda bitmez.</strong> Üyenin geri ödeme başvurusu makbuz aşamasında "taranıyor" der ve orada bekler.</li>
-      <li><strong>Giriş için giriş ekranının altındaki "Demo hesapları" listesinden bir kişiye dokunmanız yeter.</strong> Liste uygulamaya göre gruplanmıştır; o uygulamanın grubundaki bir hesabı seçin. Elle girmek isterseniz kullanıcı adını aşağıdaki tablodan alın; parola her yerde aynıdır: <span class="mono">demo parola 2026 kapsora</span>. Parola kutusundaki göz simgesiyle yazdığınızı görebilirsiniz. Bir işlem parolanızı yeniden sorarsa aynısını yazın.</li>
-    </ol>
-  </div>
+<h2>Hazırlık</h2>
+<ul class="check">
+  <li><strong>Bir gün önce:</strong> veritabanı boşaltılıp uygulama panelden yeniden başlatılmalı, <strong>saat 11:00’den sonra</strong>. Örnek veriler açılışta kendiliğinden yeniden kurulur.
+    Örnek hikâye “bugün” olan kayıtları kurulumdan birkaç saat öncesine yazar; sabah erken kurulursa ekranlarda sabahın erken saatleri görünür.</li>
+  <li>Kurulumdan sonra <a href="https://bioindex.net/health/ready">https://bioindex.net/health/ready</a> adresini açın; sayfada <strong>ready</strong> yazmalı.</li>
+  <li><strong>Her hesap için ayrı bir tarayıcı profili</strong> açın (aşağıdaki altı hesap). Aynı profildeki sekmeler oturumu paylaşır; gizli pencereler de kendi aralarında oturumu paylaşır, bu yüzden birden fazla hesap için gizli pencere yetmez. Chrome ve Edge’de sağ üstteki profil simgesinden “Profil ekle” ile yeni profil açılır; iki ayrı tarayıcının normal ve gizli pencereleri de ayrı oturum sayılır. Aynı pencerede iki hesabın birlikte çalışıp çalışmadığı denenmedi.</li>
+  <li>Adım 1 için ayrıca <strong>oturum açılmamış bir pencere</strong> (ör. tek bir gizli pencere) <a href="https://bioindex.net/">https://bioindex.net/</a> adresinde giriş sayfasında beklesin.</li>
+  <li>Her profilde hesabın kendi adresinden oturum açın. İlk girişte yardım turu çıkar: <strong>“Turu atla”</strong>ya basın. Tur her tarayıcıda bir kez gösterilir; bunu veritabanı kurulduktan sonra yapın ve profili kapatmayın.</li>
+  <li>Açık tema (koyu tema prova edilmedi). Tarayıcı yakınlaştırması %100, pencere en az 1366 piksel genişliğinde.</li>
+  <li>Sunumdan hemen önce her pencerede ilgili adımın başlangıç ekranını açın. Oturum düşmüşse yeniden girin.</li>
+  <li>Parola: sizde olan <strong>ortak demo parolası</strong>. Bu rehberde yazmaz.</li>
+</ul>
 
-  <h2>Hesaplar</h2>
-  <div class="table-wrap">
-  <table>
-    <thead><tr><th>Uygulama</th><th>Kullanıcı adı</th><th>Kim</th><th>Ne yapar</th></tr></thead>
-    <tbody>
-      <tr><td>Yönetim paneli</td><td><code>financial.reviewer</code></td><td>Fuat Mali Değerlendirici</td><td>İcmal kararı, geri ödeme kararı, günlük mutabakat, dışa aktarım, pano</td></tr>
-      <tr><td>Yönetim paneli</td><td><code>payer.approver</code></td><td>Pınar Ödeyici Onaylayıcı</td><td>Ödeme mutabakatını onaylar, ödemeyi kaydeder</td></tr>
-      <tr><td>Yönetim paneli</td><td><code>admin.a</code></td><td>Ayşe Yönetici</td><td>Hak sahipleri, programlar, sözleşmeler, katalog, konaklama</td></tr>
-      <tr><td>Yönetim paneli</td><td><code>doctor.a</code></td><td>Demet Tıbbi Değerlendirici</td><td>Tıbbi rapor ve claim'in tıbbi incelemesi</td></tr>
-      <tr><td>Yönetim paneli</td><td><code>sponsor.hr</code></td><td>Selin İnsan Kaynakları</td><td>Çalışanın durumunu tanı görmeden izler</td></tr>
-      <tr><td>Sağlayıcı portalı</td><td><code>billing.a</code></td><td>Burak Faturalama</td><td>Hakediş, fatura, icmal, cari ekstre</td></tr>
-      <tr><td>Sağlayıcı portalı</td><td><code>provider.a</code></td><td>Pelin Sağlayıcı</td><td>Uygunluk sorgusu, talep, vaka</td></tr>
-      <tr><td>Sağlayıcı portalı</td><td><code>reservation.a</code></td><td>Rezan Rezervasyon</td><td>Otel kontenjanı, gelen ve giden misafir</td></tr>
-      <tr><td>Üye uygulaması</td><td><code>member.a</code></td><td>Hak sahibi</td><td>Kalan haklar, konaklama, geri ödeme</td></tr>
-      <tr><td>İki uygulama</td><td><code>staff.member</code></td><td>Deniz Çalışan</td><td>Tıbbi değerlendirici; aynı zamanda hak sahibi. Kendi dosyasına karar veremez.</td></tr>
-    </tbody>
-  </table>
-  </div>
+<h2>Hesaplar</h2>
+<table>
+  <thead><tr><th>Kullanıcı adı</th><th>Kartta görünen ad</th><th>Uygulama ve adres</th><th>Adımlar</th></tr></thead>
+  <tbody>
+    <tr><td><span class="acc">provider.a</span></td><td>Pelin Sağlayıcı</td><td>Sağlayıcı portalı · <a href="https://bioindex.net/portal/">bioindex.net/portal/</a></td><td>2–5</td></tr>
+    <tr><td><span class="acc">doctor.a</span></td><td>Demet Tıbbi Değerlendirici</td><td>Yönetim paneli · <a href="https://bioindex.net/">bioindex.net/</a></td><td>6</td></tr>
+    <tr><td><span class="acc">financial.reviewer</span></td><td>Fuat Mali Değerlendirici</td><td>Yönetim paneli · <a href="https://bioindex.net/">bioindex.net/</a></td><td>7–10, 13, 16</td></tr>
+    <tr><td><span class="acc">billing.a</span></td><td>Burak Faturalama</td><td>Sağlayıcı portalı · <a href="https://bioindex.net/portal/">bioindex.net/portal/</a></td><td>11–12</td></tr>
+    <tr><td><span class="acc">payer.approver</span></td><td>Pınar Ödeyici Onaylayıcı</td><td>Yönetim paneli · <a href="https://bioindex.net/">bioindex.net/</a></td><td>14–15</td></tr>
+    <tr><td><span class="acc">member.a</span></td><td>Melis Üye</td><td>Üye uygulaması · <a href="https://bioindex.net/uye/">bioindex.net/uye/</a></td><td>17–18</td></tr>
+  </tbody>
+</table>
+<p class="small">
+  Kayıt numaraları (SR-, AUT-, CLM-, IC-, ST-, RB-, MR- ile başlayanlar) ve hikâyedeki tarihler her yeniden kurulumda değişir.
+  Bu yüzden kayıtları kişi, hizmet, durum ve tutarla buluyoruz. Fatura numaraları (DEMO-0009 gibi) ve ödeme referansı EFT-DEMO-0010 sabittir.
+</p>
 
-  <h2>Yetki üç yerde kendini gösterir</h2>
-  <div class="card">
-    <ol>
-      <li><strong>İş Listem yalnızca sizin yapabileceğiniz işleri gösterir.</strong> Her kuyruk, işini yapmak için gereken yetkiyi taşır: tıbbi değerlendirme kuyruğundaki bir rapor mali değerlendiricinin listesinde görünmez ve o kişi tarafından üstlenilemez.</li>
-      <li><strong>Kendi dosyanıza karar veremezsiniz.</strong> <code>staff.member</code> hem tıbbi değerlendirici hem hak sahibi. Kendi dosyasını açtığında karar düğmeleri yerine "Bu dosya size ait" notunu görür; kararı başka bir değerlendirici verir.</li>
-      <li><strong>Yetkiniz olmayan bir sayfa bunu söyler.</strong> "Bu sayfayı görme yetkiniz yok" der ve ana sayfaya dönüş bağlantısı verir; boşuna yeniden denetmez.</li>
-    </ol>
-  </div>
+<!-- ============================================================ -->
+<h2>1. Açılış ve klinik masası <span class="min">· 3 dakika</span></h2>
 
-  <h2>Yardım her ekranda</h2>
-  <div class="card">
-    <ol>
-      <li><strong>Sayfanın ne işe yaradığını sayfa söyler.</strong> Her uygulamanın üst çubuğunda, hesabın yanında bir "?" var. Basınca sağdan bir panel açılır: bu sayfa ne içindir, her bölüm neyi gösterir, her düğme ne yapar, her durum ne anlama gelir ve sonra ne olur.</li>
-      <li><strong>Alışık olmadığınız kelimenin yanında bir işaret var.</strong> İcmal, mutabakat, mahsup, kontenjan gibi terimlerin ve sunucunun hesapladığı rakamların yanındaki küçük daire içindeki soru işaretine basın (fareyle üstüne gelmek de yeter); iki cümlelik açıklama açılır. Kaydet gibi kendini anlatan düğmelerde işaret yoktur.</li>
-    </ol>
-  </div>
+<section class="step">
+  <h3><span class="n">1</span> Giriş sayfası</h3>
+  <div class="row"><span class="k">Hesap</span><span>Oturum açılmamış pencere, <a href="https://bioindex.net/">https://bioindex.net/</a></span></div>
+  <div class="row"><span class="k">Gösterin</span><span>“Demo hesapları” başlığı ve gruplar: “Yönetim paneli”, “Sağlayıcı portalı”, “Üye uygulaması”. Her kartta kişinin adı ve işi yazıyor.</span></div>
+  <p class="say">Her rolün kendi hesabı var. Bugün tek bir üyenin, Melis Üye’nin yolculuğunu klinikten ödemeye kadar izleyeceğiz.</p>
+  <p class="no">Bu pencerede oturum açmayın; hesaplar kendi pencerelerinde hazır.</p>
+</section>
 
-  <h2>Denemeniz için altı senaryo</h2>
+<section class="step">
+  <h3><span class="n">2</span> Klinik, talebi göndermeden hakkı görür</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">provider.a</span> Pelin Sağlayıcı</span></div>
+  <div class="row"><span class="k">Nereye</span><span>ÇALIŞMA ALANI → <span class="q">Yeni talep</span></span></div>
+  <div class="row"><span class="k">Gösterin</span><span>“Hak sahibini ve hizmeti yazın; uygunluk siz yazarken hesaplanır.” ve sağdaki “Uygunluk” kutusu: “Hak sahibi ve hizmet seçildiğinde cevap burada görünür.”</span></div>
+  <p class="say">Klinik, talebi göndermeden önce kişinin bu hizmete hakkı olup olmadığını aynı ekranda görüyor.</p>
+  <p class="no">Hak sahibi alanına yazmayın, “Kimlik numarasıyla bul”a basmayın, formu göndermeyin.</p>
+</section>
 
-  <div class="card">
-    <h3>1. Sağlayıcı fatura ve icmal gönderir <span class="tag">Sağlayıcı · billing.a</span></h3>
-    <ol>
-      <li>Soldaki menüden <strong>Hakediş ve fatura</strong>'yı açın. Dönemin onaylı ve faturalanabilir tutarını görürsünüz.</li>
-      <li><strong>Faturalar</strong>'a geçin, Durum'u <strong>Taslak</strong> seçin, bir taslak açın.</li>
-      <li>Aşağıdaki claim dağıtımında <strong>Fark</strong> satırına bakın. Fark sıfır değilse <strong>Gönder</strong>'e basın: sistem faturayı reddeder ve nedenini yazar.</li>
-      <li><strong>İcmaller</strong>'e geçin, Durum'u <strong>Taslak</strong> seçin, icmali açın ve <strong>İcmali gönder</strong>'e basın. Faturalar artık "Karar bekliyor" görünür.</li>
-    </ol>
-  </div>
+<section class="step">
+  <h3><span class="n">3</span> Kliniğin talepleri</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">provider.a</span></span></div>
+  <div class="row"><span class="k">Nereye</span><span>ÇALIŞMA ALANI → <span class="q">Taleplerim</span></span></div>
+  <div class="row"><span class="k">Gösterin</span><span>HİZMET sütunundaki adlar (Fizyoterapi seansı, Poliklinik muayenesi, Manyetik rezonans görüntüleme) ve DURUM sütunu: “Onaylandı”, “Ödeyicinin kararını bekliyor”.</span></div>
+  <p class="say">Kliniğin gönderdiği her talep ve hangi aşamada olduğu, sade bir dille burada.</p>
+  <p class="no">Filtrelere gerek yok; listede satır açmak dışında bir şeye basmayın.</p>
+</section>
 
-  <div class="card">
-    <h3>2. Ödeyici icmalde kesinti yapar <span class="tag">Yönetim · financial.reviewer</span></h3>
-    <ol>
-      <li>Menüden <strong>İcmal ve Ödeme</strong>'yi açın. Durum'u <strong>İncelemede</strong> seçip icmali açın.</li>
-      <li>"Karar bekliyor" yazan faturada <strong>Fatura kararı</strong>'na basın. Karar: <strong>Kesinti</strong>, tutar: <span class="mono">500</span>, gerekçe: <strong>Tarife aşımı</strong>. <strong>Kararı kaydet</strong>.</li>
-      <li>Bütün faturalar karara bağlanınca <strong>İcmali karara bağla</strong> düğmesi belirir. Basın ve toplamlar satırını okuyun.</li>
-    </ol>
-  </div>
+<section class="step">
+  <h3><span class="n">4</span> Onaylanan fizik tedavi talebi</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">provider.a</span></span></div>
+  <div class="row"><span class="k">Kayıt</span><span>Taleplerim listesinde <strong>Melis Üye · Fizyoterapi seansı · Onaylandı</strong> → “Aç”</span></div>
+  <div class="row"><span class="k">Gösterin</span><span>“İstenen miktar: 10 seans”; “Hak ayırma” kutusunda “Geçerlilik sonu” ve “Kısmen kullanıldı”; üstteki “Sonraki adım” notu (açık vaka var).</span></div>
+  <p class="say">Onay, Melis’in seanslarını belli bir tarihe kadar ona ayırıyor; bir kısmını şimdiden kullanmış.</p>
+  <p class="no">“Ayrı vaka aç”, “Provizyon PDF oluştur”, “Belge yükle”, “Dosya seç”.</p>
+</section>
 
-  <div class="card">
-    <h3>3. Ödeme onaylanır ve ödenir <span class="tag">Yönetim · payer.approver</span></h3>
-    <ol>
-      <li>Menüden <strong>İcmal ve Ödeme</strong>'yi, sonra üstteki <strong>Ödeme mutabakatları</strong> sekmesini açın.</li>
-      <li><strong>Onay bekliyor</strong> olan mutabakatı açın. Onaylanan, mahsup edilen ve ödenecek tutarı görün. <strong>Onayla</strong>'ya basın.</li>
-      <li>Ödeme kaydında dış referans yazın (örneğin <span class="mono">EFT-2026-0001</span>), tutara ödenecek tutarı, tarihe bugünü girin. <strong>Ödeme kaydet</strong>: durum "Ödendi" olur.</li>
-    </ol>
-  </div>
+<section class="step">
+  <h3><span class="n">5</span> Vaka: muayene, tanı, rapor bir arada</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">provider.a</span></span></div>
+  <div class="row"><span class="k">Nereye</span><span>KLİNİK → <span class="q">Vakalar</span> → <strong>Melis Üye</strong> (Açık · Ayakta)</span></div>
+  <div class="row"><span class="k">Gösterin</span><span>“Muayeneler” satırında birincil tanı “Bel ağrısı”; “Tedavi raporları” bölümünde rapor “Onaylandı”, sürüm v1.</span></div>
+  <p class="say">Muayene, tanı ve tedavi raporu aynı vakada duruyor; klinik dağınık evrakla uğraşmıyor.</p>
+  <p class="no">“Vakayı kapat”, “Muayene ekle”, “Tanıları düzenle”, “Rapor oluştur”, “Yatış talebi”, belge formu. Sayfanın en altındaki “Hasarlar” bölümü “Hasar dosyaları rolünüze açık değil.” der; sorulursa bunu rol ayrımı olarak anlatın.</p>
+</section>
 
-  <div class="card">
-    <h3>4. Üyenin geri ödemesi karara bağlanır <span class="tag">Yönetim · financial.reviewer</span></h3>
-    <ol>
-      <li><strong>İcmal ve Ödeme</strong> içinde <strong>Geri ödeme incelemesi</strong> sekmesini açın. Durum'u <strong>Gönderildi</strong> seçip başvuruyu açın.</li>
-      <li>Hesap numarasının yalnızca son dört hanesini gördüğünüze dikkat edin.</li>
-      <li>Karar: <strong>Kısmen onayla</strong>, tutar: <span class="mono">100</span>, gerekçe: <span class="mono">CONTRACT_LIMIT</span>. <strong>Karara bağla</strong>. Ardından bir ödeme referansı girin: durum "Ödendi" olur.</li>
-    </ol>
-  </div>
+<!-- ============================================================ -->
+<h2>2. Tıbbi inceleme <span class="min">· 1,5 dakika</span></h2>
 
-  <div class="card">
-    <h3>5. Üye konaklama yapar, geri ödeme ister <span class="tag">Üye · member.a</span></h3>
-    <ol>
-      <li>Ana sayfada kalan haklarınızı görün, <strong>Konaklama ara</strong>'ya basın.</li>
-      <li>Giriş için bir ay sonrasını, çıkış için üç gün sonrasını seçin, bir yer seçin, <strong>Ara</strong>. Bir odada <strong>Seç</strong>, alttaki makbuzda ödeyeceğiniz tutarı görün, <strong>Odayı tut</strong>.</li>
-      <li><strong>Onayla</strong>'ya basın, ardından <strong>Kuponu göster</strong>.</li>
-      <li>Ana sayfaya dönüp <strong>Geri ödemelerim</strong>'i açın. <strong>Geri ödeme iste</strong> ile başvurunun ilk adımını doldurup bir dosya seçin. Makbuz "taranıyor" der; demoda burada durur.</li>
-    </ol>
-  </div>
+<section class="step">
+  <h3><span class="n">6</span> Hekim raporu değerlendirir</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">doctor.a</span> Demet Tıbbi Değerlendirici</span></div>
+  <div class="row"><span class="k">Nereye</span><span>GÜNLÜK İŞLEMLER → <span class="q">Tıbbi inceleme</span></span></div>
+  <div class="row"><span class="k">Kayıt</span><span>Listede önce bekleyeni gösterin: <strong>Deniz Çalışan · Gönderildi</strong> (açmayın). Sonra <strong>Melis Üye · Onaylandı</strong> satırını açın.</span></div>
+  <div class="row"><span class="k">Gösterin</span><span>“Rapor türü: Fizik tedavi raporu”, “Karar zamanı”, “Klinik özet” ve “İnceleme notu: Rapor uygun; 10 seans fizik tedavi onaylandı.”; “Hizmetler ve limitler” tablosunda Fizyoterapi seansı, kapsanan miktar 10.</span></div>
+  <p class="say">Raporu hekim değerlendiriyor. Klinik bilgi bu rolde kalıyor; mali ekip tanıyı görmüyor, sadece kararın sonucunu görüyor.</p>
+  <p class="no">“Rapor PDF'ini indir”, belge satırındaki “İndir”; Deniz Çalışan’ın raporu.</p>
+</section>
 
-  <div class="card">
-    <h3>6. Pano, mutabakat ve dışa aktarım <span class="tag">Yönetim · financial.reviewer</span></h3>
-    <ol>
-      <li>Girişte <strong>Ana Sayfa</strong>'daki operasyon panosunu okuyun. Mavi yazılı satırlar ilgili listeyi açar.</li>
-      <li><strong>İcmal ve Ödeme</strong> içinde <strong>Günlük mutabakat</strong>'ı açın, "Fark var" yazan günü açın ve farkların nedenini okuyun.</li>
-      <li><strong>Dışa aktarım</strong> sekmesinde <strong>Dışa aktar</strong>'a basın. Dosya "Hazır" olunca <strong>İndir</strong>'e basın: sistem neden indirdiğinizi sorar, sonra dosyadaki filigranı gösterir.</li>
-    </ol>
-  </div>
+<!-- ============================================================ -->
+<h2>3. Mali inceleme: talep ve hasar <span class="min">· 3 dakika</span></h2>
 
-  <p class="lead" style="margin-top:28px">Takıldığınız, garip bulduğunuz ya da beğenmediğiniz her şeyi not edin; hepsini düzeltirim.</p>
+<section class="step">
+  <h3><span class="n">7</span> Sabah ekranı</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">financial.reviewer</span> Fuat Mali Değerlendirici</span></div>
+  <div class="row"><span class="k">Nereye</span><span>ÇALIŞMA ALANI → <span class="q">Ana Sayfa</span> → “Operasyon panosu”</span></div>
+  <div class="row"><span class="k">Gösterin</span><span>İnceleme bekleyen icmaller 1 · 8.000,00 TRY; Vadesi yaklaşan mutabakatlar 1 · 2.500,00 TRY; Vadesi geçen mutabakatlar 1 · 500,00 TRY; Bekleyen geri ödemeler 1 · 1.200,00 TRY; “Karar bekleyen hasar yok.”</span></div>
+  <p class="say">Mali ekibin sabah ekranı: neyin beklediği, neyin vadesinin geçtiği tek bakışta görünüyor.</p>
+  <p class="no">İş Listem’in “Tümü” görünümüne geçmeyin (aşağıya bakın).</p>
+</section>
+
+<section class="step">
+  <h3><span class="n">8</span> Talep: ne istendi, sistem ne dedi</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">financial.reviewer</span></span></div>
+  <div class="row"><span class="k">Nereye</span><span>GÜNLÜK İŞLEMLER → <span class="q">Talepler ve Onaylar</span>. Önce alt başlığı gösterin: “Ne istendi, sistem ne dedi, kim ne karar verdi, hâlâ ne eksik.”</span></div>
+  <div class="row"><span class="k">Kayıt</span><span><strong>Melis Üye · Doğrudan hizmet · Onaylandı</strong> satırlarından alttaki (hizmet tarihi daha eski olan). Açılan sayfada hizmet “Poliklinik muayenesi” olmalı; fizyoterapi açılırsa da aynı noktalar geçerli.</span></div>
+  <div class="row"><span class="k">Gösterin</span><span>“Ne istendi” tablosu: Poliklinik muayenesi, istenen 1.500,00 TRY, onaylanan 1.500,00 TRY; <strong>“Sistem ne dedi” → “Kapsam değerlendirmesi: Uygun”</strong>; “Karar: Talep istendiği gibi onaylandı.”; “Hak ayırma”: “Kullanıldı”.</span></div>
+  <p class="say">Ne istendi, sistem ne dedi, kim ne karar verdi; hepsi tek sayfada. Denetimde biri sorduğunda cevap hazır.</p>
+  <p class="no">Sayfadaki belge formu (“Dosya seç”, “Belge türü”).</p>
+</section>
+
+<section class="step">
+  <h3><span class="n">9</span> Hasar: kurumun ve üyenin payı</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">financial.reviewer</span></span></div>
+  <div class="row"><span class="k">Nereye</span><span>GÜNLÜK İŞLEMLER → <span class="q">Hasarlar</span>. “ONAYLANAN TOPLAM” sütununu gösterin.</span></div>
+  <div class="row"><span class="k">Kayıt</span><span><strong>Melis Üye · Faturalandı · 1.500,00 TRY</strong> (referansa tıklayın)</span></div>
+  <div class="row"><span class="k">Gösterin</span><span>“Gönderimde sistemin değerlendirmesi: Sistem itiraz etmedi; satırlar otomatik karara bağlandı.”; “Karar toplamları”: Onaylanan toplam 1.500,00 TRY · Ödeyen toplamı 1.200,00 TRY · Üye payı toplamı 300,00 TRY.</span></div>
+  <p class="say">Her satır kendi kararını taşıyor: 1.500 liralık muayenenin 1.200’ünü kurum, 300’ünü Melis ödüyor.</p>
+  <p class="no">Bu sayfada basılacak bir şey yok; doğrudan listeye dönün.</p>
+</section>
+
+<section class="step">
+  <h3><span class="n">10</span> Hasar: sonradan gelen kesinti</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">financial.reviewer</span></span></div>
+  <div class="row"><span class="k">Nereye</span><span><span class="q">Hasarlar</span> listesine dönün</span></div>
+  <div class="row"><span class="k">Kayıt</span><span><strong>Melis Üye · Faturalandı · 2.000,00 TRY</strong> (fizyoterapi, 6 seans)</span></div>
+  <div class="row"><span class="k">Gösterin</span><span>Satır: Fizyoterapi seansı, 6 seans, 2.400,00 TRY. “Karar toplamları”: <strong>Satırların onaylanan toplamı 2.400,00 TRY · Kesinti / düzeltme -400,00 TRY · Net onaylanan toplam 2.000,00 TRY</strong>, altındaki cümle: “Onaylanan tutar, karardan sonra icmal incelemesinde faturaya uygulanan kesinti ya da hasara yazılan bir düzeltme nedeniyle düştü.”</span></div>
+  <p class="say">Altı seans 2.400 lira olarak onaylandı; sonra fatura incelemesinde 400 lira kesildi ve hasar bu kesintiyi kendi üzerinde gösteriyor. Şimdi aynı kesintiye hastanenin gözünden bakalım.</p>
+  <p class="small">Satırdaki 2.400,00 TRY ilk karardır ve değişmez; kesinti yalnız “Karar toplamları”nda görünür. Sorulursa böyle söyleyin.</p>
+  <p class="no">Bu sayfada basılacak bir şey yok.</p>
+</section>
+
+<!-- ============================================================ -->
+<h2>4. Hastanenin faturası ve icmali <span class="min">· 2 dakika</span></h2>
+
+<section class="step">
+  <h3><span class="n">11</span> Fatura kesintinin nedenini söyler</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">billing.a</span> Burak Faturalama</span></div>
+  <div class="row"><span class="k">Nereye</span><span>OPERASYONLAR → <span class="q">Hakediş ve fatura</span> → <span class="q">Faturalar</span></span></div>
+  <div class="row"><span class="k">Kayıt</span><span><strong>DEMO-0009</strong> (Kısmen onaylandı · 2.400,00 TRY)</span></div>
+  <div class="row"><span class="k">Gösterin</span><span>“Ödeyenin kararı” kartı: Gönderilen 2.400,00 TRY · Karar Kesinti · Kesinti 400,00 TRY · Onaylanan tutar 2.000,00 TRY · Gerekçe “Belge eksik – Bir seansın imzalı katılım formu eksik.” ve “Kesinti, bu faturanın hasarlarına dağıtımları oranında yazıldı; hasarların onaylı toplamı bu yüzden düştü.”</span></div>
+  <p class="say">Hastane aynı rakamı görüyor, nedenini de: bir seansın imzalı katılım formu eksik. Telefonla, e-postayla açıklama aramaya gerek kalmıyor.</p>
+  <p class="no">“Elektronik fatura numarası” kutusu ve “Kaydet”, “Fatura özetini PDF indir”, “İndir”. Listede DEMO-0001 (Taslak) satırını açmayın.</p>
+</section>
+
+<section class="step">
+  <h3><span class="n">12</span> Karara bağlanmış icmal</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">billing.a</span></span></div>
+  <div class="row"><span class="k">Nereye</span><span><span class="q">Hakediş ve fatura</span> → <span class="q">İcmaller</span></span></div>
+  <div class="row"><span class="k">Kayıt</span><span><strong>Kararlaştırıldı · 2 fatura · gönderilen 3.900,00 TRY · onaylanan 3.500,00 TRY</strong></span></div>
+  <div class="row"><span class="k">Gösterin</span><span>“Kararlar” tablosu: DEMO-0007 Onay 1.500,00 TRY; DEMO-0009 Kesinti, onaylanan 2.000,00 TRY, kesinti 400,00 TRY, “Belge eksik”. Toplamlar: Gönderilen 3.900,00 · Onaylanan 3.500,00 · Kesinti 400,00 TRY.</span></div>
+  <p class="say">Faturalar aylık icmalle gidiyor ve her fatura ayrı karara bağlanıyor: 3.900 gönderildi, 3.500 onaylandı; farkın tek nedeni o 400 liralık kesinti. Hasar, fatura ve icmal aynı rakamı söylüyor.</p>
+  <p class="no">“İcmal özetini PDF indir”, “Yeni icmal”. Listedeki Taslak icmali açmayın.</p>
+</section>
+
+<!-- ============================================================ -->
+<h2>5. İcmal kararı, ödeme ve geri ödeme <span class="min">· 3,5 dakika</span></h2>
+
+<section class="step">
+  <h3><span class="n">13</span> İncelemedeki icmal</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">financial.reviewer</span></span></div>
+  <div class="row"><span class="k">Nereye</span><span>FİNANS VE AĞ → <span class="q">İcmal ve Ödeme</span> (“İcmal incelemesi” sekmesi açılır)</span></div>
+  <div class="row"><span class="k">Kayıt</span><span><strong>İncelemede · 3 fatura · 8.000,00 TRY</strong> → “İncele”</span></div>
+  <div class="row"><span class="k">Gösterin</span><span>“3 faturanın 1 tanesi karar bekliyor.”; DEMO-0004 ve DEMO-0005 “Onay”, altında kararı verenin adı (Fuat Mali Değerlendirici); DEMO-0003 4.000,00 TRY “Karar bekliyor”. Toplamlar: Onaylanan “—” ve “Onaylanan, kesinti, iade ve red toplamları icmal karara bağlandığında yazılır.” En altta: “İcmali gönderen kişi ve eşik üstünde son kararı veren kişi bu adımı atamaz.”</span></div>
+  <p class="say">Bu ayın icmali yarı yolda: iki fatura onaylı, biri bekliyor. Toplamlar ancak icmal kapanınca yazılıyor, kimse yarım rakama bakıp yanılmıyor.</p>
+  <p class="no">Hiçbir satırda “Fatura kararı”; “Karar bekleyen faturayı aç”; “İcmali karara bağla”.</p>
+</section>
+
+<section class="step">
+  <h3><span class="n">14</span> Ödemeler: tam ödenen ve geciken</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">payer.approver</span> Pınar Ödeyici Onaylayıcı</span></div>
+  <div class="row"><span class="k">Nereye</span><span>FİNANS VE AĞ → <span class="q">İcmal ve Ödeme</span> (“Ödeme mutabakatları” açılır)</span></div>
+  <div class="row"><span class="k">Gösterin</span><span>Listede <strong>Mutabık · 3.500,00 / 3.500,00 TRY</strong> satırı: İCMAL sütunu 12. adımdaki icmalle aynı. Sonra <strong>Kısmen ödendi · “Vadesi geçti”</strong> satırını açın: Onaylanan 2.500,00 TRY · Ödenen 2.000,00 TRY · Vade “Vadesi geçti” · “Ödeme kayıtları · EFT-DEMO-0010” 2.000,00 TRY.</span></div>
+  <p class="say">Kesintili icmalin 3.500 lirası eksiksiz ödenmiş, durumu “Mutabık”. Bu ise eksik ödenmiş ve vadesi geçmiş; sistem bunu kendiliğinden işaretliyor.</p>
+  <p class="no">“Ödeme kaydet” formu.</p>
+</section>
+
+<section class="step">
+  <h3><span class="n">15</span> Ödeme onayı ayrı kişide</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">payer.approver</span></span></div>
+  <div class="row"><span class="k">Nereye</span><span><span class="q">Ödeme mutabakatları</span> listesine dönün</span></div>
+  <div class="row"><span class="k">Kayıt</span><span><strong>Onay bekliyor · 2.500,00 TRY</strong></span></div>
+  <div class="row"><span class="k">Gösterin</span><span>“Onayla” bölümündeki not: “Eşik üstünde icmali karara bağlayan kişi onay veremez; parola yeniden istenir.”</span></div>
+  <p class="say">Ödeme onayı ayrı bir kişinin işi. İcmale karar veren kendi kararını onaylayamıyor, onaylayan kişiden de parola yeniden isteniyor.</p>
+  <p class="no">“Onayla”, “İptal et”.</p>
+</section>
+
+<section class="step">
+  <h3><span class="n">16</span> Geri ödeme başvurusu makbuzla gelir</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">financial.reviewer</span></span></div>
+  <div class="row"><span class="k">Nereye</span><span><span class="q">İcmal ve Ödeme</span> → <span class="q">Geri ödeme incelemesi</span></span></div>
+  <div class="row"><span class="k">Kayıt</span><span><strong>Melis Üye · Poliklinik muayenesi · Demo Hastane · Gönderildi · 1.200,00 TRY</strong></span></div>
+  <div class="row"><span class="k">Gösterin</span><span>Hizmet, Sağlayıcı, İstenen 1.200,00 TRY, “Hesap (maskeli)” ve “Makbuz” tablosunda makbuz.pdf, “Temiz”.</span></div>
+  <p class="say">Üye cebinden ödediğinde makbuzla başvuruyor; mali ekip hizmeti, hastaneyi ve makbuzu tek ekranda görüyor.</p>
+  <p class="no">“Başvuru kararı” formu (“Tam onayla”, “Kısmen onayla”, “Reddet”, “Karara bağla”), “İndir”.</p>
+</section>
+
+<!-- ============================================================ -->
+<h2>6. Melis’in kendi ekranı <span class="min">· 2 dakika</span></h2>
+
+<section class="step">
+  <h3><span class="n">17</span> Haklarım</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">member.a</span> Melis Üye</span></div>
+  <div class="row"><span class="k">Nereye</span><span><span class="q">Haklarım</span> (açılış ekranı)</span></div>
+  <div class="row"><span class="k">Gösterin</span><span>“Ayrılmış miktar henüz kullanılmış sayılmaz.”; Sağlık bütçesi: Kullanılabilir 38.800,00 TRY · Ayrılmış 0,00 TRY · Kullanılmış 1.200,00 TRY; Fizyoterapi seansı: Kullanılabilir 10 seans · Ayrılmış 4 seans · Kullanılmış 6 seans; “Dönem” satırı yılın tamamını gösterir.</span></div>
+  <p class="say">Melis ne kaldığını, neyin kendisine ayrıldığını ve neyi kullandığını kendi ekranında görüyor; bunun için kimseyi aramasına gerek yok.</p>
+  <p class="no">“Konaklama ara”.</p>
+</section>
+
+<section class="step">
+  <h3><span class="n">18</span> Geri ödemesini izler</h3>
+  <div class="row"><span class="k">Hesap</span><span><span class="acc">member.a</span></span></div>
+  <div class="row"><span class="k">Nereye</span><span><span class="q">Geri ödemelerim</span> → listedeki tek kayıt (Gönderildi · Poliklinik muayenesi · 1.200,00 TRY)</span></div>
+  <div class="row"><span class="k">Gösterin</span><span>“Sonraki adım: Başvurunuz gönderildi. İnceleme sonucunu burada görebilirsiniz.”; “Ne oldu” zaman çizelgesi (Taslak → Gönderildi); hizmet, sağlayıcı ve maskeli IBAN.</span></div>
+  <p class="say">Az önce mali ekibin önünde duran başvurunun aynısını Melis kendi tarafından izliyor; karar çıktığında burada görecek.</p>
+  <p class="no">“Geri ödeme iste”.</p>
+</section>
+
+<!-- ============================================================ -->
+<h2>Sahnede kaçınılacaklar</h2>
+<ul>
+  <li><strong>DEMO-0001 taslak faturası</strong> (Burak Faturalama → Faturalar): bilerek dengesiz bırakılmış; ödenecek toplam 2.500,00 TRY, dağıtım 2.200,00 TRY, “Fark 300,00 TRY”.</li>
+  <li><strong>YÖNETİM → Bildirimler</strong> (ham olay adları görünür) ve <strong>YÖNETİM → Kod Sistemleri</strong>. İkisi de yalnız Ayşe Yönetici hesabında; bu hesap sunumda kullanılmıyor.</li>
+  <li><strong>Kişi sayfasındaki “Kayıtlar” sekmesi</strong> (Ayşe Yönetici): plan adı yerine “DEMO_STANDARD” kodu görünür.</li>
+  <li><strong>Pelin Sağlayıcı ile <code>/portal/claims</code> adresi</strong>: menüde yok; adres elle açılırsa “Bu işlem için yetkiniz yok.” der.</li>
+  <li><strong>Talep sayfalarındaki belge yükleme formları</strong> (“Dosya seç”, “Belge türü”, “Belge yükle”).</li>
+  <li><strong>Pelin Sağlayıcı’nın talep sayfasında “Ayrı vaka aç” ve “Provizyon PDF oluştur”</strong> (ikincisi Demet Tıbbi Değerlendirici’nin talep sayfasında da var).</li>
+  <li><strong>İş Listem → “Tümü” görünümü</strong>: bir iş başlığında tarih yıl-ay-gün biçiminde (ör. 2026-12-01) yazıyor (“Mutabakat farkı: … TRY, 1 kayıt”). Varsayılan görünüm temiz.</li>
+  <li><strong>Demet Tıbbi Değerlendirici ile hasar sayfası</strong>: açıklama sütununda “Demo veri: DEMO-0009” ve ham sözleşme rakamları görünür. Hasarları Fuat Mali Değerlendirici ile gösterin.</li>
+  <li><strong>Fuat Mali Değerlendirici ile Hak Sahipleri → Melis Üye → “Sağlık” sekmesi</strong>: son provada açılmadı; daha önce fizik tedavi hasarını kesintisiz 2.400 TRY gösteriyordu. Hasar toplamlarını Hasarlar menüsünden gösterin.</li>
+</ul>
+
+<h2>Denenmemiş işlemler</h2>
+<div class="note">
+  <p>Provada <strong>kayıt yazan hiçbir düğmeye basılmadı</strong>. Şunlar denenmedi: karar formları (“Fatura kararı”, “İcmali karara bağla”, “Karara bağla”), parolayı yeniden soran <strong>“Onayla”</strong>, belge ve dosya yüklemeleri, <strong>“Ödeme kaydet”</strong>, “Provizyon PDF oluştur”, elektronik fatura numarası “Kaydet”, Yeni talep formunda kişi ve hizmet seçmek ya da Uygunluk sorgusu, İş Listem’de “Üstlen” / “Bırak”, “Geri ödeme iste”, “Dışa aktar”. PDF ve “İndir” bağlantılarıyla inen dosyalar da açılıp kontrol edilmedi.</p>
+  <p>Bunları ya sahnede hiç tıklamayın ya da bir gün önce bir kez deneyin. <strong>Kayıt yazan her tıklama verileri değiştirir</strong>; bir sonraki sunum bu rehberdeki rakamları göstermez. Deneme yaptıysanız sunumdan önce veritabanı yeniden boşaltılıp uygulama yeniden başlatılmalı.</p>
+</div>
+
+<h2>Sorulursa</h2>
+<ul>
+  <li><strong>“Mali ekip ya da İK çalışanın tanısını görüyor mu?”</strong> Demet Tıbbi Değerlendirici’nin menüsünde “Tıbbi inceleme” var, Fuat Mali Değerlendirici’ninkinde yok. Giriş sayfasında İK kartı “Çalışan görünümü, tanı görmeden” diye yazar. Ters yönü de var: Pelin Sağlayıcı’nın vaka sayfasının altında “Hasar dosyaları rolünüze açık değil.” yazar.</li>
+  <li><strong>“Sağlık verisine erişim kayda geçiyor mu?”</strong> Demet Tıbbi Değerlendirici → rapor sayfasının altı: “Sağlık verisi içeren bir belgeyi indirmeniz ayrıca kayda geçer.” (İndir’e basmayın.)</li>
+  <li><strong>“Ödemeler nasıl mutabık tutuluyor?”</strong> Fuat Mali Değerlendirici → İcmal ve Ödeme → <span class="q">Günlük mutabakat</span>: satırlar “Dengede” ya da “Fark var”; sütunlar Mutabakata bağlanan / Ödenen / Fark (ör. 2.500,00 / 2.000,00 / 500,00 TRY). Listede kalın; detay sayfası ayrıntılıdır ve muhasebe sistemiyle karşılaştırmanın bu demoda yapılmadığını açıkça yazar.</li>
+  <li><strong>“Verileri dışarı alabilir miyiz?”</strong> Fuat Mali Değerlendirici → İcmal ve Ödeme → <span class="q">Dışa aktarım</span>: “Dosya filigranla çıkar, süresi dolar ve her indirme denetim kaydına yazılır.” Rapor seçenekleri: Sağlayıcı ekstresi, İcmal, Ödeme mutabakatları, Hasarlar (hassas), Mutabakat. “Dışa aktar”a basmayın.</li>
+</ul>
+
+<p class="small" style="margin-top:32px">Rehber, barındırılan demonun 11.12.2026 tarihli iki salt okunur provasındaki ekran metinlerine dayanır.</p>
+
 </main>
 </body>
 </html>

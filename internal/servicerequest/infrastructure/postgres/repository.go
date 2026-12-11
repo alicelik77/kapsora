@@ -66,7 +66,7 @@ func (Repository) CreateRequest(ctx context.Context, tx pgx.Tx, tenantID uuid.UU
 		ServiceDate:                  dateOf(in.ServiceDate),
 		RequestedStartAt:             in.RequestedStartAt, RequestedEndAt: in.RequestedEndAt,
 		Channel: in.Channel, SupersedesRequestID: optUUID(in.SupersedesRequestID),
-		ActorID: optUUID(in.ActorID),
+		ActorID: optUUID(in.ActorID), CreatedAt: in.CreatedAt,
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -91,7 +91,8 @@ func (Repository) GetRequest(ctx context.Context, tx pgx.Tx, tenantID, id uuid.U
 	scope application.Scope,
 ) (application.RequestRecord, error) {
 	row, err := sqlcgen.New(tx).GetServiceRequest(ctx, sqlcgen.GetServiceRequestParams{
-		TenantID: tenantID, ID: id, ScopeIds: scope.OrganizationIDs,
+		TenantID: tenantID, ID: id, AllowTenant: scope.AllowTenant, ScopeIds: scope.OrganizationIDs,
+		AllowedPersonID: optUUID(scope.AllowedPersonID), MemberPersonID: optUUID(scope.MemberPersonID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.RequestRecord{}, application.ErrRequestNotFound
@@ -107,7 +108,8 @@ func (Repository) LockRequest(ctx context.Context, tx pgx.Tx, tenantID, id uuid.
 	scope application.Scope,
 ) (application.RequestRecord, error) {
 	row, err := sqlcgen.New(tx).LockServiceRequest(ctx, sqlcgen.LockServiceRequestParams{
-		TenantID: tenantID, ID: id, ScopeIds: scope.OrganizationIDs,
+		TenantID: tenantID, ID: id, AllowTenant: scope.AllowTenant, ScopeIds: scope.OrganizationIDs,
+		AllowedPersonID: optUUID(scope.AllowedPersonID), MemberPersonID: optUUID(scope.MemberPersonID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.RequestRecord{}, application.ErrRequestNotFound
@@ -123,12 +125,14 @@ func (Repository) ListRequests(ctx context.Context, tx pgx.Tx, tenantID uuid.UUI
 	q application.RequestQuery,
 ) ([]application.RequestRecord, error) {
 	params := sqlcgen.ListServiceRequestsParams{
-		TenantID: tenantID, ScopeIds: q.Scope.OrganizationIDs,
+		TenantID: tenantID, AllowTenant: q.Scope.AllowTenant, ScopeIds: q.Scope.OrganizationIDs,
+		AllowedPersonID: optUUID(q.Scope.AllowedPersonID), MemberPersonID: optUUID(q.Scope.MemberPersonID),
 		Status: optionalString(q.Status), Channel: optionalString(q.Channel),
 		PersonID: optUUID(q.PersonID), ProgramID: optUUID(q.ProgramID),
 		ProviderID:      optUUID(q.ProviderOrganizationID),
 		ServiceDateFrom: optDate(q.ServiceDateFrom), ServiceDateTo: optDate(q.ServiceDateTo),
 		CreatedFrom: q.CreatedFrom, CreatedTo: q.CreatedTo,
+		CreatedDateFrom: optDate(q.CreatedDateFrom), CreatedDateTo: optDate(q.CreatedDateTo), CreatorID: optUUID(q.CreatorID),
 		PageSize: pageSize(q.PageSize),
 	}
 	if q.After != nil {
@@ -262,7 +266,7 @@ func (Repository) CreateVersion(ctx context.Context, tx pgx.Tx, tenantID uuid.UU
 		TenantID: tenantID, ServiceRequestID: in.ServiceRequestID, VersionNo: versionNo(in.VersionNo),
 		ReturnedAt: in.ReturnedAt, ReturnedBy: optUUID(in.ReturnedBy),
 		ReturnReasonCode: in.ReturnReasonCode, ReturnReasonText: in.ReturnReasonText,
-		ActorID: optUUID(in.ActorID),
+		ActorID: optUUID(in.ActorID), CreatedAt: in.CreatedAt,
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -369,6 +373,7 @@ func (Repository) ListItems(ctx context.Context, tx pgx.Tx, tenantID, versionID 
 			ApprovedQuantity:   trimDecimalPtr(row.ApprovedQuantity),
 			ApprovedAmount:     trimDecimalPtr(row.ApprovedAmount),
 			DecisionReasonCode: row.DecisionReasonCode,
+			ServiceCode:        row.ServiceCode, ServiceName: row.ServiceName,
 		})
 	}
 	return out, nil
@@ -532,6 +537,18 @@ func (Repository) ListServiceDefinitions(ctx context.Context, tx pgx.Tx, tenantI
 func (r Repository) LoadEligibility(ctx context.Context, tx pgx.Tx, tenantID, personID uuid.UUID,
 	programID *uuid.UUID, serviceDate time.Time,
 ) (application.EligibilityInput, error) {
+	return r.loadEligibility(ctx, tx, tenantID, personID, programID, serviceDate, nil)
+}
+
+func (r Repository) LoadBookingEligibility(ctx context.Context, tx pgx.Tx, tenantID, personID, programID uuid.UUID,
+	serviceDate time.Time, hold application.BookingHold,
+) (application.EligibilityInput, error) {
+	return r.loadEligibility(ctx, tx, tenantID, personID, &programID, serviceDate, &hold)
+}
+
+func (r Repository) loadEligibility(ctx context.Context, tx pgx.Tx, tenantID, personID uuid.UUID,
+	programID *uuid.UUID, serviceDate time.Time, hold *application.BookingHold,
+) (application.EligibilityInput, error) {
 	day := benefitdomain.DateOnly(serviceDate)
 	q := sqlcgen.New(tx)
 	out := application.EligibilityInput{Person: eligibility.Person{ID: personID}}
@@ -580,23 +597,56 @@ func (r Repository) LoadEligibility(ctx context.Context, tx pgx.Tx, tenantID, pe
 		program = *programID
 	}
 	active := eligibility.SelectEnrollments(out.Enrollments, program, day)
+	if hold != nil {
+		if hold.BookingID == uuid.Nil || hold.ReservationID == uuid.Nil || hold.EnrollmentID == uuid.Nil ||
+			hold.PlanVersionID == uuid.Nil || hold.DefinitionID == uuid.Nil || hold.AccountID == uuid.Nil ||
+			hold.ServiceDefinitionID == uuid.Nil || !hold.UnitFactor.IsPositive() || !hold.Units.IsPositive() {
+			return application.EligibilityInput{}, application.ErrBookingHoldInvalid
+		}
+		active = eligibility.SelectEnrollmentsFor(out.Enrollments, program, hold.EnrollmentID, day)
+	}
 	if len(active) == 0 {
 		return out, nil
 	}
-	version, err := benefitapp.ResolvePlanVersion(ctx, tx, tenantID, active[0].PlanID, day)
-	switch {
-	case errors.Is(err, benefitapp.ErrNoPublishedVersion):
-		return out, nil
-	case err != nil:
-		return application.EligibilityInput{}, err
+	var versionID uuid.UUID
+	if hold != nil {
+		version, err := q.GetPlanVersion(ctx, sqlcgen.GetPlanVersionParams{TenantID: tenantID, ID: hold.PlanVersionID})
+		if err != nil || version.PlanID != active[0].PlanID ||
+			(version.Status != "PUBLISHED" && version.Status != "RETIRED") ||
+			!version.ValidFrom.Valid || day.Before(benefitdomain.DateOnly(version.ValidFrom.Time)) ||
+			(version.ValidTo.Valid && !day.Before(benefitdomain.DateOnly(version.ValidTo.Time))) {
+			return application.EligibilityInput{}, application.ErrBookingHoldInvalid
+		}
+		versionID = version.ID
+		reservation, err := q.GetEntitlementReservation(ctx, sqlcgen.GetEntitlementReservationParams{TenantID: tenantID, ID: hold.ReservationID})
+		if err != nil || reservation.ReferenceType != ledger.ReferenceBooking || reservation.ReferenceID != hold.BookingID ||
+			reservation.EntitlementAccountID != hold.AccountID || reservation.Status != ledger.ReservationHeld {
+			return application.EligibilityInput{}, application.ErrBookingHoldInvalid
+		}
+		quantity, err := benefitdomain.ParseQuantity(reservation.Quantity)
+		consumed, consumedErr := benefitdomain.ParseQuantity(reservation.ConsumedQuantity)
+		released, releasedErr := benefitdomain.ParseQuantity(reservation.ReleasedQuantity)
+		if err != nil || consumedErr != nil || releasedErr != nil || quantity.Cmp(hold.Units) != 0 ||
+			!consumed.IsZero() || !released.IsZero() {
+			return application.EligibilityInput{}, application.ErrBookingHoldInvalid
+		}
+	} else {
+		version, err := benefitapp.ResolvePlanVersion(ctx, tx, tenantID, active[0].PlanID, day)
+		switch {
+		case errors.Is(err, benefitapp.ErrNoPublishedVersion):
+			return out, nil
+		case err != nil:
+			return application.EligibilityInput{}, err
+		}
+		versionID = version.ID
 	}
-	out.PlanVersion = &eligibility.PlanVersion{ID: version.ID}
+	out.PlanVersion = &eligibility.PlanVersion{ID: versionID}
 
 	// The submit gate reads the same mapping the check reads, out of the same table: the
 	// two answers must not be able to differ, because the gate is what turns the check's
 	// answer into a decision the member lives with.
 	mappings, err := q.ListEligibilityMappings(ctx, sqlcgen.ListEligibilityMappingsParams{
-		TenantID: tenantID, PlanVersionID: version.ID, ServiceDate: dateOf(day),
+		TenantID: tenantID, PlanVersionID: versionID, ServiceDate: dateOf(day),
 	})
 	if err != nil {
 		return application.EligibilityInput{}, fmt.Errorf("servicerequest: list entitlement mappings: %w", err)
@@ -609,6 +659,13 @@ func (r Repository) LoadEligibility(ctx context.Context, tx pgx.Tx, tenantID, pe
 		}
 		out.Mappings[m.ServiceDefinitionID] = eligibility.Mapping{
 			EntitlementCode: m.EntitlementCode, UnitFactor: factor,
+			DefinitionID: m.EntitlementDefinitionID, UnitType: m.UnitType,
+		}
+	}
+	if hold != nil {
+		mapping, ok := out.Mappings[hold.ServiceDefinitionID]
+		if !ok || mapping.DefinitionID != hold.DefinitionID || mapping.UnitType != "NIGHT" || mapping.UnitFactor.Cmp(hold.UnitFactor) != 0 {
+			return application.EligibilityInput{}, application.ErrBookingHoldInvalid
 		}
 	}
 
@@ -620,10 +677,16 @@ func (r Repository) LoadEligibility(ctx context.Context, tx pgx.Tx, tenantID, pe
 		if a.Status != ledger.AccountOpen {
 			continue
 		}
+		if hold != nil && (a.ID != hold.AccountID || a.Definition.ID != hold.DefinitionID) {
+			continue
+		}
 		out.Accounts = append(out.Accounts, eligibility.Account{
 			ID: a.ID, EntitlementCode: a.Definition.Code, UnitType: a.Definition.UnitType,
 			Available: a.Balances.Available, AllowOverdraft: a.Definition.AllowOverdraft, Shared: a.Shared,
 		})
+	}
+	if hold != nil && len(out.Accounts) != 1 {
+		return application.EligibilityInput{}, application.ErrBookingHoldInvalid
 	}
 	return out, nil
 }
@@ -733,6 +796,23 @@ func (Repository) CreateRuleEvaluation(ctx context.Context, tx pgx.Tx, tenantID 
 		return uuid.Nil, fmt.Errorf("servicerequest: create rule evaluation results: %w", err)
 	}
 	return header.ID, nil
+}
+
+// ListDocumentEvidence implements application.Repository.
+func (Repository) ListDocumentEvidence(ctx context.Context, tx pgx.Tx, tenantID, requestID uuid.UUID,
+	providerID *uuid.UUID, requiredTypes []string,
+) ([]application.DocumentEvidence, error) {
+	rows, err := sqlcgen.New(tx).ListServiceRequestDocumentEvidence(ctx, sqlcgen.ListServiceRequestDocumentEvidenceParams{
+		TenantID: tenantID, RequestID: requestID, ProviderID: optUUID(providerID), RequiredTypes: requiredTypes,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("servicerequest: read document evidence: %w", err)
+	}
+	out := make([]application.DocumentEvidence, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, application.DocumentEvidence{DocumentID: row.ID, DocumentTypeCode: row.DocumentTypeCode})
+	}
+	return out, nil
 }
 
 // reviewSetting is the shape of the platform.tenant_setting document. A program named in

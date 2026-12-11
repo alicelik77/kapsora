@@ -69,8 +69,9 @@ type PersonPatch struct {
 }
 
 // ValidateNew normalises and validates a create command in place, reporting every problem
-// at once so a form can be corrected in one round trip.
-func ValidateNew(n *NewPerson, today time.Time) error {
+// at once so a form can be corrected in one round trip. now is the current moment in the
+// zone whose calendar decides what "today" is (see checkBirthDate).
+func ValidateNew(n *NewPerson, now time.Time) error {
 	ve := &ValidationError{}
 	n.FirstName = CleanName(n.FirstName)
 	n.MiddleName = CleanName(n.MiddleName)
@@ -78,7 +79,7 @@ func ValidateNew(n *NewPerson, today time.Time) error {
 	checkName(ve, "firstName", n.FirstName, true)
 	checkName(ve, "middleName", n.MiddleName, false)
 	checkName(ve, "lastName", n.LastName, true)
-	checkBirthDate(ve, n.BirthDate, today)
+	checkBirthDate(ve, n.BirthDate, now)
 	if n.SexAtBirth != "" && !contains(SexAtBirthValues, n.SexAtBirth) {
 		ve.Add("sexAtBirth", "ENUM", "geçersiz cinsiyet değeri")
 	}
@@ -87,7 +88,7 @@ func ValidateNew(n *NewPerson, today time.Time) error {
 }
 
 // ValidatePatch normalises and validates a merge-patch in place.
-func ValidatePatch(p *PersonPatch, today time.Time) error {
+func ValidatePatch(p *PersonPatch, now time.Time) error {
 	ve := &ValidationError{}
 	if p.FirstName != nil {
 		*p.FirstName = CleanName(*p.FirstName)
@@ -101,7 +102,7 @@ func ValidatePatch(p *PersonPatch, today time.Time) error {
 		*p.LastName = CleanName(*p.LastName)
 		checkName(ve, "lastName", *p.LastName, true)
 	}
-	checkBirthDate(ve, p.BirthDate, today)
+	checkBirthDate(ve, p.BirthDate, now)
 	if p.SexAtBirth != nil && !contains(SexAtBirthValues, *p.SexAtBirth) {
 		ve.Add("sexAtBirth", "ENUM", "geçersiz cinsiyet değeri")
 	}
@@ -183,16 +184,26 @@ func checkName(ve *ValidationError, field, value string, required bool) {
 	}
 }
 
-func checkBirthDate(ve *ValidationError, d *time.Time, today time.Time) {
+// checkBirthDate refuses a birth date after today. The birth date is a calendar day (a
+// date-only value at UTC midnight) and today is the calendar day of now in now's own zone,
+// so the two are compared day to day: at 00:30 in Istanbul, 21:30 UTC, a child born that
+// Istanbul day is born today, not tomorrow.
+func checkBirthDate(ve *ValidationError, d *time.Time, now time.Time) {
 	if d == nil {
 		return
 	}
 	switch {
-	case d.After(today):
+	case calendarDay(d.UTC()).After(calendarDay(now)):
 		ve.Add("birthDate", "RANGE", "doğum tarihi gelecekte olamaz")
 	case d.Before(EarliestBirthDate):
 		ve.Add("birthDate", "RANGE", "doğum tarihi 1900-01-01 sonrası olmalı")
 	}
+}
+
+// calendarDay is the date of t in t's own zone, as midnight UTC of that date.
+func calendarDay(t time.Time) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
 func contains(list []string, v string) bool {

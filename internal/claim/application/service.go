@@ -22,22 +22,24 @@ import (
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/db"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
+	"github.com/celikbros/kapsora/internal/platform/idempotency"
 )
 
 // Service implements the claim use cases.
 type Service struct {
-	pool           *pgxpool.Pool
-	repo           Repository
-	pricing        PricingPort
-	rules          RulesPort
-	authorizations AuthorizationPort
-	reports        ReportCoveragePort
-	policies       PolicyPort
-	workItems      WorkItemPort
-	audit          audit.Recorder
-	cursors        *httpx.CursorCodec
-	logger         *slog.Logger
-	now            func() time.Time
+	pool                *pgxpool.Pool
+	repo                Repository
+	pricing             PricingPort
+	rules               RulesPort
+	authorizations      AuthorizationPort
+	reports             ReportCoveragePort
+	batchGroupingHealth BatchGroupingHealthPort
+	policies            PolicyPort
+	workItems           WorkItemPort
+	audit               audit.Recorder
+	cursors             *httpx.CursorCodec
+	logger              *slog.Logger
+	now                 func() time.Time
 }
 
 // Deps are the collaborators of the service. Every port has a default that refuses or does
@@ -55,7 +57,8 @@ type Deps struct {
 	// Authorizations is WP-I4-02's hold: consume a line, give back a refused claim's.
 	Authorizations AuthorizationPort
 	// Reports is WP-I5-02's coverage port.
-	Reports ReportCoveragePort
+	Reports             ReportCoveragePort
+	BatchGroupingHealth BatchGroupingHealthPort
 	// Policies is WP-I4-03 section 2.4's approval policy lookup.
 	Policies PolicyPort
 	// WorkItems raises the work a routed claim is, inside the submit's transaction.
@@ -102,7 +105,8 @@ func New(d Deps) (*Service, error) {
 	}
 	return &Service{
 		pool: d.Pool, repo: d.Repo, pricing: d.Pricing, rules: d.Rules,
-		authorizations: d.Authorizations, reports: d.Reports, policies: d.Policies,
+		batchGroupingHealth: d.BatchGroupingHealth,
+		authorizations:      d.Authorizations, reports: d.Reports, policies: d.Policies,
 		workItems: d.WorkItems, audit: d.Audit, cursors: d.Cursors,
 		logger: d.Logger, now: d.Now,
 	}, nil
@@ -177,7 +181,7 @@ func (s *Service) recordDenial(ctx context.Context, rc identity.RequestContext,
 		return s.recordAccess(ctx, tx, rc, personID, claimID, audit.AccessView, req, audit.OutcomeDenied)
 	})
 	if err != nil {
-		s.logger.Error("claim: could not record a denied clinical access", "error", err)
+		s.logger.Error("claim: could not record a denied clinical access", "request_id", httpx.RequestIDFrom(ctx), "error_type", fmt.Sprintf("%T", err))
 	}
 }
 
@@ -217,21 +221,15 @@ func (s *Service) projectionFor(ctx context.Context, tx pgx.Tx, rc identity.Requ
 			sensitivity = value
 		}
 	}
-	return healthapp.DecideProjection(rc, sensitivity, req)
-}
-
-// checkProviderScope refuses a provider-scoped caller acting for somebody else's provider.
-func checkProviderScope(rc identity.RequestContext, organizationID uuid.UUID) error {
-	scope := scopeOf(rc)
-	if !scope.Restricted() {
-		return nil
-	}
-	for _, id := range scope.OrganizationIDs {
-		if id == organizationID {
-			return nil
-		}
-	}
-	return ErrProviderScope
+	decision, err := healthapp.DecideProjection(rc, sensitivity, req, healthapp.ClinicalResource{
+		PersonID: record.PersonID, ProviderOrganizationID: &record.ProviderOrganizationID,
+	})
+	idempotency.RecordClinicalAuthority(ctx, idempotency.ClinicalAuthority{
+		Kind: "CLAIM", ResourceID: record.ID, PersonID: record.PersonID,
+		ProviderOrganizationID: &record.ProviderOrganizationID,
+		Projection:             string(decision.Projection), Sensitive: sensitivity == healthdomain.SensitivitySensitive,
+	})
+	return decision, err
 }
 
 // referenceEncoding is the alphabet a claim reference's random tail is rendered in: upper
@@ -265,6 +263,12 @@ func actorPtr(id uuid.UUID) *uuid.UUID {
 		return nil
 	}
 	return &id
+}
+
+// timeRef is the service clock's moment as a create row carries it, in UTC.
+func timeRef(t time.Time) *time.Time {
+	t = t.UTC()
+	return &t
 }
 
 func nullUUID(id uuid.UUID) uuid.NullUUID {

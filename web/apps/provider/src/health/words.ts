@@ -72,18 +72,6 @@ export function qty(value: string | null | undefined): string {
 /** Reason codes are machine words: upper-case, no spaces, at most eighty characters. */
 export const REASON_CODE = /^[A-Z][A-Z0-9_.:-]{1,79}$/;
 
-/** Today as the ISO day the date inputs want. */
-export function today(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-/** A day some days from today, as the ISO day the date inputs want. */
-export function daysFromToday(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
 /** Now as the local datetime the datetime-local input wants, to the minute. */
 export function nowLocal(): string {
   const d = new Date();

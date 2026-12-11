@@ -11,6 +11,9 @@ import (
 	"github.com/celikbros/kapsora/internal/audit"
 	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/billing/domain"
+	"github.com/celikbros/kapsora/internal/billing/settings"
+	policyapp "github.com/celikbros/kapsora/internal/healthfinancepolicy/application"
+	policydomain "github.com/celikbros/kapsora/internal/healthfinancepolicy/domain"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
 	"github.com/celikbros/kapsora/internal/platform/outbox"
@@ -65,7 +68,7 @@ func (s *Service) CreateBatch(ctx context.Context, rc identity.RequestContext,
 	if err != nil {
 		return BatchView{}, err
 	}
-	if err := checkProviderScope(rc, in.ProviderOrganizationID); err != nil {
+	if err := checkBatchCreateScope(rc, in.ProviderOrganizationID); err != nil {
 		return BatchView{}, err
 	}
 
@@ -84,8 +87,26 @@ func (s *Service) CreateBatch(ctx context.Context, rc identity.RequestContext,
 		if !identity.Found || !identity.IsProvider {
 			return ErrProviderUnknown
 		}
+		if in.PayerOrganizationID != nil {
+			valid, err := s.batches.PayerBelongsToTenant(ctx, tx, rc.TenantID, *in.PayerOrganizationID)
+			if err != nil {
+				return err
+			}
+			if !valid {
+				return &domain.ValidationError{Fields: []domain.FieldError{{
+					Field: "payerOrganizationId", Code: "REFERENCE", Message: "bu tenant'ın kurumu olmalı",
+				}}}
+			}
+		}
 
 		record, err := s.createBatchWithReference(ctx, tx, rc, in, validated)
+		if err != nil {
+			return err
+		}
+		// Use the same header projection as detail so the returned name belongs to the
+		// actual stored relationship, including historical SPONSOR relationships.
+		record, err = s.batches.GetBatch(ctx, tx, rc.TenantID, record.ID,
+			Scope{OrganizationIDs: []uuid.UUID{in.ProviderOrganizationID}})
 		if err != nil {
 			return err
 		}
@@ -124,6 +145,7 @@ func (s *Service) createBatchWithReference(ctx context.Context, tx pgx.Tx,
 			PayerOrganizationID: in.PayerOrganizationID, DomainCode: validated.DomainCode,
 			CurrencyCode: validated.CurrencyCode, PeriodFrom: validated.Period.From,
 			PeriodTo: validated.Period.To, ActorID: actorPtr(rc.Principal.ActorID),
+			CreatedAt: timeRef(s.now()),
 		})
 		if err == nil {
 			return record, nil
@@ -157,11 +179,11 @@ func (s *Service) PutBatchInvoices(ctx context.Context, rc identity.RequestConte
 		if err := s.requireBatches(); err != nil {
 			return err
 		}
-		record, err := s.batches.LockBatch(ctx, tx, rc.TenantID, batchID, scopeOf(rc))
+		record, err := s.batches.LockBatch(ctx, tx, rc.TenantID, batchID, billingPermissionReadScope(rc, PermissionBatchCreate))
 		if err != nil {
 			return err
 		}
-		if err := checkProviderScope(rc, record.ProviderOrganizationID); err != nil {
+		if err := checkBillingOperationScope(rc, PermissionBatchCreate, record.ProviderOrganizationID); err != nil {
 			return err
 		}
 		if !domain.CanPutBatchInvoices(record.Status) {
@@ -191,10 +213,14 @@ func (s *Service) PutBatchInvoices(ctx context.Context, rc identity.RequestConte
 		}
 
 		rows := make([]NewBatchInvoiceRow, 0, len(ordered))
+		selected := make([]BatchCandidate, 0, len(ordered))
 		total := zero()
 		for _, id := range ordered {
 			candidate, found := byInvoice[id]
 			if !found {
+				return &MixedBatchError{Field: "invoiceId", InvoiceID: id}
+			}
+			if candidate.ProviderOrganizationID != record.ProviderOrganizationID {
 				return &MixedBatchError{Field: "invoiceId", InvoiceID: id}
 			}
 			if err := checkBatchFit(record, candidate); err != nil {
@@ -207,11 +233,16 @@ func (s *Service) PutBatchInvoices(ctx context.Context, rc identity.RequestConte
 				}
 			}
 			amount := quantityOrZero(candidate.PayableAmount)
+			selected = append(selected, candidate)
 			total = total.Add(amount)
 			rows = append(rows, NewBatchInvoiceRow{
 				BatchID: record.ID, InvoiceID: id, SubmittedAmount: amount.String(),
 				ActorID: actorPtr(rc.Principal.ActorID),
 			})
+		}
+		eligibilityAudit, err := s.batchEligibility(ctx, tx, rc.TenantID, record, selected, "membership.put")
+		if err != nil {
+			return err
 		}
 
 		// Replace the whole set: an endpoint that added one invoice at a time would make "the
@@ -237,15 +268,19 @@ func (s *Service) PutBatchInvoices(ctx context.Context, rc identity.RequestConte
 		if !touched {
 			return ErrVersionMismatch
 		}
-		if err := s.recordBatch(ctx, tx, rc, "batch.invoices.put", record.ID, map[string]any{
+		detail := map[string]any{
 			"reference":       record.Reference,
 			"invoice_count":   len(rows),
 			"submitted_total": total.String(),
 			"currency_code":   record.CurrencyCode,
-		}); err != nil {
+		}
+		for key, value := range eligibilityAudit {
+			detail[key] = value
+		}
+		if err := s.recordBatch(ctx, tx, rc, "batch.invoices.put", record.ID, detail); err != nil {
 			return err
 		}
-		out, err = s.loadBatch(ctx, tx, rc, record.ID)
+		out, err = s.loadBatch(ctx, tx, rc, record.ID, PermissionBatchCreate)
 		return err
 	})
 	if err != nil {
@@ -314,15 +349,15 @@ func (s *Service) SubmitBatch(ctx context.Context, rc identity.RequestContext,
 	batchID uuid.UUID, expected int64,
 ) (BatchView, error) {
 	var out BatchView
-	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.withBatchSubmitTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		if err := s.requireBatches(); err != nil {
 			return err
 		}
-		record, err := s.batches.LockBatch(ctx, tx, rc.TenantID, batchID, scopeOf(rc))
+		record, err := s.batches.LockBatch(ctx, tx, rc.TenantID, batchID, billingPermissionReadScope(rc, PermissionBatchSubmit))
 		if err != nil {
 			return err
 		}
-		if err := checkProviderScope(rc, record.ProviderOrganizationID); err != nil {
+		if err := checkBillingOperationScope(rc, PermissionBatchSubmit, record.ProviderOrganizationID); err != nil {
 			return err
 		}
 		if !domain.CanSubmitBatch(record.Status) {
@@ -336,13 +371,141 @@ func (s *Service) SubmitBatch(ctx context.Context, rc identity.RequestContext,
 		if err != nil {
 			return err
 		}
-		values, err := s.settingsFor(ctx, tx, rc.TenantID)
+		memberIDs := make([]uuid.UUID, 0, len(members))
+		for _, member := range members {
+			memberIDs = append(memberIDs, member.InvoiceID)
+		}
+		var lockedCandidates []BatchCandidate
+		if s.coupledBatchPolicyResolver != nil {
+			repo, ok := s.batches.(BatchEligibilityRepository)
+			if !ok {
+				return policyapp.ErrMonthlyCountConfiguration
+			}
+			lockedCandidates, err = repo.LockBatchCandidates(ctx, tx, rc.TenantID, memberIDs)
+			if err != nil {
+				return err
+			}
+			if len(lockedCandidates) != len(memberIDs) {
+				return &MixedBatchError{Field: "invoiceId"}
+			}
+			for _, candidate := range lockedCandidates {
+				if candidate.ProviderOrganizationID != record.ProviderOrganizationID {
+					return &MixedBatchError{Field: "invoiceId", InvoiceID: candidate.InvoiceID}
+				}
+				if err = checkBatchFit(record, candidate); err != nil {
+					return err
+				}
+				if candidate.LiveBatchID != uuid.Nil && candidate.LiveBatchID != record.ID {
+					return &InvoiceBatchedError{InvoiceID: candidate.InvoiceID, InvoiceNumber: candidate.InvoiceNumber, LiveBatchID: candidate.LiveBatchID}
+				}
+			}
+		}
+		payer := uuid.Nil
+		if record.PayerOrganizationID != nil {
+			payer = *record.PayerOrganizationID
+		}
+		now := s.now().UTC()
+		thresholdDecision, err := s.financeDecision(ctx, tx, rc.TenantID, record.ID, payer,
+			policydomain.BatchDecisionThreshold, "batch.submit", record.CurrencyCode, now)
 		if err != nil {
 			return err
 		}
-		if len(members) < values.BatchMinInvoices || len(members) > values.BatchMaxInvoices {
+		var countDecision policyapp.BatchCountDecision
+		var eligibilityDecision policyapp.BatchEligibilityDecision
+		var coupledDecision policyapp.CoupledBatchPolicyDecision
+		if s.coupledBatchPolicyResolver != nil {
+			coupledDecision, err = s.coupledBatchPolicyResolver.ResolveCoupledBatchPolicy(ctx, policyapp.CoupledBatchPolicyRequest{
+				Tx: tx, TenantID: rc.TenantID, BatchID: record.ID, PayerID: payer, PeriodFrom: record.PeriodFrom, PeriodTo: record.PeriodTo, DomainCode: record.DomainCode})
+			if err != nil {
+				return err
+			}
+			countDecision, eligibilityDecision = coupledDecision.Count, coupledDecision.Eligibility
+		} else if s.batchCountPolicyResolver != nil {
+			countDecision, err = s.batchCountPolicyResolver.ResolveBatchCounts(ctx, policyapp.BatchCountDecisionRequest{
+				Tx: tx, TenantID: rc.TenantID, BatchID: record.ID, PayerID: payer,
+				PeriodFrom: record.PeriodFrom,
+			})
+			if err != nil {
+				return err
+			}
+		}
+		var values settings.Values
+		if countDecision.Active && thresholdDecision.Active {
+			values = settings.Defaults()
+		} else if countDecision.Active || thresholdDecision.Active {
+			var excluded []string
+			if countDecision.Active {
+				excluded = append(excluded, settings.KeyBatchMinInvoices, settings.KeyBatchMaxInvoices)
+			}
+			if thresholdDecision.Active {
+				excluded = append(excluded, settings.KeyBatchDecisionThreshold)
+			}
+			values, err = settings.LoadExcept(ctx, tx, rc.TenantID, excluded...)
+		} else {
+			values, err = s.settingsFor(ctx, tx, rc.TenantID)
+		}
+		if err != nil {
+			return err
+		}
+		minimum, maximum := values.BatchMinInvoices, values.BatchMaxInvoices
+		if countDecision.Active {
+			minimum, maximum = countDecision.Minimum, countDecision.Maximum
+		}
+		var monthlyDecision policyapp.MonthlyCountDecision
+		if s.coupledBatchPolicyResolver != nil {
+			if s.monthlyCountResolver == nil {
+				return policyapp.ErrMonthlyCountConfiguration
+			}
+			monthlyDecision, err = s.monthlyCountResolver.ResolveMonthlyCount(ctx, policyapp.MonthlyCountDecisionRequest{
+				Tx: tx, TenantID: rc.TenantID, BatchID: record.ID, ProviderID: record.ProviderOrganizationID, PayerID: payer,
+				BatchRowVersion: record.RowVersion, DomainCode: record.DomainCode, CurrencyCode: record.CurrencyCode,
+				PeriodFrom: record.PeriodFrom, PeriodTo: record.PeriodTo, MemberIDs: memberIDs, Minimum: minimum, Maximum: maximum, Coupled: coupledDecision})
+			if err != nil {
+				return err
+			}
+			if monthlyDecision.Active {
+				minimum, maximum = monthlyDecision.Evaluation.EffectiveMinimum, monthlyDecision.Evaluation.EffectiveMaximum
+			}
+		}
+		if len(members) < minimum || len(members) > maximum {
 			return &BatchSizeError{
-				Count: len(members), Min: values.BatchMinInvoices, Max: values.BatchMaxInvoices,
+				Count: len(members), Min: minimum, Max: maximum,
+			}
+		}
+		var eligibilityAudit map[string]any
+		if s.batchEligibilityResolver != nil {
+			if s.coupledBatchPolicyResolver == nil {
+				eligibilityDecision, err = s.batchEligibilityResolver.ResolveBatchEligibility(ctx, policyapp.BatchEligibilityRequest{
+					Tx: tx, TenantID: rc.TenantID, BatchID: record.ID, PayerID: payer,
+					PeriodFrom: record.PeriodFrom, PeriodTo: record.PeriodTo, DomainCode: record.DomainCode,
+				})
+			}
+			if err != nil {
+				return err
+			}
+			if eligibilityDecision.Active {
+				candidates := lockedCandidates
+				if s.coupledBatchPolicyResolver == nil {
+					candidates, err = s.batches.BatchCandidates(ctx, tx, rc.TenantID, memberIDs)
+					if err != nil {
+						return err
+					}
+				}
+				if len(candidates) != len(memberIDs) {
+					return &MixedBatchError{Field: "invoiceId"}
+				}
+				for _, candidate := range candidates {
+					if candidate.ProviderOrganizationID != record.ProviderOrganizationID {
+						return &MixedBatchError{Field: "invoiceId", InvoiceID: candidate.InvoiceID}
+					}
+					if err := checkBatchFit(record, candidate); err != nil {
+						return err
+					}
+				}
+				eligibilityAudit, err = s.batchEligibility(ctx, tx, rc.TenantID, record, candidates, "batch.submit", eligibilityDecision)
+				if err != nil {
+					return err
+				}
 			}
 		}
 
@@ -353,11 +516,14 @@ func (s *Service) SubmitBatch(ctx context.Context, rc identity.RequestContext,
 		for _, member := range members {
 			total = total.Add(quantityOrZero(member.SubmittedAmount))
 		}
-		if err := requireStepUp(rc, total, quantityOrZero(values.BatchDecisionThreshold)); err != nil {
+		threshold := quantityOrZero(values.BatchDecisionThreshold)
+		if thresholdDecision.Active {
+			threshold = thresholdDecision.Decision.Value.Decimal
+		}
+		if err := requireStepUp(rc, total, threshold); err != nil {
 			return err
 		}
 
-		now := s.now().UTC()
 		submitted, err := s.batches.SubmitBatch(ctx, tx, rc.TenantID, record.ID, SubmitBatchRow{
 			SubmittedAt: now, SubmittedBy: rc.Principal.ActorID,
 			InvoiceCount: len(members), SubmittedTotal: total.String(),
@@ -406,15 +572,53 @@ func (s *Service) SubmitBatch(ctx context.Context, rc identity.RequestContext,
 		if err := s.notifyBatchSubmitted(ctx, tx, rc, record, total, now); err != nil {
 			return err
 		}
-		if err := s.recordBatch(ctx, tx, rc, "batch.submit", record.ID, map[string]any{
+		var shadow policyapp.BatchComparison
+		if s.batchPolicyObserver != nil && (!countDecision.Active || !thresholdDecision.Active) {
+			actualThreshold := values.BatchDecisionThreshold
+			if thresholdDecision.Active {
+				actualThreshold = ""
+			}
+			shadow, err = s.batchPolicyObserver.ObserveBatch(ctx, policyapp.BatchObservation{
+				Tx: tx, TenantID: rc.TenantID, BatchID: record.ID, PayerID: payer,
+				Consumer: "batch.submit", PeriodFrom: record.PeriodFrom, Now: now,
+				Currency: record.CurrencyCode, InvoiceCount: len(members), Amount: total.String(),
+				ActualMinInvoices: values.BatchMinInvoices, ActualMaxInvoices: values.BatchMaxInvoices,
+				ActualDecisionThreshold: actualThreshold,
+				CountPolicyActive:       countDecision.Active,
+				ThresholdPolicyActive:   thresholdDecision.Active,
+			})
+			if err != nil {
+				return err
+			}
+		}
+		detail := map[string]any{
 			"reference":       record.Reference,
 			"invoice_count":   len(members),
 			"submitted_total": total.String(),
 			"currency_code":   record.CurrencyCode,
-		}); err != nil {
+		}
+		if s.batchPolicyObserver != nil && (!countDecision.Active || !thresholdDecision.Active) {
+			for key, value := range shadow.AuditDetail() {
+				detail[key] = value
+			}
+		}
+		for key, value := range countDecision.AuditDetail() {
+			detail[key] = value
+		}
+		mergeFinanceAudit(detail, thresholdDecision)
+		for key, value := range eligibilityAudit {
+			detail[key] = value
+		}
+		if monthlyDecision.Active {
+			detail["policy_decision_monthly_count_decision_id"] = monthlyDecision.DecisionID
+			detail["policy_decision_monthly_count_applied"] = monthlyDecision.Evaluation.Applied
+			detail["policy_decision_monthly_count_reason"] = monthlyDecision.Evaluation.Reason
+			detail["policy_decision_monthly_count_population_count"] = monthlyDecision.Evaluation.PopulationCount
+		}
+		if err := s.recordBatch(ctx, tx, rc, "batch.submit", record.ID, detail); err != nil {
 			return err
 		}
-		out, err = s.loadBatch(ctx, tx, rc, record.ID)
+		out, err = s.loadBatch(ctx, tx, rc, record.ID, PermissionBatchSubmit)
 		return err
 	})
 	if err != nil {
@@ -432,7 +636,7 @@ func (s *Service) GetBatch(ctx context.Context, rc identity.RequestContext, batc
 			return err
 		}
 		var err error
-		out, err = s.loadBatch(ctx, tx, rc, batchID)
+		out, err = s.loadBatch(ctx, tx, rc, batchID, PermissionRead)
 		return err
 	})
 	if err != nil {
@@ -452,6 +656,9 @@ type BatchFilter struct {
 	CurrencyCode           string
 	DateFrom               *time.Time
 	DateTo                 *time.Time
+	CreatedDateFrom        *time.Time
+	CreatedDateTo          *time.Time
+	CreatorID              *uuid.UUID
 }
 
 // ListBatches answers one page of icmals, newest first.
@@ -459,9 +666,10 @@ func (s *Service) ListBatches(ctx context.Context, rc identity.RequestContext, f
 ) (BatchPage, error) {
 	ve := &domain.ValidationError{}
 	query := BatchQuery{
-		Scope: scopeOf(rc), ProviderOrganizationID: f.ProviderOrganizationID,
+		Scope: billingPermissionReadScope(rc, PermissionRead), ProviderOrganizationID: f.ProviderOrganizationID,
 		PayerOrganizationID: f.PayerOrganizationID,
 		DateFrom:            f.DateFrom, DateTo: f.DateTo,
+		CreatedDateFrom: f.CreatedDateFrom, CreatedDateTo: f.CreatedDateTo, CreatorID: f.CreatorID,
 	}
 	if f.Status != "" {
 		if !domain.ValidBatchStatus(f.Status) {
@@ -486,6 +694,9 @@ func (s *Service) ListBatches(ctx context.Context, rc identity.RequestContext, f
 			code := f.CurrencyCode
 			query.CurrencyCode = &code
 		}
+	}
+	if f.CreatedDateFrom != nil && f.CreatedDateTo != nil && f.CreatedDateTo.Before(*f.CreatedDateFrom) {
+		ve.Add("createdDateTo", "RANGE", "bitiş tarihi başlangıçtan önce olamaz")
 	}
 	if err := ve.OrNil(); err != nil {
 		return BatchPage{}, err
@@ -527,9 +738,9 @@ func (s *Service) ListBatches(ctx context.Context, rc identity.RequestContext, f
 // loadBatch assembles the view a caller reads: the header and its members, in one place, so
 // every command answers the same shape.
 func (s *Service) loadBatch(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	batchID uuid.UUID,
+	batchID uuid.UUID, permission string,
 ) (BatchView, error) {
-	record, err := s.batches.GetBatch(ctx, tx, rc.TenantID, batchID, scopeOf(rc))
+	record, err := s.batches.GetBatch(ctx, tx, rc.TenantID, batchID, billingPermissionReadScope(rc, permission))
 	if err != nil {
 		return BatchView{}, err
 	}

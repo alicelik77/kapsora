@@ -42,7 +42,7 @@ func (s *Service) notifyBatchSubmitted(ctx context.Context, tx pgx.Tx,
 		// produces the same key and the message table refuses the second copy.
 		Key: record.ID.String() + ":" + domain.BatchSubmitted,
 		Recipients: []notificationapp.Recipient{
-			notificationapp.OrganizationRecipient(*record.PayerOrganizationID),
+			notificationapp.PayerRecipient(*record.PayerOrganizationID),
 		},
 		Variables: map[string]string{
 			notificationdomain.VarReferenceNo:  record.Reference,

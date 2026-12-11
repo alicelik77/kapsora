@@ -71,17 +71,22 @@ func (e *Email) Send(ctx context.Context, address string, m application.MessageR
 	case err == nil:
 		return application.SenderResult{
 			ProviderCode: ProviderSMTP, ProviderMessageID: result.ProviderMessageID,
-			Outcome: domain.OutcomeAccepted, Detail: result.Detail,
+			Outcome: domain.OutcomeAccepted, Detail: "accepted at end of data",
 		}, nil
-	case errors.Is(err, mail.ErrRejected), errors.Is(err, mail.ErrInvalidMessage):
+	case errors.Is(err, mail.ErrRejected):
 		return application.SenderResult{
 			ProviderCode: ProviderSMTP, Outcome: domain.OutcomeRejected,
-			// The reply is already redacted and bounded by the SMTP client; saying it
-			// again here would be the second place an address could leak.
-			Detail: mail.Truncate(mail.RedactAddresses(err.Error()), mail.MaxDetail),
+			Detail: "SMTP server rejected the message",
+		}, nil
+	case errors.Is(err, mail.ErrInvalidMessage):
+		return application.SenderResult{
+			ProviderCode: ProviderSMTP, Outcome: domain.OutcomeRejected,
+			Detail: "invalid email message",
 		}, nil
 	default:
-		return application.SenderResult{}, err
+		// SMTP replies can include arbitrary text, including an address or message body.
+		// Keep only the retry classification in the error returned to the pipeline.
+		return application.SenderResult{}, mail.ErrUnavailable
 	}
 }
 

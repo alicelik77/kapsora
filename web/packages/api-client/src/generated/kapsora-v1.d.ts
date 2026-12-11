@@ -323,9 +323,11 @@ export interface paths {
          *
          *     Two refusals happen here. A report before the check-in window has closed is
          *     NO_SHOW_TOO_EARLY: a guest who is late is not a guest who did not come. And a report
-         *     with no **clean** document linked to the booking is NO_SHOW_EVIDENCE_REQUIRED - a
-         *     claim that costs a member money and rests on nothing is a claim nobody can review, and
-         *     a link to a file still in quarantine is not a document a reviewer can open.
+         *     with no usable NO_SHOW_EVIDENCE document linked to the booking is
+         *     NO_SHOW_EVIDENCE_REQUIRED. Both the linked object and its canonical stored object
+         *     must be CLEAN, in the secure bucket, retained, and owned by the property's provider
+         *     or the tenant. A wrong document type, foreign provider, quarantined object or purged
+         *     canonical copy cannot support a fee review.
          *
          *     The assessed fee comes from the frozen policy's no-show rate applied to the member's
          *     own share, and `payerAmount + memberAmount == assessedFeeAmount` exactly. It is a claim
@@ -357,9 +359,11 @@ export interface paths {
          *
          *     **The reviewer may not be the reporter.** It is refused with NO_SHOW_SAME_ACTOR, and a
          *     CHECK on the row refuses it again whatever reaches the table. The two sides are told
-         *     apart by scope: a provider clerk holds `accommodation.booking.manage` on an
-         *     ORGANIZATION grant and a payer reviewer holds it tenant-wide, and only the second is a
-         *     second pair of eyes.
+         *     apart by scope: the payer holds `accommodation.no_show.review` tenant-wide.
+         *     Legacy tenant-wide `accommodation.booking.manage` is also accepted. Provider and member
+         *     apps, PERSON bindings and any non-TENANT scope are refused with PERMISSION_DENIED,
+         *     even when the caller holds either permission. System PROGRAM_MANAGER receives only
+         *     the narrow review permission, not booking or inventory management.
          *
          *     The three answers do three different things. CONFIRMED closes the booking as NO_SHOW,
          *     frees the room for the rest of the allotment, consumes what the policy's rate says off
@@ -754,6 +758,1033 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/dependencies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Tenant-authenticated dependency diagnostics; requires identity.user.manage. ClamAV failure does not affect /health. */
+        get: operations["getDependencyStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/admission-activation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the single grouped admission-window activation, or explicit inactive state. */
+        get: operations["getAdmissionActivation"];
+        put?: never;
+        /** @description Activate both admission windows once after exhaustive numeric parity and explicit UTC-to-tenant-calendar transition acknowledgement. The exact tenant zone is bound permanently; a later zone change makes runtime decisions fail closed. No deactivation or zone rebinding is provided. */
+        post: operations["activateAdmission"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/admission-activation/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Prove both numeric windows over every admission civil-date partition. Numeric parity does not prove equal admission outcomes across UTC and tenant-calendar date interpretation; near midnight either outcome may change. */
+        post: operations["previewAdmissionActivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/admission-payer-activation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the separate tenant payer-context capability or explicit inactive state. */
+        get: operations["getAdmissionPayerActivation"];
+        put?: never;
+        /** @description One-way payer-context capability after the base admission activation. Preview checks schedule and capability readiness; each case lineage is checked at runtime. No admission outcome parity is claimed. */
+        post: operations["activateAdmissionPayer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/admission-payer-activation/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Check base activation, captured zone, immutable schedule, and supported payer contexts. This does not inspect patient case lineage or prove outcome parity; runtime validates each case and fails closed. */
+        post: operations["previewAdmissionPayerActivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/batch-count-activation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the single grouped batch minimum and maximum activation, or explicit inactive state. */
+        get: operations["getBatchCountActivation"];
+        put?: never;
+        /** @description Explicit one-way activation of the grouped count predicate after exhaustive initial parity; subsequent approved publication may change either count within the valid pair. */
+        post: operations["activateBatchCounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/batch-count-activation/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Prove both batch count values for every date partition and payer context without a currency or zone selector. */
+        post: operations["previewBatchCountActivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/batch-eligibility/activation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read whether the new batch period and configured grouping gates are active. */
+        get: operations["getBatchEligibilityActivation"];
+        put?: never;
+        /** @description Activate the new gates once using a current publication review and explicit acknowledgement. */
+        post: operations["activateBatchEligibility"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/batch-eligibility/activation/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Review published typed rules and obtain a fingerprint for new-gate activation. */
+        post: operations["previewBatchEligibilityActivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/batch-eligibility/head": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the independently published typed eligibility head and one-way activation state. */
+        get: operations["getBatchEligibilityHead"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/batch-eligibility/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Hypothetical typed evaluation; supplied classification is never authority for a financial command. */
+        post: operations["previewBatchEligibility"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/batch-eligibility/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List complete immutable eligibility proposals by descending UUID cursor. */
+        get: operations["listBatchEligibilitySchedules"];
+        put?: never;
+        /** @description Store a complete typed schedule and seal its rules and exceptions in one command. */
+        post: operations["createBatchEligibilitySchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/batch-eligibility/schedules/{scheduleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read one immutable schedule with exact payer intervals and carry-over rectangles. */
+        get: operations["getBatchEligibilitySchedule"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/batch-eligibility/schedules/{scheduleId}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Publish a sealed proposal against the current head with separate publisher authority. */
+        post: operations["publishBatchEligibilitySchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/batch-monthly-count-exception/activation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the tenant's separate monthly-count exception activation without exposing invoice or clinical proof. */
+        get: operations["getBatchMonthlyCountExceptionActivation"];
+        put?: never;
+        /** @description Activate the monthly-count exception after independent review, fresh step-up, compatible policy heads and explicit acknowledgement. */
+        post: operations["activateBatchMonthlyCountException"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/batch-monthly-count-exception/activation/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Check current policy heads and prerequisites for monthly-count exception activation; this preview does not activate runtime behavior. */
+        post: operations["previewBatchMonthlyCountExceptionActivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/batch-monthly-count-exception/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Advisory factual preview for an authorized existing batch; all population facts come from server state. */
+        post: operations["previewBatchMonthlyCountException"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/contents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Discover immutable tenant content by descending UUID cursor. */
+        get: operations["listHealthFinancePolicyContents"];
+        put?: never;
+        /** @description Create one typed immutable content version without activation. */
+        post: operations["createHealthFinancePolicyContent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/contents/{contentId}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                contentId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Read one immutable tenant content version. */
+        get: operations["getHealthFinancePolicyContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/finance-activations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List explicit activations of the three remaining finance fields by currency selector. */
+        get: operations["getFinanceActivations"];
+        put?: never;
+        /** @description Explicit one-way activation after full initial legacy parity proof for one field and currency. */
+        post: operations["activateFinanceField"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/finance-activations/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Prove selected finance value across every selected-field date boundary and admitted payer context. */
+        post: operations["previewFinanceActivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/head": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the current published schedule or the authenticated empty head. */
+        get: operations["getHealthFinancePolicyHead"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/invoice-activations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the current immutable invoice gate activations and the two supported activation fields. */
+        get: operations["getInvoiceActivations"];
+        put?: never;
+        /** @description One-way explicit activation of one proven value-parity invoice field tuple. Later approved policy publication changes its applied value. */
+        post: operations["activateInvoiceField"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/invoice-activations/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Compute exhaustive initial value parity for the requested field and explicit checking currency without mutating authority. */
+        post: operations["previewInvoiceActivation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/payers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List currently active tenant payer relationships for policy selectors. */
+        get: operations["listHealthFinancePolicyPayers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/registry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the fixed typed policy registry with current tenant authority. */
+        get: operations["getHealthFinancePolicyRegistry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Discover immutable tenant proposals by descending UUID cursor. */
+        get: operations["listHealthFinancePolicySchedules"];
+        put?: never;
+        /** @description Submit a complete immutable replacement proposal against the published head. */
+        post: operations["submitHealthFinancePolicySchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/schedules/{scheduleId}": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                scheduleId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Read one stored tenant proposal with its complete intervals. */
+        get: operations["getHealthFinancePolicySchedule"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/schedules/{scheduleId}/preview": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                scheduleId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Simulate all registry fields against one stored tenant proposal. */
+        get: operations["previewHealthFinancePolicySchedule"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/health-finance-policy/schedules/{scheduleId}/publish": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                scheduleId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Approve one stored proposal with separate current publisher authority. */
+        post: operations["publishHealthFinancePolicySchedule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the current tenant's masked invitations with a correlated TENANT identity.user.read grant. */
+        get: operations["listTenantInvitations"];
+        put?: never;
+        /** @description Invite by contact without looking up or linking a global account. Requires correlated TENANT identity.user.manage and fresh password step-up. The secret is delivered by the restricted invitation worker only. */
+        post: operations["createTenantInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invitations/{invitationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Return the masked invitation summary for a manager with tenant-scoped identity.user.read access. */
+        get: operations["getTenantInvitation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invitations/{invitationId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Cancel a pending invitation with fresh password step-up. The request body is empty. */
+        post: operations["cancelTenantInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/invitations/{invitationId}/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["handoffTenantInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/member-invitation-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["memberInvitationOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/member-invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listMemberInvitations"];
+        put?: never;
+        post: operations["createMemberInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/member-invitations/{invitationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getMemberInvitation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/member-invitations/{invitationId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["approveMemberInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/member-invitations/{invitationId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancelMemberInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/member-invitations/{invitationId}/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["handoffMemberInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/privileged-role-assignment-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Exact configured privileged TENANT role candidates; requires current correlated tenant user.read and role.manage authority. */
+        get: operations["listPrivilegedRoleAssignmentOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/programs/{programId}/admission-service": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the inpatient service selector with correlated tenant program and settings authority. */
+        get: operations["getProgramAdmissionService"];
+        /** @description Set one program's inpatient service while preserving other entries. Requires fresh step-up and correlated tenant program and settings authority. */
+        put: operations["setProgramAdmissionService"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/role-assignment-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Supported non-privileged system role candidates with exact persisted template permissions; requires current TENANT user.read and role.manage authority. */
+        get: operations["listRoleAssignmentOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/role-assignment-organizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Active in-tenant provider relationships eligible for organization-scoped role assignment. */
+        get: operations["listRoleAssignmentOrganizations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/role-change-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Bounded request history; list rows omit permission snapshots and live action eligibility. */
+        get: operations["listRoleChangeRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/role-change-requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Static proposal evidence and current action eligibility; refresh before approval. */
+        get: operations["getRoleChangeRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/role-change-requests/{requestId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description A distinct authorized checker atomically applies the frozen proposal. */
+        post: operations["approveRoleChangeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/role-change-requests/{requestId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The original currently authorized maker withdraws a pending request without changing access. */
+        post: operations["cancelRoleChangeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/role-change-requests/{requestId}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description A distinct authorized checker closes a pending request without changing access. */
+        post: operations["rejectRoleChangeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/tenant-settings/accommodation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Read only the current tenant's two lodging timing settings, requiring current
+         *     TENANT-correlated settings read authority in backoffice or unrestricted app
+         *     context. Missing rows stay absent; invalid legacy values use documented defaults
+         *     without exposing raw or sensitive data or repairing configuration. The opaque
+         *     strong ETag includes admitted keys' presence and versions. Responses are no-store.
+         */
+        get: operations["getAccommodationTenantSettings"];
+        /**
+         * @description Atomically replace only the two admitted independent integer durations (1-1440
+         *     minutes). Requires current TENANT-correlated settings read and manage authority,
+         *     ACTIVE valid human membership and fresh password step-up on an ordinary local
+         *     session. Reject unknown/duplicate properties, nulls, booleans, strings, fractions
+         *     and overflow. Hold duration affects newly prepared holds unless contract terms
+         *     override it; persisted hold expiry is unchanged. Quote lifetime is read at
+         *     confirmation and affects already-held bookings awaiting confirmation.
+         *     Exact same-key retries return the original committed projection and ETag after
+         *     current authority is rechecked, even after an intervening change. A canonical
+         *     no-op records its replay result without setting/version/change-audit mutation.
+         *     Unsupported settings and privileged role snapshots are unchanged. Responses and
+         *     errors are no-store. Missing If-Match or fresh step-up is refused.
+         */
+        put: operations["setAccommodationTenantSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Read-only tenant membership directory. Requires identity.user.read on a currently
+         *     valid TENANT-scoped grant for the caller's active membership. Organization-scoped
+         *     grants never authorize this endpoint. Rows contain no login or contact identifiers.
+         */
+        get: operations["listTenantUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{membershipId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Tenant-owned membership and assigned role metadata, including future and expired
+         *     assignments. Assignment does not by itself assert currently effective access.
+         */
+        get: operations["getTenantUser"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{membershipId}/role-change-eligibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Target aggregate eligibility and eligible sole-grant revoke IDs; ETag is the membership aggregate version. */
+        get: operations["getTenantUserRoleChangeEligibility"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{membershipId}/role-change-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Propose a privileged assignment or revocation; access remains unchanged until approval by another authorized human. */
+        post: operations["createTenantUserRoleChangeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{membershipId}/role-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Allowlisted grant history and current assignment eligibility, using membership aggregate ETag. */
+        get: operations["listTenantUserRoleGrants"];
+        put?: never;
+        /** @description Assign one supported role to an active zero-access human membership, until revoked or membership expiry. Requires fresh password step-up. */
+        post: operations["assignTenantUserRoleGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{membershipId}/role-grants/{grantId}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description End one current supported grant while retaining its history. Requires fresh password step-up. */
+        post: operations["revokeTenantUserRoleGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{membershipId}/suspend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Suspend one ACTIVE tenant membership without changing the global actor, credentials,
+         *     sessions, grants or any other tenant membership. Requires an active TENANT-scoped
+         *     identity.user.manage grant on the caller's current membership and password step-up.
+         *     A retry with the same idempotency key and request returns the recorded response.
+         */
+        post: operations["suspendTenantUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/approval-policies": {
         parameters: {
             query?: never;
@@ -877,6 +1908,75 @@ export interface paths {
          *     been used up, cancelled or expired, are both refused with 409.
          */
         post: operations["extendAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/authorizations/{authorizationId}/provisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Canonical, immutable Kapsora provision document. Authorization and person/provider scope are checked for each operation. A signature is an attestation tied to one revision, not a digital signature or external bank approval. */
+        get: operations["listProvisionArtifacts"];
+        put?: never;
+        /** @description Canonical, immutable Kapsora provision document. Authorization and person/provider scope are checked for each operation. A signature is an attestation tied to one revision, not a digital signature or external bank approval. */
+        post: operations["generateProvisionArtifact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/authorizations/{authorizationId}/provisions/{revision}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Canonical, immutable Kapsora provision document. Authorization and person/provider scope are checked for each operation. A signature is an attestation tied to one revision, not a digital signature or external bank approval. */
+        get: operations["getProvisionArtifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/authorizations/{authorizationId}/provisions/{revision}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Canonical, immutable Kapsora provision document. Authorization and person/provider scope are checked for each operation. A signature is an attestation tied to one revision, not a digital signature or external bank approval. */
+        get: operations["downloadProvisionArtifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/authorizations/{authorizationId}/provisions/{revision}/signatures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Canonical, immutable Kapsora provision document. Authorization and person/provider scope are checked for each operation. A signature is an attestation tied to one revision, not a digital signature or external bank approval. */
+        post: operations["recordProvisionSignature"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1009,6 +2109,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/batches/{batchId}/invoice-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Advisory scoped invoice candidates bound to one batch ETag and full captured eligibility epoch. Full selected membership is revalidated on save. */
+        get: operations["listBatchInvoiceCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/batches/{batchId}/invoices": {
         parameters: {
             query?: never;
@@ -1126,6 +2243,62 @@ export interface paths {
          *     for the same truth and therefore a second place for it to be wrong.
          */
         get: operations["getBatchSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/{batchId}/summary.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a printable Kapsora summary; not a fiscal invoice */
+        get: operations["downloadBatchSummaryPDF"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/creators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Creator choices derived only from records readable under the current tenant and resource scope. */
+        get: operations["listBatchCreators"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/payer-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Provider billing payer references for batch creation. Requires batch.create.
+         *     Choices are advisory references from this provider's invoices, contracts and
+         *     claims through programs; a valid tenant relationship may also be supplied to
+         *     createBatch. Historical and inactive references remain visible.
+         */
+        get: operations["listBatchPayerOptions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1320,6 +2493,8 @@ export interface paths {
          *     provider organization carries no tax identity to invoice against,
          *     `CURRENCY_NOT_SINGLE` when the lines are not all in one currency, and
          *     `LINE_NOT_DECIDED` when a line of the current version still has no decision.
+         *     A decided inpatient claim without its complete consumption receipt returns 409
+         *     CLAIM_INPATIENT_ALLOCATION_MISSING instead of a readiness result.
          *
          *     Only an APPROVED or PARTIALLY_APPROVED claim has an answer; anything else is 409
          *     CLAIM_NOT_DECIDED, because "is this invoiceable" is not a question about a draft.
@@ -1524,6 +2699,50 @@ export interface paths {
         get: operations["getClaimVersion"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/claims/case-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Financial-only outpatient and discharged inpatient handoff candidates; requires claim.create and provider scope. No clinical fields. */
+        get: operations["listClaimCaseSources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/claims/case-sources/{caseId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Returns financial service choices, never diagnosis or report references. Incomplete or ambiguous clinical handoffs are refused. */
+        get: operations["getClaimCaseSource"];
+        put?: never;
+        /**
+         * @description Requires claim.create. Locks and rechecks the scoped source, derives its person,
+         *     program, enrollment, provider, authorization, diagnosis and report associations
+         *     inside the create transaction. Requires one unambiguous primary diagnosis. When
+         *     a report is associated with the case/service, exactly one approved in-window report
+         *     must resolve. Inpatient cases require one discharged stay, use its admission diagnosis
+         *     when present, and bill its actual days in full; original and approved extension holds
+         *     are allocated internally. The caller supplies only service, quantity and requested amount. One non-cancelled claim per case through this path;
+         *     retry with the same idempotency key. Financial projection is always returned.
+         */
+        post: operations["createClaimFromCase"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1975,6 +3194,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/demo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Reports whether the panel customer demo is enabled and how its displayed accounts sign in. No credentials are returned. */
+        get: operations["getDemoStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/documents": {
         parameters: {
             query?: never;
@@ -1987,6 +3223,26 @@ export interface paths {
          *     sees the documents its own organizations own plus the tenant's own, and one
          *     belonging to another provider is not on the page and is not reachable by id either.
          *
+         *     In the member app, the list contains only logical documents bound by the server to
+         *     the signed-in member's resolved PERSON. Legacy documents without that binding are
+         *     not inferred from uploader, links or reimbursement history and are unavailable to
+         *     members until ownership is separately verified. Staff visibility follows its
+         *     existing organization/tenant rules.
+         *
+         *     Every MEDICAL_REPORT relation is clinically protected, including legacy files stored
+         *     with PERSONAL classification or no requiredPermission. Each relation must be visible
+         *     through the report's current case-read boundary and clinical projection; otherwise
+         *     the document is omitted before paging, including when aggregateType/aggregateId are
+         *     supplied. FINANCIAL projection omits clinical attachments. A SENSITIVE report read
+         *     without X-Access-Purpose is omitted from this page.
+         *
+         *     For a logical document related to an invoice, including retained protection, the
+         *     caller must have current invoice.read authority for every related invoice using its
+         *     persisted provider. Relations include retained pairs, active INVOICE links of every
+         *     document type, and current invoice image references. Ineligible documents are omitted
+         *     before paging and do not consume page capacity. A duplicate byte alias does not inherit
+         *     invoice relations from another logical document.
+         *
          *     The page carries scan status, so a client can show "taranıyor" rather than a broken
          *     download: a document is only ever downloadable once its status is CLEAN.
          */
@@ -1997,13 +3253,37 @@ export interface paths {
          *     bucket. The API never carries a file body: the client uploads straight to the URL
          *     returned here, and only then calls completeUpload.
          *
+         *     In the member app, the server binds the new logical document to the caller's
+         *     resolved PERSON. The request has no person-owner setter, and a member cannot choose
+         *     an organization owner. Legacy unbound documents are not adopted or backfilled.
+         *
          *     The declared byteSize and contentType are signed into the URL, so they are the
          *     actual limit rather than a hint — the object store refuses a body of any other size.
          *
          *     sha256 is optional. When it is given and those exact bytes are already stored clean
          *     and visible to the caller, nothing is uploaded at all: the response carries the
-         *     document that already exists and no upload URL. That is what stops the same file
-         *     being stored twice, and a member re-uploading a document being counted as a new one.
+         *     document that already exists and no upload URL. A member can reuse only an eligible
+         *     logical document already bound to that member; another person's or a legacy
+         *     unbound document behaves like a miss and does not reveal its ID or metadata. A
+         *     MEDICAL_REPORT-protected candidates are evaluated under current document and report
+         *     disclosure eligibility. An eligible STANDARD candidate may be reused; an ineligible
+         *     candidate or a SENSITIVE candidate without the required purpose behaves like a miss.
+         *
+         *     The access headers are also used when replaying a saved upload receipt whose returned
+         *     document later became protected by a SENSITIVE MEDICAL_REPORT relation. That exact
+         *     saved response is returned only with current clinical disclosure authority and purpose;
+         *     for a new command, digest reuse still follows current candidate eligibility: an
+         *     eligible STANDARD candidate may be reused, while an ineligible candidate or a
+         *     SENSITIVE candidate without the required purpose behaves like a miss. The headers
+         *     supplied here authorize exact saved receipt replay and do not change new-command
+         *     digest-candidate context.
+         *
+         *     A digest candidate related to an invoice is reusable only when the caller currently
+         *     has invoice.read authority for every related invoice's persisted provider. An
+         *     inaccessible candidate is treated as a miss and reserves a fresh logical upload with
+         *     its own upload URL. Byte aliases never inherit another logical document's invoice
+         *     relations. Saved upload receipts recheck invoice disclosure for the original logical
+         *     document without rerunning upload or digest selection.
          */
         post: operations["createUpload"];
         delete?: never;
@@ -2022,9 +3302,44 @@ export interface paths {
         /**
          * @description One document with the records it is linked to. It never carries the file: a document
          *     is read here and fetched through downloadDocument.
+         *
+         *     A member can read only a logical document bound to the member resolved by the current
+         *     PERSON grant. The response includes only the member's supported SERVICE_REQUEST /
+         *     RECEIPT link. A legacy unbound document is not assigned an owner from its uploader or
+         *     links and returns the nondisclosing not-found response. Staff behavior is unchanged.
+         *
+         *     If any active or retained MEDICAL_REPORT relation exists, every report relation must
+         *     pass its current case-read boundary and clinical projection before metadata or links
+         *     are returned. A denied or FINANCIAL-only read returns the nondisclosing not-found
+         *     response; a SENSITIVE clinical read without X-Access-Purpose returns 428
+         *     ACCESS_PURPOSE_REQUIRED.
+         *
+         *     If any retained pair, active INVOICE link, or current invoice image reference relates
+         *     this logical document to an invoice, the caller must also satisfy current invoice.read
+         *     authority for every related invoice's persisted provider. An inaccessible or unknown
+         *     invoice relation returns the existing nondisclosing DOCUMENT_NOT_FOUND response. Byte
+         *     aliases do not inherit invoice relations.
          */
         get: operations["getDocument"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/{documentId}/bytes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Streams clean secure bytes for local and S3 storage through the authenticated logical-document route. Rechecks current document, clinical, invoice, report export, member, tenant, and organization authority on every request. Storage object keys are never exposed. */
+        get: operations["getDocumentBytes"];
+        /** @description Local storage only. Streams an authorized pending reservation into private quarantine, capped by the configured upload limit (at most 25 MiB). */
+        put: operations["putDocumentBytes"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2045,10 +3360,26 @@ export interface paths {
          * @description Records what the client uploaded and queues the malware scan. The document moves to
          *     SCANNING and stays unreadable until a scanner has looked at every byte of it.
          *
+         *     A member may complete only a logical document bound to the member resolved by the
+         *     current PERSON grant. Foreign or legacy unbound IDs receive the nondisclosing
+         *     not-found response; no owner is inferred from uploader or existing links.
+         *
          *     Neither the size nor the digest is trusted: the worker counts and hashes the bytes
          *     itself while streaming them to the scanner, and it is that digest the document is
          *     finally stored under. They are recorded because a claim that later disagrees with
          *     the file is itself worth knowing about.
+         *
+         *     An exact saved completion receipt that contains metadata for an object now protected
+         *     by a MEDICAL_REPORT relation is returned only when the caller currently has the
+         *     clinical disclosure required for that object; otherwise the replay fails closed.
+         *
+         *     Before completing an invoice-related logical document, the caller must also satisfy
+         *     current invoice.read authority for every retained pair, active INVOICE link, and
+         *     current invoice image reference, using each invoice's persisted provider. An
+         *     inaccessible or unknown relation returns the existing DOCUMENT_NOT_FOUND response
+         *     before storage checks or scan-state changes. Saved completion receipts also recheck
+         *     current invoice disclosure for the original logical document without rerunning
+         *     completion.
          */
         post: operations["completeUpload"];
         delete?: never;
@@ -2067,21 +3398,32 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * @description Answers a short-lived presigned GET into the secure bucket, and only for a document
-         *     whose scan came back CLEAN. Anything else is a 409: a file that has not been scanned,
-         *     whose scan failed, or that the scanner named something in has no download URL at all.
+         * @description Answers an authenticated same-origin GET route for a logical document whose scan
+         *     came back CLEAN, for both local and S3 storage. Other scan states return 409.
+         *     The route exposes no storage object key and is not a bearer credential. Each GET
+         *     requires the current session and applicable tenant, app, permission and purpose
+         *     context, and enforces current export expiry and document state.
+         *     Each POST records an audit access event and accepts no Idempotency-Key. expiresAt
+         *     is the recommended time to refresh these download metadata; it does not invalidate
+         *     the authenticated route. Reusing the route never bypasses current authorization.
+         *     In the member app, only a logical document bound to the resolved PERSON can be
+         *     downloaded. All actual link download restrictions still apply, including links
+         *     omitted from the member's response projection.
          *
-         *     Every call writes an audit access event carrying the document's classification and
-         *     the reason it was opened, so it is a POST rather than a GET: it mints a bearer URL
-         *     and records an access, neither of which may be cached or replayed by an intermediary.
+         *     A MEDICAL_REPORT relation adds its current case-read and clinical projection gates,
+         *     including for legacy PERSONAL files; every report relation must allow disclosure.
+         *     FINANCIAL projection declines clinical attachments. The existing purposeCode and
+         *     reasonText body fields remain the download purpose channel; for SENSITIVE reports a
+         *     missing purpose returns 428 ACCESS_PURPOSE_REQUIRED, while absent clinical authority
+         *     returns the ordinary nondisclosing not-found response. Invalid supplied purpose or
+         *     reason returns 422. Purpose is never taken from the link's free-text purpose.
          *
-         *     A link may name a permission of its own — a clinical attachment names
-         *     health.clinical.read — and a caller who may read documents in general but not that
-         *     one is refused with 403.
-         *
-         *     It carries no Idempotency-Key. Every call mints a new short-lived URL and records a
-         *     new access, which is exactly what a retry should do; replaying the first response
-         *     would hand the caller a URL that has since expired.
+         *     For an invoice-related logical document, every retained pair, active INVOICE link, and
+         *     current invoice image reference requires current invoice.read authority for the
+         *     persisted provider of each related invoice. An inaccessible or unknown relation
+         *     returns the existing nondisclosing DOCUMENT_NOT_FOUND response before scan-state or
+         *     byte disclosure and before a download URL is issued. This adds no clinical-purpose
+         *     requirement for ordinary financial invoice relations.
          */
         post: operations["downloadDocument"];
         delete?: never;
@@ -2104,9 +3446,46 @@ export interface paths {
          *     document may be linked to several records, which is what stops the same file being
          *     uploaded once per place it is needed.
          *
+         *     In the member app the supported path is a member-owned logical document attached as
+         *     RECEIPT to that same member's SERVICE_REQUEST. Both the source document and target
+         *     request are checked against the caller's resolved PERSON. This path does not require
+         *     a separate service_request.read grant. It does not authorize arbitrary targets or
+         *     member access to legacy unbound documents. Staff behavior remains governed by the
+         *     existing grants and scopes.
+         *
+         *     Requires document.link. A caller holding only document.booking_evidence.link may
+         *     instead attach NO_SHOW_EVIDENCE to a CONFIRMED BOOKING at a provider in its explicit
+         *     organization scope. Both the document and its canonical object must belong to that
+         *     provider, be retained and non-HEALTH, with no permission-restricted existing link.
+         *     Scanning may still be in progress; reporting the no-show separately requires CLEAN
+         *     evidence. This narrow grant cannot set requiredPermission or remove links, and
+         *     cannot attach another document type or target another kind of record. Inaccessible
+         *     documents and booking targets both answer DOCUMENT_NOT_FOUND.
+         *
          *     requiredPermission narrows who may download through the link. Every link on a
          *     document is checked, so attaching a file to a clinical record makes it clinical
          *     everywhere rather than only when reached from that record.
+         *
+         *     MEDICAL_REPORT targets additionally require current health.medical_report.manage
+         *     authority and DRAFT status. A missing or inaccessible target returns the ordinary
+         *     DOCUMENT_NOT_FOUND response; a report outside DRAFT returns 409
+         *     MEDICAL_REPORT_IMMUTABLE. The server normalizes an omitted requiredPermission to
+         *     health.clinical.read for new report attachments; any explicitly stricter permission
+         *     remains an additional download restriction. The command receipt contains only the
+         *     link identifiers and type, not attachment filename or bytes.
+         *
+         *     INVOICE targets additionally require current invoice.manage authority over the
+         *     provider recorded on the target invoice, as well as document.link authority over
+         *     the source document. This target rule applies to every documentTypeCode. A missing
+         *     or inaccessible invoice returns DOCUMENT_NOT_FOUND; an invoice outside DRAFT returns
+         *     409 INVOICE_FROZEN. Upload scanning may still be in progress. A successful link replay
+         *     rechecks current source and target authority; after the invoice freezes or the link is
+         *     removed, it may return only the exact stored receipt and does not recreate the link.
+         *
+         *     Link and unlink commands do not require invoice.read. A successful INVOICE link also
+         *     retains that exact logical document/invoice relation for later disclosure checks, even
+         *     after its active link is removed. Retention does not create an active link or impose a
+         *     read grant on this reference command.
          */
         post: operations["linkDocument"];
         delete?: never;
@@ -2129,6 +3508,25 @@ export interface paths {
          * @description Removes one link. The document itself is untouched: a file that is no longer this
          *     request's invoice is still a file somebody uploaded, and it may still belong to
          *     other records.
+         *
+         *     In the member app, unlink is limited to the member's own supported SERVICE_REQUEST /
+         *     RECEIPT link on a member-owned logical document. It cannot remove another person's
+         *     link or a staff-added link of another type.
+         *
+         *     Removing a MEDICAL_REPORT link requires current health.medical_report.manage authority
+         *     and a DRAFT target report. An inaccessible target returns DOCUMENT_NOT_FOUND; a report
+         *     outside DRAFT returns 409 MEDICAL_REPORT_IMMUTABLE. The active link is removed, while
+         *     its retained confidentiality protection remains on the logical document, so unlinking
+         *     never makes the same file publicly readable or restores unrelated earlier behavior.
+         *
+         *     Removing an INVOICE link requires current document.link authority over the source
+         *     document and current invoice.manage authority over the provider recorded on the
+         *     invoice target persisted by that link. The rule applies to every documentTypeCode;
+         *     the server resolves the target from the stored link. A missing or inaccessible invoice
+         *     returns DOCUMENT_NOT_FOUND; an invoice outside DRAFT returns 409 INVOICE_FROZEN.
+         *     Link and unlink commands do not require invoice.read. The exact logical document/
+         *     invoice relation remains retained after unlink for later disclosure checks; unlinking
+         *     does not create an active link or remove that protection.
          */
         delete: operations["unlinkDocument"];
         options?: never;
@@ -2220,9 +3618,11 @@ export interface paths {
          */
         get: operations["listEncounterDiagnoses"];
         /**
-         * @description Replaces the encounter's diagnoses as a whole: the set is the unit, and a diagnosis
-         *     id is not something anything else hangs off. A second PRIMARY is refused with 422 —
-         *     every downstream rule asks "what was this for" and expects one answer.
+         * @description Replaces the encounter's diagnoses as a whole. A diagnosis referenced by an
+         *     inpatient stay or claim line cannot be removed through this operation; the request
+         *     is refused with 409 DIAGNOSIS_IN_USE and the stored set remains unchanged. Correct
+         *     the dependent clinical record before replacing that diagnosis. A second PRIMARY is
+         *     refused with 422; every downstream rule expects one answer.
          *
          *     `sensitive` is not accepted from the caller. It is read from each code value's own
          *     category in the catalogue, and the case's sensitivity is recomputed from the
@@ -2230,6 +3630,29 @@ export interface paths {
          */
         put: operations["putEncounterDiagnoses"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/encounters/{encounterId}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Ends an open encounter without changing its clinical content. Requires
+         *     health.case.manage and health.clinical.read within the provider scope.
+         *     The case must be open; endedAt cannot precede startedAt. The encounter ETag
+         *     prevents stale updates. Replaying the same idempotency key returns the same result;
+         *     a fresh command for an already ended encounter is refused.
+         */
+        post: operations["endEncounter"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2474,6 +3897,688 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/fiscal/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List rows whose source document remains disclosable; requires fiscal.edocument.read and correlated provider scope. */
+        get: operations["listFiscalInbox"];
+        put?: never;
+        /** @description Parse a currently disclosable clean XML document as unverified evidence. Operator-selected provider is not verified against XML party IDs. Requires fiscal.edocument.import and correlated provider scope. Same tenant, XML UUID, SHA-256 and provider is idempotent; changed bytes or provider conflicts without exposing the existing row. */
+        post: operations["importFiscalInbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Return current evidence and bounded review history if its source document remains disclosable; requires fiscal.edocument.read and correlated provider scope. */
+        get: operations["getFiscalInboxItem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/invoice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Associate with an existing DRAFT MANUAL invoice of the same tenant and provider with exact number, date, currency and payable amount. Requires fiscal.edocument.match and current invoice read and manage grants. If-Match is inbox row version; invoiceVersion is target invoice row version. Replacement also requires previousInvoiceVersion of the old DRAFT invoice. Financial and lifecycle fields are never changed. */
+        put: operations["linkFiscalInboxInvoice"];
+        post?: never;
+        /** @description Remove only the review association. Requires fiscal.edocument.match and current invoice read and manage grants; the associated invoice must remain DRAFT. If-Match is inbox row version and invoiceVersion is the associated invoice row version. */
+        delete: operations["unlinkFiscalInboxInvoice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/invoice-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read current same-provider draft manual invoices with exact payable amount and currency. Requires fiscal.edocument.read and fiscal.edocument.match on the inbox provider, current source disclosure, and invoice.read on the same provider. A candidate is associationEligible only when number and date also match and invoice.manage currently covers that provider. Already linked candidates remain in the result but cannot be associated again. Multiplicity probes the full authorized set, independent of page size. The opaque keyset cursor is bound to tenant, inbox, inbox row version, and query. */
+        get: operations["listFiscalInboxInvoiceCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/mock-response": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Current synthetic response or a safe eligibility reason after fresh inbox/source disclosure. Demo runtime and fiscal.mock.manage plus fiscal.edocument.read required. */
+        get: operations["inspectFiscalMockResponse"];
+        put?: never;
+        /** @description Create one draft for a catalogued imported TICARIFATURA specimen. If-Match is the current inbox row version. Requires fiscal.mock.response.prepare, fiscal.mock.manage and fiscal.edocument.read. */
+        post: operations["createFiscalMockResponse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/mock-response-sla": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Synthetic controlled-clock exercise only. effectiveAt is the durable mailbox simulator instant; currentUtc is wall time. The 192-hour interval is an explicit test policy, not a legal deadline calculation. Current source disclosure and mock.manage/read are required; advancement also requires import authority. */
+        get: operations["getFiscalMockResponseSLA"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/mock-response/{responseId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Replace draft content and increment its revision. Approved content is immutable. */
+        put: operations["editFiscalMockResponse"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/mock-response/{responseId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Freeze the reviewed revision and publish a single identity-only outbox event. Takes no client-supplied payload. */
+        post: operations["approveFiscalMockResponse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/mock-response/{responseId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancelFiscalMockResponse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/mock-response/{responseId}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listFiscalMockResponseHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/mock-response/{responseId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Explicitly retry the immutable approved payload after persisted backoff and current authority checks. */
+        post: operations["retryFiscalMockResponse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/mock-response/{responseId}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["returnFiscalMockResponse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/mock-response/{responseId}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["submitFiscalMockResponse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/revocation-verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read current-source and current-v2-policy synthetic CRL history, with fresh fiscal source disclosure. */
+        get: operations["getFiscalRevocationVerification"];
+        put?: never;
+        /** @description Check supplied bounded DER CRL against server-owned v2 issuer, leaf, and fixed test time; requires successful current signature evidence. No fiscal trust or money changes. */
+        post: operations["checkFiscalRevocationVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/signature-verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read current-policy signature evidence or latest incomplete attempt for the exact retained source. Requires current backoffice fiscal read and source disclosure; the independent signature verify grant is required for POST only. Synthetic mathematical evidence does not establish fiscal trust or revocation. */
+        get: operations["getFiscalSignatureVerification"];
+        put?: never;
+        /** @description Explicit bounded synthetic signature check. Requires current backoffice fiscal read, signature verify, and source disclosure before and after verification. If-Match binds the inbox revision; the idempotency receipt is reauthorized. No invoice, inbox trust, rules, or money change. */
+        post: operations["checkFiscalSignatureVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/inbox/{inboxId}/xml-validation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read current-policy structural evidence for the exact source hash. Current fiscal read and source disclosure are required. XSD evidence is not fiscal or signature acceptance. */
+        get: operations["getFiscalXMLValidation"];
+        put?: never;
+        /** @description Explicit bounded structural check. Requires current fiscal import and read authority and source disclosure before and after work. Reuses immutable evidence for the same hash, schema, engine and local policy. Incomplete attempts never become a verdict. Does not alter invoice money or inbox trust. */
+        post: operations["checkFiscalXMLValidation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-capability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Synthetic mailbox availability, disabled outside explicit demo runtime. Requires fiscal.mock.manage. */
+        get: operations["getFiscalMockCapability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-fixtures/{fixtureKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Download one pinned synthetic XML fixture for the normal upload and scan flow. Demo runtime and fiscal.mock.manage required. */
+        get: operations["downloadFiscalMockFixture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-mailboxes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List currently disclosable synthetic mailboxes. Requires correlated fiscal.mock.manage and fiscal.edocument.read. */
+        get: operations["listFiscalMockMailboxes"];
+        put?: never;
+        /** @description Create a versioned synthetic mailbox for one active provider. Requires fiscal.mock.manage and fiscal.edocument.import. */
+        post: operations["createFiscalMockMailbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-mailboxes/{mailboxId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getFiscalMockMailbox"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["setFiscalMockMailboxEnabled"];
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-mailboxes/{mailboxId}/clock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Synthetic controlled-clock exercise only. effectiveAt is the durable mailbox simulator instant; currentUtc is wall time. The 192-hour interval is an explicit test policy, not a legal deadline calculation. Current source disclosure and mock.manage/read are required; advancement also requires import authority. */
+        get: operations["getFiscalMockMailboxClock"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-mailboxes/{mailboxId}/clock/advance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Synthetic controlled-clock exercise only. effectiveAt is the durable mailbox simulator instant; currentUtc is wall time. The 192-hour interval is an explicit test policy, not a legal deadline calculation. Current source disclosure and mock.manage/read are required; advancement also requires import authority. */
+        post: operations["advanceFiscalMockMailboxClock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-mailboxes/{mailboxId}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Enroll a scanned provider-owned document whose bytes exactly match the selected checked-in fixture. */
+        post: operations["enrollFiscalMockEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-mailboxes/{mailboxId}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listFiscalMockMailboxHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-mailboxes/{mailboxId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Retry the first failed entry after its persisted backoff using a new idempotency key. */
+        post: operations["retryFiscalMockMailbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-mailboxes/{mailboxId}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Run one bounded synthetic page with durable retry and checkpoint. Idempotency key binds the run. */
+        post: operations["pollFiscalMockMailbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-match-catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Explicit synthetic rehearsal only. Requires current backoffice TENANT-correlated mock.manage, edocument.read and edocument.match permissions and source disclosure. No real claim, invoice, payment or fiscal trust changes. */
+        get: operations["getFiscalSyntheticMatchCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-match-cohorts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Explicit synthetic rehearsal only. Requires current backoffice TENANT-correlated mock.manage, edocument.read and edocument.match permissions and source disclosure. No real claim, invoice, payment or fiscal trust changes. */
+        get: operations["listFiscalSyntheticMatchCohorts"];
+        put?: never;
+        /** @description Explicit synthetic rehearsal only. Requires current backoffice TENANT-correlated mock.manage, edocument.read and edocument.match permissions and source disclosure. No real claim, invoice, payment or fiscal trust changes. */
+        post: operations["createFiscalSyntheticMatchCohort"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-match-cohorts/{cohortId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Explicit synthetic rehearsal only. Requires current backoffice TENANT-correlated mock.manage, edocument.read and edocument.match permissions and source disclosure. No real claim, invoice, payment or fiscal trust changes. */
+        get: operations["getFiscalSyntheticMatchCohort"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-match-cohorts/{cohortId}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Explicit synthetic rehearsal only. Requires current backoffice TENANT-correlated mock.manage, edocument.read and edocument.match permissions and source disclosure. No real claim, invoice, payment or fiscal trust changes. */
+        post: operations["runFiscalSyntheticMatchCohort"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-match-cohorts/{cohortId}/seal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Explicit synthetic rehearsal only. Requires current backoffice TENANT-correlated mock.manage, edocument.read and edocument.match permissions and source disclosure. No real claim, invoice, payment or fiscal trust changes. */
+        post: operations["sealFiscalSyntheticMatchCohort"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-match-cohorts/{cohortId}/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Explicit synthetic rehearsal only. Requires current backoffice TENANT-correlated mock.manage, edocument.read and edocument.match permissions and source disclosure. No real claim, invoice, payment or fiscal trust changes. */
+        post: operations["enrollFiscalSyntheticMatchSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-match-fixtures/{scenarioKey}/{sequence}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Download one fixed catalog XML specimen. Upload, scan and import these exact bytes through the ordinary document and inbox APIs before enrollment. */
+        get: operations["downloadFiscalSyntheticMatchFixture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-match-runs/{runId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Explicit synthetic rehearsal only. Requires current backoffice TENANT-correlated mock.manage, edocument.read and edocument.match permissions and source disclosure. No real claim, invoice, payment or fiscal trust changes. */
+        get: operations["getFiscalSyntheticMatchRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/mock-match-runs/{runId}/traces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Explicit synthetic rehearsal only. Requires current backoffice TENANT-correlated mock.manage, edocument.read and edocument.match permissions and source disclosure. No real claim, invoice, payment or fiscal trust changes. */
+        get: operations["listFiscalSyntheticMatchTraces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/signature-capability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Public policy metadata for the explicitly gated synthetic signature demonstration. The fixed evaluation time is historical and is not current production trust. Requires backoffice fiscal read and signature verify grants. */
+        get: operations["getFiscalSignatureCapability"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/signature-fixtures/good-crl-v2": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Download the immutable public v2 direct CRL without the example leaf serial. */
+        get: operations["downloadFiscalSyntheticGoodCRLV2"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/signature-fixtures/revoked-crl-v2": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Download the immutable public v2 direct CRL listing the example leaf serial. */
+        get: operations["downloadFiscalSyntheticRevokedCRLV2"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/signature-fixtures/signed-invoice-v1": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Download an immutable public signed example for explicit document upload. Requires current backoffice fiscal read and signature verify grants and enabled synthetic runtime. Does not import or trust the document. */
+        get: operations["downloadFiscalSyntheticSignedInvoice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fiscal/signature-fixtures/signed-invoice-v2": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Download the immutable public v2 signed example for explicit document upload. Synthetic test use only. */
+        get: operations["downloadFiscalSyntheticSignedInvoiceV2"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/fulfilments": {
         parameters: {
             query?: never;
@@ -2570,9 +4675,9 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Who looked at a person's clinical data, when, and why. This is the member's own
-         *     right to know, answered from audit.access_event rather than from anything this
-         *     module keeps for itself.
+         * @description Tenant-wide HEALTH audit history for current staff callers authorized by an exact
+         *     TENANT-scoped audit.read grant. This describes the current staff audit route; it
+         *     does not define MEMBER self-service access.
          *
          *     It carries only HEALTH-classified reads, and the financial projection is deliberately
          *     absent from it: a read that saw no clinical detail is not a clinical access. A
@@ -2892,6 +4997,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/inpatient-stays/{stayId}/billable-services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description getStayBillableServices. Tenant-scoped, versioned configuration or source evidence; current authority is rechecked. */
+        get: operations["getStayBillableServices"];
+        /** @description putStayBillableServices. Tenant-scoped, versioned configuration or source evidence; current authority is rechecked. */
+        put: operations["putStayBillableServices"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/inpatient-stays/{stayId}/cancel": {
         parameters: {
             query?: never;
@@ -2977,6 +5100,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/inpatient-stays/{stayId}/quantity-profile-choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Published billable service choices for the scoped stay and civil service date, defaulting to its local admission date. No configuration mutation authority or clinical text is disclosed. */
+        get: operations["listStayQuantityProfileChoices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/inpatient-stays/{stayId}/reconciliation": {
         parameters: {
             query?: never;
@@ -3040,6 +5180,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/invitations/accept-existing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The signed-in account explicitly consents to a zero-grant tenant membership. No automatic tenant switch or session change occurs. An exact retry by the same actor returns the safe result. */
+        post: operations["acceptExistingInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations/accept-new": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Anonymous consent and chosen-password creation of one active zero-grant account and membership. Requires the configured invitation origin, JSON media type and X-Invitation-Request. Returns no session or cookie; exact retry requires the current password. Every response is no-store. */
+        post: operations["acceptNewInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations/acceptance-receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Private 24-hour receipt recovery using the invitation proof and accepted actor's current password. Requires the configured invitation origin, JSON media type and X-Invitation-Request. Returns no session or cookie; every response is no-store. */
+        post: operations["recoverNewInvitationAcceptance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description An authenticated account proves a pasted code before any tenant details are returned. No active tenant is required. */
+        post: operations["inspectInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations/inspect-new": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Anonymous proof inspection for a pending invitation. Requires the configured invitation origin, JSON media type and X-Invitation-Request; all terminal outcomes are unavailable. No session is loaded and every response is no-store. */
+        post: operations["inspectNewInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/invoices": {
         parameters: {
             query?: never;
@@ -3078,10 +5303,25 @@ export interface paths {
          *     invoice frees the number it was using. Two different providers billing the same number
          *     is ordinary and is not refused.
          *
-         *     Sending `supersedesInvoiceId` opens the correction of a RETURNED or SUBMITTED invoice:
+         *     Sending `supersedesInvoiceId` opens the correction of a RETURNED invoice:
          *     the new draft starts with that invoice's header and its allocations, and the invoice it
          *     supersedes is cancelled only when this one is actually submitted. A correction that was
-         *     abandoned leaves the document it was going to replace exactly where it was.
+         *     abandoned leaves the document it was going to replace exactly where it was. A REJECTED
+         *     invoice is terminal and cannot be corrected this way.
+         *     `invoice.manage` authorizes the provider invoice. If `documentId` is non-null, the
+         *     caller must also have current `document.link` authority over that logical document;
+         *     invoice management alone does not authorize a source document. The document must be
+         *     CLEAN and not purged. Without `documentId`, no document permission is required.
+         *
+         *     A successful create replay rechecks current `document.link` authority over the document
+         *     ID in the stored response, along with the ordinary invoice authority. It returns the
+         *     original response and does not rerun the command or its scan-eligibility check. A null
+         *     document ID requires no document permission on replay.
+         *
+         *     A successful image attachment retains its exact logical document/invoice relation for
+         *     subsequent disclosure checks. Invoice reads of that document require current
+         *     invoice.read for every related invoice's persisted provider; this does not add
+         *     invoice.read to this create command or its document source authorization.
          */
         post: operations["createInvoice"];
         delete?: never;
@@ -3119,6 +5359,26 @@ export interface paths {
          *     The three amounts travel together — sending one of them without the other two is a
          *     validation error, because `lineExtension + tax = payable` has to hold on the row that
          *     results rather than on the row somebody meant.
+         *     `invoice.manage` authorizes the provider invoice. The resulting non-null `documentId`
+         *     also requires current `document.link` authority over that logical source and the
+         *     existing CLEAN, not-purged eligibility. This applies when `documentId` is omitted and
+         *     the patch retains the current value. Sending `documentId: null` clears the reference
+         *     without requiring authority over the removed document; omitting the field leaves it
+         *     unchanged. A document-free resulting draft needs no document permission.
+         *     An absent, unusable, or unauthorized source is refused with the same nondisclosing
+         *     422 INVOICE_DOCUMENT_UNUSABLE response.
+         *
+         *     A successful update replay rechecks current `document.link` authority over the document
+         *     ID in the stored response, along with the ordinary invoice authority. It returns the
+         *     original response and does not rerun the command, draft/ETag validation, or scan-
+         *     eligibility check. A null document ID requires no document permission on replay.
+         *
+         *     When a successful patch replaces or clears an existing image, its old logical
+         *     document/invoice pair remains retained for later disclosure checks; a successful new
+         *     image also retains its pair. Clearing with `documentId: null` still needs no authority
+         *     over the removed source. Invoice reads of related documents require current invoice.read
+         *     for every related invoice's persisted provider. This does not add invoice.read to this
+         *     patch command or its document source authorization.
          */
         patch: operations["patchInvoiceDraft"];
         trace?: never;
@@ -3183,6 +5443,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/invoices/{invoiceId}/electronic-number": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read separately recorded electronic invoice number */
+        get: operations["getInvoiceElectronicNumber"];
+        /** Record electronic invoice number with current invoice version */
+        put: operations["setInvoiceElectronicNumber"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/invoices/{invoiceId}/submit": {
         parameters: {
             query?: never;
@@ -3207,11 +5485,31 @@ export interface paths {
          *
          *     Then the invoice becomes SUBMITTED, its claims move to INVOICED, its links and figures
          *     freeze in the database, and `invoice.submitted` goes to the outbox. When the invoice
-         *     supersedes another, that other invoice becomes CANCELLED at this moment and not before.
+         *     supersedes another, that parent must still be RETURNED. It becomes CANCELLED at this
+         *     moment and not before. If the parent has left RETURNED, submission fails atomically with
+         *     `INVOICE_NOT_SUPERSEDABLE`; a claim that has also ceased to be invoiceable may fail an
+         *     earlier validation gate.
          *
          *     Replaying the command with the same `Idempotency-Key` answers the same body.
          */
         post: operations["submitInvoice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/{invoiceId}/summary.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a printable Kapsora summary; not a fiscal invoice */
+        get: operations["downloadInvoiceSummaryPDF"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3236,6 +5534,45 @@ export interface paths {
          *     points one way would mean walking the chain in a client.
          */
         get: operations["listInvoiceVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/creators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Creator choices derived only from records readable under the current tenant and resource scope. */
+        get: operations["listInvoiceCreators"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/payer-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Provider billing payer references for invoice creation and draft correction.
+         *     Requires invoice.manage. Choices are advisory, deduplicated references from
+         *     this provider's invoices, contracts and claims through programs; any valid
+         *     relationship in the tenant may still be supplied to the command.
+         */
+        get: operations["listInvoicePayerOptions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3361,6 +5698,85 @@ export interface paths {
         get: operations["getMyReimbursements"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/medical-report-detail-schemas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read configured report detail schemas
+         * @description Read configured report detail schemas. Configuration is tenant-scoped; mutations require administrative authority and activation requires a distinct reviewer.
+         */
+        get: operations["listMedicalReportDetailSchemas"];
+        put?: never;
+        /**
+         * Create immutable draft report detail schema
+         * @description Create immutable draft report detail schema. Configuration is tenant-scoped; mutations require administrative authority and activation requires a distinct reviewer.
+         */
+        post: operations["createMedicalReportDetailSchema"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/medical-report-detail-schemas/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate reviewed draft schema
+         * @description Activate reviewed draft schema. Configuration is tenant-scoped; mutations require administrative authority and activation requires a distinct reviewer.
+         */
+        post: operations["activateMedicalReportDetailSchema"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/medical-report-requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description listMedicalReportRequirements. Tenant-scoped, versioned configuration or source evidence; current authority is rechecked. */
+        get: operations["listMedicalReportRequirements"];
+        put?: never;
+        /** @description createMedicalReportRequirement. Tenant-scoped, versioned configuration or source evidence; current authority is rechecked. */
+        post: operations["createMedicalReportRequirement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/medical-report-requirements/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description activateMedicalReportRequirement. Tenant-scoped, versioned configuration or source evidence; current authority is rechecked. */
+        post: operations["activateMedicalReportRequirement"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3502,6 +5918,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/medical-reports/{reportId}/print": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Print the selected report version with clinical access checks */
+        get: operations["printMedicalReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/medical-reports/{reportId}/reject": {
         parameters: {
             query?: never;
@@ -3628,6 +6061,40 @@ export interface paths {
          *     whole to anybody who may read the report.
          */
         get: operations["listMedicalReportUsages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/medical-reports/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description listRequiredMedicalReportCandidates. Tenant-scoped, versioned configuration or source evidence; current authority is rechecked. */
+        get: operations["listRequiredMedicalReportCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/medical-reports/creators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Creators of reports accessible within the current scope */
+        get: operations["listMedicalReportCreators"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3856,8 +6323,11 @@ export interface paths {
          *     figures, because a ratio is a number two screens round differently and a total assembled
          *     from six queries is wrong for the moment between the first and the sixth.
          *
-         *     Read under `report.read`. A provider-scoped caller sees its own rows; the reimbursement
-         *     figure is the payer's business with its own member and is zero for a provider.
+         *     Read under `report.read`. A provider-scoped caller sees its own provider rows. The
+         *     reimbursement figure is the payer's business with its own member and is zero for a
+         *     provider. `workItemsPastSla` is a tenant-wide aggregate with no defined provider-owned
+         *     subset, so a provider-scoped reader receives count zero and no oldest due timestamp;
+         *     a tenant-scoped reader retains the aggregate over all queues.
          */
         get: operations["getOperationsDashboard"];
         put?: never;
@@ -4465,6 +6935,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/pricing/options/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Active provider profiles available when composing a quote. Requires pricing.quote. Organization-scoped callers see only matching providers. These options do not promise a matching contract or price. */
+        get: operations["listPriceProviderOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pricing/options/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Active tenant service definitions available when composing a quote. Requires pricing.quote. The options are normal service metadata and do not promise provider or contract eligibility. */
+        get: operations["listPriceServiceOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pricing/quotes": {
         parameters: {
             query?: never;
@@ -4575,6 +7079,58 @@ export interface paths {
         put?: never;
         /** @description Creates a plan (DRAFT) under the program; code unique per program (409 PLAN_CODE_TAKEN). */
         post: operations["createPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/programs/{programId}/provision-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** listProvisionTemplatePolicies */
+        get: operations["listProvisionTemplatePolicies"];
+        put?: never;
+        /** createProvisionTemplatePolicy */
+        post: operations["createProvisionTemplatePolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/programs/{programId}/provision-templates/{version}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** activateProvisionTemplatePolicy */
+        post: operations["activateProvisionTemplatePolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/programs/types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Active program types configured for the current tenant, for program creation. */
+        get: operations["listProgramTypes"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4741,6 +7297,41 @@ export interface paths {
         get: operations["getProviderEarnings"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/providers/{providerId}/einvoice-capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List versioned electronic invoice capabilities */
+        get: operations["listProviderEInvoiceCapabilities"];
+        put?: never;
+        /** Create a source-linked electronic invoice capability draft */
+        post: operations["createProviderEInvoiceCapability"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/providers/{providerId}/einvoice-capabilities/{capabilityId}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Activate a capability with a separate checker */
+        post: operations["activateProviderEInvoiceCapability"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4981,6 +7572,13 @@ export interface paths {
          *     Whose reimbursement this is, is the server's answer: it comes from the caller's PERSON
          *     grant. A body that names the caller's own person is accepted; one that names anybody
          *     else is 403.
+         *
+         *     For a new member reimbursement, receiptDocumentId must identify a logical document
+         *     the server has bound to that same resolved PERSON. The service request must also
+         *     belong to that person. The request's optional personId is only an echo checked against
+         *     the caller; it does not assign document ownership. No link is required as proof of
+         *     ownership. A legacy unbound receipt cannot be attached by guessing from its uploader,
+         *     links or reimbursement history. Staff receipt behavior is unchanged.
          *
          *     **The account number is written once and read back never.** It goes through the platform
          *     cipher into a single column, and four characters of it into `bankAccountMasked`. There
@@ -5809,6 +8407,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/service-requests/creators": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Creator choices derived only from records readable under the current tenant and resource scope. */
+        get: operations["listServiceRequestCreators"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/session": {
         parameters: {
             query?: never;
@@ -5842,11 +8457,22 @@ export interface paths {
          * @description Authenticates a user name and password and starts a session. The response sets the
          *     session cookie and carries the CSRF token.
          *
-         *     Failures are deliberately coarse: an unknown user name and a wrong password both
-         *     return 401 INVALID_CREDENTIALS with the same body and take the same time, so the
-         *     endpoint cannot be used to discover who has an account. Repeated failures lock the
-         *     account for a short period (403 ACCOUNT_LOCKED); the endpoint is also rate limited
-         *     per client address.
+         *     The request must use application/json (optionally charset=utf-8) and contain exactly one JSON object within
+         *     the 4 KiB request-body limit. Malformed JSON, a non-object value, unknown fields,
+         *     or trailing non-whitespace content return 400 INVALID_REQUEST_BODY. Unsupported
+         *     or missing request media types return 415 UNSUPPORTED_MEDIA_TYPE.
+         *
+         *     Browser requests may include Origin and Fetch Metadata headers. When present,
+         *     origin metadata must be valid and match the same origin as the browser-facing
+         *     request; invalid or foreign origins return 403 LOGIN_ORIGIN_REJECTED. Requests
+         *     without these optional headers remain supported for native JSON clients.
+         *     Rejected login attempts preserve any existing usable session; a successful login
+         *     replaces the current session.
+         *
+         *     An unknown user name and a wrong password for an unlocked account return
+         *     401 INVALID_CREDENTIALS with the same public body. Repeated failures lock the
+         *     account for a short period, which has a distinct 403 ACCOUNT_LOCKED response.
+         *     The endpoint is also rate limited per client address.
          */
         post: operations["login"];
         delete?: never;
@@ -6084,6 +8710,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stay-quantity-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description listStayQuantityProfiles. Tenant-scoped, versioned configuration or source evidence; current authority is rechecked. */
+        get: operations["listStayQuantityProfiles"];
+        put?: never;
+        /** @description createStayQuantityProfile. Tenant-scoped, versioned configuration or source evidence; current authority is rechecked. */
+        post: operations["createStayQuantityProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stay-quantity-profiles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description getStayQuantityProfile. Tenant-scoped, versioned configuration or source evidence; current authority is rechecked. */
+        get: operations["getStayQuantityProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stay-quantity-profiles/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description publishStayQuantityProfile. Tenant-scoped, versioned configuration or source evidence; current authority is rechecked. */
+        post: operations["publishStayQuantityProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenants": {
         parameters: {
             query?: never;
@@ -6141,8 +8819,9 @@ export interface paths {
          *     actor rather than taking an actor id, so somebody else's list is not a question this
          *     endpoint can be made to answer.
          *
-         *     overdue is answered from the item's own due date, never from its queue's SLA today:
-         *     an item is late by the clock it was given.
+         *     overdue=true keeps unresolved OPEN, CLAIMED, or ESCALATED items whose own due date
+         *     is before the current cutoff. overdue=false is its exact complement, including
+         *     terminal items and items with no due date. Omitting overdue retains all history.
          */
         get: operations["listWorkItems"];
         put?: never;
@@ -6167,6 +8846,23 @@ export interface paths {
         get: operations["getWorkItem"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-items/{workItemId}/acknowledge-reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Records supervisor investigation of an unresolved reconciliation work item as COMPLETED with the fixed outcome RECONCILIATION_ACKNOWLEDGED. Requires tenant-scoped worklist.reassign, report.read and settlement.read together, plus current queue and run visibility. Does not alter the immutable reconciliation run, its differences, or any financial state. */
+        post: operations["acknowledgeReconciliationWorkItem"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6267,6 +8963,23 @@ export interface paths {
          *     is a question somebody will ask, and the item itself no longer knows the answer.
          */
         post: operations["reassignWorkItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/work-items/{workItemId}/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Recovers an escalated item to a validated assignee as CLAIMED. Requires current queue visibility and worklist.reassign authority. Preserves the original deadline and escalation history; requires a reason and optimistic concurrency. */
+        post: operations["recoverWorkItem"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6385,6 +9098,53 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AcceptExistingInvitationRequest: {
+            code: string;
+            /** @constant */
+            confirmed: true;
+        };
+        AcceptExistingInvitationResponse: {
+            /** @description True when the accepted membership currently has no effective role permissions. */
+            accessPending: boolean;
+            /** Format: uuid */
+            membershipId: string;
+            /** @constant */
+            membershipStatus: "ACTIVE";
+            tenantDisplayName: string;
+            /** Format: uuid */
+            tenantId: string;
+        };
+        AcceptNewInvitationRequest: {
+            code: string;
+            /** @constant */
+            confirmed: true;
+            displayName: string;
+            /** Format: password */
+            password: string;
+        };
+        AcceptNewInvitationResponse: {
+            accessPending: boolean;
+            loginHandle: string;
+            /** Format: uuid */
+            membershipId: string;
+            /** @constant */
+            membershipStatus: "ACTIVE";
+            /** Format: date-time */
+            recoveryExpiresAt: string;
+            tenantDisplayName: string;
+            /** Format: uuid */
+            tenantId: string;
+        };
+        AccommodationTenantSettings: {
+            canManage: boolean;
+            holdMinutes: components["schemas"]["TenantSettingInteger"];
+            quoteTtlMinutes: components["schemas"]["TenantSettingInteger"];
+        };
+        AcknowledgeReconciliationWorkItem: {
+            reasonCode: string;
+            /** @description Investigation record; acknowledging a difference does not repair financial records. */
+            reasonText: string;
+        };
         AddWorkItemComment: {
             body: string;
             visibility: components["schemas"]["CommentVisibility"];
@@ -6441,6 +9201,10 @@ export interface components {
         ApprovalPolicyList: {
             items: components["schemas"]["ApprovalPolicy"][];
         };
+        ApproveMemberInvitationRequest: {
+            verification: components["schemas"]["MemberInvitationVerification"];
+        };
+        ApproveRoleChangeRequest: Record<string, never>;
         /**
          * @description How work is meant to reach a person in this queue. MANUAL is the only one the
          *     commands implement today: ROUND_ROBIN and LEAST_LOADED are recorded so a queue can
@@ -6448,6 +9212,15 @@ export interface components {
          * @enum {string}
          */
         AssignmentPolicy: "MANUAL" | "ROUND_ROBIN" | "LEAST_LOADED";
+        AssignTenantRoleGrantRequest: {
+            /** Format: uuid */
+            organizationRelationshipId?: string;
+            /** @enum {string} */
+            reasonCode: "ONBOARDING" | "DUTY_ASSIGNMENT";
+            roleCode: string;
+            /** @enum {string} */
+            scopeType: "TENANT" | "ORGANIZATION";
+        };
         Authorization: {
             /** Format: date-time */
             approvedAt: string;
@@ -6640,6 +9413,8 @@ export interface components {
             id: string;
             invoiceCount: number;
             invoices: components["schemas"]["BatchInvoice"][];
+            /** @description Display name of the actual stored payer relationship, when named. */
+            payerName?: string;
             /**
              * Format: uuid
              * @description The sponsor the contract names. Null means the tenant itself is the payer, which is
@@ -6677,6 +9452,210 @@ export interface components {
          * @enum {string}
          */
         BatchDecision: "APPROVE" | "CUT" | "RETURN" | "REJECT";
+        BatchEligibilityActivateRequest: {
+            /** @enum {string} */
+            acknowledgementCode: "enforce_batch_period_and_configured_grouping_v1";
+            /** Format: uuid */
+            expectedPublicationId: string;
+            /** @enum {string} */
+            reasonCode: "OPERATING_REQUIREMENT" | "CORRECT_CONFIGURATION";
+            reviewFingerprint: string;
+        };
+        BatchEligibilityActivationPreview: {
+            active: boolean;
+            blockers: string[];
+            /** Format: uuid */
+            checkedPublicationId: string;
+            groupingEnabledCount: number;
+            /** @enum {string} */
+            newGateAcknowledgementCode: "enforce_batch_period_and_configured_grouping_v1";
+            ready: boolean;
+            reviewFingerprint: string;
+            ruleCount: number;
+            validatorVersion: string;
+        };
+        BatchEligibilityActivationPreviewRequest: {
+            /** Format: uuid */
+            expectedPublicationId: string;
+        };
+        BatchEligibilityActivationResult: {
+            /** Format: uuid */
+            activationId: string;
+            /** Format: uuid */
+            publicationId: string;
+        };
+        BatchEligibilityActivationState: {
+            activation?: {
+                /** Format: uuid */
+                activationId?: string;
+                /** Format: uuid */
+                checkedPublicationId?: string;
+            } | null;
+            active: boolean;
+        };
+        BatchEligibilityCarryOver: {
+            /** Format: uuid */
+            exceptionId?: string;
+            /** Format: date */
+            sourceFrom: string;
+            /** Format: date */
+            sourceTo: string;
+            /** Format: date */
+            targetFrom: string;
+            /** Format: date */
+            targetTo: string;
+        };
+        BatchEligibilityCreateRequest: {
+            /** Format: uuid */
+            expectedHeadId?: string | null;
+            /** @enum {string} */
+            reasonCode: "OPERATING_REQUIREMENT" | "CORRECT_CONFIGURATION";
+            rules: components["schemas"]["BatchEligibilityRule"][];
+            sourceEvidence?: components["schemas"]["PolicySourceEvidence"][];
+            /**
+             * @description Explicit understanding of the monthly exception definition.
+             * @enum {string}
+             */
+            supportedMonthlyCountExceptionDefinitionVersion?: "monthly-invoice-count-v1";
+            /**
+             * @description Explicit writer capability; omitted means legacy schema 1.
+             * @enum {integer}
+             */
+            supportedSchemaVersion?: 1 | 2;
+            /**
+             * @description Acknowledges source evidence and deliberate replacement of a referenced base schedule.
+             * @enum {integer}
+             */
+            supportedSourceEvidenceVersion?: 1;
+        };
+        BatchEligibilityCreateResult: {
+            /** Format: uuid */
+            scheduleId: string;
+        };
+        BatchEligibilityEpoch: {
+            /** Format: uuid */
+            activationId?: string | null;
+            active: boolean;
+            /** Format: uuid */
+            publicationId?: string | null;
+            /** Format: uuid */
+            scheduleId?: string | null;
+        };
+        BatchEligibilityHead: {
+            active: boolean;
+            /** Format: uuid */
+            publicationId?: string | null;
+            /** Format: uuid */
+            scheduleId?: string | null;
+        };
+        BatchEligibilityPreview: {
+            /** @enum {string} */
+            grouping: "NONE" | "HEALTH_CASE_TYPE";
+            /** @enum {string} */
+            origin: "PAYER" | "TENANT" | "STRICT_DEFAULT";
+            results: {
+                code?: string | null;
+                eligible: boolean;
+                /** Format: uuid */
+                matchedExceptionId?: string | null;
+            }[];
+        };
+        BatchEligibilityPreviewRequest: {
+            /** Format: date */
+            batchPeriodFrom: string;
+            /** Format: date */
+            batchPeriodTo: string;
+            domainCode: string;
+            invoices: {
+                /** @enum {string} */
+                class?: "OUTPATIENT" | "INPATIENT" | "CHRONIC" | "MATERNITY" | "OTHER";
+                classificationKnown: boolean;
+                /** Format: date */
+                invoiceDate: string;
+            }[];
+            /** Format: uuid */
+            payerId?: string | null;
+            /** Format: uuid */
+            scheduleId: string;
+        };
+        BatchEligibilityPublishRequest: {
+            /** Format: uuid */
+            expectedHeadId?: string | null;
+            /** @enum {string} */
+            reasonCode: "OPERATING_REQUIREMENT" | "CORRECT_CONFIGURATION";
+            /**
+             * @description Explicit understanding of the monthly exception definition.
+             * @enum {string}
+             */
+            supportedMonthlyCountExceptionDefinitionVersion?: "monthly-invoice-count-v1";
+            /**
+             * @description Explicit writer capability; omitted means legacy schema 1.
+             * @enum {integer}
+             */
+            supportedSchemaVersion?: 1 | 2;
+            /**
+             * @description Required when publishing a referenced schedule.
+             * @enum {integer}
+             */
+            supportedSourceEvidenceVersion?: 1;
+        };
+        BatchEligibilityPublishResult: {
+            /** Format: uuid */
+            publicationId: string;
+            /** Format: uuid */
+            scheduleId: string;
+        };
+        BatchEligibilityRule: {
+            carryOvers: components["schemas"]["BatchEligibilityCarryOver"][];
+            /** Format: date */
+            effectiveFrom: string;
+            /** Format: date */
+            effectiveTo?: string | null;
+            /** @enum {string} */
+            grouping: "NONE" | "HEALTH_CASE_TYPE";
+            monthlyCountException?: components["schemas"]["BatchMonthlyCountException"] | null;
+            /** Format: uuid */
+            payerId?: string | null;
+            /**
+             * Format: uuid
+             * @description Optional request-local rule identity for source evidence; the server persists a fresh immutable rule ID.
+             */
+            ruleId?: string;
+        };
+        BatchEligibilitySchedule: {
+            /** Format: uuid */
+            authorId: string;
+            /** Format: uuid */
+            basePublicationId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            published: boolean;
+            reasonCode: string;
+            rules: components["schemas"]["BatchEligibilityRule"][];
+            /** @enum {integer} */
+            schemaVersion: 1 | 2;
+            sourceCoverage: components["schemas"]["PolicySourceCoverage"];
+            sourceEvidence: components["schemas"]["PolicySourceEvidence"][];
+        };
+        BatchEligibilitySchedulePage: {
+            items: components["schemas"]["BatchEligibilityScheduleSummary"][];
+            /** Format: uuid */
+            nextCursor?: string | null;
+        };
+        BatchEligibilityScheduleSummary: {
+            /** Format: uuid */
+            authorId: string;
+            /** Format: uuid */
+            basePublicationId?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            published: boolean;
+            ruleCount: number;
+        };
         /**
          * @description One invoice in one icmal, with the payer's answer to it. The decision fields are absent
          *     on an invoice nobody has answered yet.
@@ -6696,6 +9675,12 @@ export interface components {
             /** Format: date-time */
             createdAt?: string;
             currencyCode: string;
+            /**
+             * @description `submittedAmount` minus `approvedAmount`, an exact decimal computed by the server:
+             *     zero on an APPROVE, the cut on a CUT, the whole submitted amount on a RETURN or a
+             *     REJECT. Present only on an invoice the payer has answered.
+             */
+            cutAmount?: string;
             /** Format: date-time */
             decidedAt?: string | null;
             /** Format: uuid */
@@ -6722,9 +9707,140 @@ export interface components {
              */
             submittedAmount: string;
         };
+        BatchInvoiceCandidate: {
+            code?: string;
+            currencyCode: string;
+            domainCode: string;
+            eligible: boolean;
+            /** Format: date */
+            invoiceDate: string;
+            /** Format: uuid */
+            invoiceId: string;
+            invoiceNumber: string;
+            payableAmount: string;
+            reason?: string;
+            selected: boolean;
+        };
+        BatchInvoiceCandidatePage: {
+            batchETag: string;
+            eligibilityEpoch: components["schemas"]["BatchEligibilityEpoch"];
+            items: components["schemas"]["BatchInvoiceCandidate"][];
+            nextCursor?: string | null;
+        };
+        BatchMonthlyCountException: {
+            /** @enum {string} */
+            cohort: "SAME_PROVIDER_PAYER_DOMAIN_CURRENCY" | "PAYER_DOMAIN_CURRENCY_ALL_PROVIDERS";
+            /** @enum {string} */
+            countMode: "INVOICE_ROWS";
+            /** @enum {string} */
+            dateBasis: "INVOICE_DATE" | "CREATED_LOCAL_DATE";
+            /** @enum {string} */
+            definitionVersion: "monthly-invoice-count-v1";
+            /** @enum {string} */
+            memberMode: "ALL_MEMBERS_SOURCE_MONTH";
+            /** @enum {string} */
+            populationGrouping: "NONE" | "HEALTH_CASE_TYPE";
+            /** @enum {string} */
+            populationTiming: "COMMAND_SNAPSHOT";
+            /** @enum {string} */
+            sourceRelation: "PREVIOUS_CALENDAR_MONTH";
+            statuses: ("DRAFT" | "SUBMITTED" | "IN_BATCH" | "RETURNED" | "APPROVED" | "PARTIALLY_APPROVED" | "REJECTED" | "SETTLED" | "CANCELLED")[];
+            thresholdExclusive: number;
+            /** @enum {string} */
+            waive: "MINIMUM" | "MAXIMUM" | "BOTH";
+        };
+        BatchMonthlyCountExceptionActivateRequest: {
+            /** @enum {string} */
+            acknowledgementCode: "enforce_monthly_batch_count_exception_v1";
+            /** Format: uuid */
+            expectedEligibilityPublicationId: string;
+            /** @enum {string} */
+            reasonCode: "OPERATING_REQUIREMENT" | "CORRECT_CONFIGURATION";
+            reviewFingerprint: string;
+        };
+        BatchMonthlyCountExceptionActivation: {
+            capturedZone: string;
+            /** Format: uuid */
+            checkedCountActivationId: string;
+            /** Format: uuid */
+            checkedCountScheduleId: string;
+            /** Format: uuid */
+            checkedEligibilityActivationId: string;
+            /** Format: uuid */
+            checkedEligibilityPublicationId: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+        };
+        BatchMonthlyCountExceptionActivationPreview: {
+            active: boolean;
+            blockers: string[];
+            capturedZone: string;
+            /** Format: uuid */
+            checkedCountActivationId: string | null;
+            /** Format: uuid */
+            checkedCountScheduleId: string | null;
+            /** Format: uuid */
+            checkedEligibilityActivationId: string | null;
+            /** Format: uuid */
+            checkedEligibilityPublicationId: string;
+            exceptionRuleCount: number;
+            ready: boolean;
+            reviewFingerprint: string;
+            /** @enum {string} */
+            validatorVersion: "monthly-invoice-count-v1";
+        };
+        BatchMonthlyCountExceptionActivationPreviewRequest: {
+            /** Format: uuid */
+            expectedEligibilityPublicationId: string;
+        };
+        BatchMonthlyCountExceptionActivationResult: {
+            /** Format: uuid */
+            activationId: string;
+            /** Format: uuid */
+            eligibilityPublicationId: string;
+        };
+        BatchMonthlyCountExceptionActivationState: {
+            activation: components["schemas"]["BatchMonthlyCountExceptionActivation"] | null;
+            active: boolean;
+        };
+        BatchMonthlyCountExceptionPreview: {
+            applied: boolean;
+            cohort: string | null;
+            dateBasis: string | null;
+            definitionVersion: string | null;
+            effectiveMaximum: number;
+            effectiveMinimum: number;
+            originalMaximum: number;
+            originalMinimum: number;
+            populationCount: number | null;
+            populationGrouping: string | null;
+            reason: string;
+            /** Format: date */
+            sourceFrom: string | null;
+            /** Format: date */
+            sourceTo: string | null;
+            statusSet: string[];
+            /** @enum {boolean} */
+            tenantLocalCoverage: true;
+        };
+        BatchMonthlyCountExceptionPreviewRequest: {
+            /** Format: uuid */
+            batchId: string;
+        };
         BatchPage: {
             items: components["schemas"]["Batch"][];
             nextCursor: string | null;
+        };
+        BatchPayerOption: {
+            displayName: string;
+            /** Format: uuid */
+            id: string;
+        };
+        BatchPayerOptionPage: {
+            items: components["schemas"]["BatchPayerOption"][];
+            nextCursor?: string;
         };
         /**
          * @description The icmal lifecycle of v1.2 10.9. WP-I7-03 owns everything up to DECIDED; SETTLING and
@@ -6985,6 +10101,7 @@ export interface components {
             /** Format: uuid */
             cancelledBy?: string | null;
             currencyCode: string;
+            entitlementEffect?: components["schemas"]["CancellationEntitlementEffect"];
             /** @description Exact decimal as a string; nothing here passes through a float. */
             feeAmount: string;
             free: boolean;
@@ -7002,7 +10119,28 @@ export interface components {
              */
             policySnapshot?: components["schemas"]["LodgingPolicySnapshot"] | null;
             reasonCode: string;
+            /**
+             * @description Whole-number portion of exact released service nights when entitlementEffect
+             *     is present. Historical records without that field retain their legacy figure.
+             */
             releasedNights: number;
+        };
+        /**
+         * @description Exact service-night and entitlement-unit effects of a cancellation or confirmed
+         *     no-show. Cancellation preview is prospective under the current authorization state;
+         *     each command recomputes in its transaction. A completed record carries actual
+         *     committed effects. Absent means exact evidence is unavailable or was not recorded,
+         *     not zero. These quantities do not change the frozen policy's monetary charge.
+         */
+        CancellationEntitlementEffect: {
+            /** @description Exact units actually drawn from the original entitlement reservation. */
+            consumedEntitlementUnits: string;
+            /** @description Exact service nights consumed by this cancellation, not policy charge nights. */
+            consumedServiceNights: string;
+            /** @description Exact units actually returned from the original entitlement reservation. */
+            releasedEntitlementUnits: string;
+            /** @description Exact unused service nights returned by this cancellation. */
+            releasedServiceNights: string;
         };
         /** @description The booking, and what cancelling it now would cost. */
         CancellationPreview: {
@@ -7011,12 +10149,13 @@ export interface components {
         };
         /**
          * @description What a cancellation costs and gives back, computed from the booking's own frozen
-         *     policy and its own night amounts. Every figure is an exact decimal string: these
-         *     numbers reach a settlement, and a fee two systems disagree about by a kuruş is a fee
-         *     nobody can invoice.
+         *     policy and its own night amounts. Monetary amounts are exact decimal strings.
+         *     Optional entitlementEffect projects the current authorization's exact effects;
+         *     these prospective quantities are recomputed by the cancellation command.
          */
         CancellationQuote: {
             currencyCode: string;
+            entitlementEffect?: components["schemas"]["CancellationEntitlementEffect"];
             /** @description Exact decimal as a string; nothing here passes through a float. */
             feeAmount: string;
             /**
@@ -7042,10 +10181,10 @@ export interface components {
              */
             penaltyNights: number;
             /**
-             * @description The nights that go back to the plan: the covered nights of the frozen quote less
-             *     whatever the penalty spends. The penalty is capped at the covered nights, because
-             *     a policy charging three nights against a plan that carried two cannot take a
-             *     third from a balance it never held.
+             * @description When entitlementEffect is present, the whole-number portion of its exact
+             *     releasedServiceNights. Prefer the exact field when displaying a returned right.
+             *     Otherwise this retains the legacy frozen-quote calculation and is not newly
+             *     verified evidence of the current authorization's actual release.
              */
             releasedNights: number;
         };
@@ -7054,6 +10193,10 @@ export interface components {
             booking: components["schemas"]["Booking"];
             cancellation: components["schemas"]["Cancellation"];
             quote: components["schemas"]["CancellationQuote"];
+        };
+        CancelRoleChangeRequest: {
+            /** @enum {string} */
+            reasonCode: "WITHDRAWN";
         };
         /**
          * @description Why this settlement is being withdrawn. The code is what a report counts; the text is
@@ -7089,6 +10232,18 @@ export interface components {
             at?: string;
         };
         Claim: {
+            /**
+             * @description The signed sum of the claim's adjustments, as `ClaimReadiness.adjustmentTotal`
+             *     states it: an icmal cut and a recovery add to it. `0` when the claim has none. Present
+             *     exactly when `lineTotal` is.
+             */
+            adjustmentTotal?: string;
+            /**
+             * @description `lineTotal` minus `adjustmentTotal`, an exact decimal: what the claim is approved
+             *     for today, the same figure `ClaimReadiness.approvedTotal` states. Present exactly when
+             *     `lineTotal` is.
+             */
+            approvedTotal?: string;
             /** Format: uuid */
             authorizationId?: string | null;
             /** Format: uuid */
@@ -7098,6 +10253,8 @@ export interface components {
             closedAt?: string | null;
             /** Format: date-time */
             createdAt: string;
+            /** @description The currency of the totals. Present exactly when `lineTotal` is. */
+            currencyCode?: string;
             currentVersionNo: number;
             domainCode: string;
             /** Format: uuid */
@@ -7114,6 +10271,22 @@ export interface components {
             id: string;
             /** @description The lines of the current version, with the decision each carries. */
             lines: components["schemas"]["ClaimLine"][];
+            /**
+             * @description The sum of `approvedAmount` over the latest decision of every line, before any
+             *     adjustment, an exact decimal. Present only when every line of the current version is
+             *     decided and the lines share one currency; absent otherwise.
+             */
+            lineTotal?: string;
+            /**
+             * @description The member's share of `approvedTotal`, after adjustments, an exact decimal.
+             *     Present exactly when `lineTotal` is.
+             */
+            memberTotal?: string;
+            /**
+             * @description The payer's share of `approvedTotal`, after adjustments, an exact decimal. Present
+             *     exactly when `lineTotal` is.
+             */
+            payerTotal?: string;
             /** Format: uuid */
             personId: string;
             /** Format: uuid */
@@ -7221,6 +10394,47 @@ export interface components {
          * @enum {string}
          */
         ClaimAdjustmentType: "CUT" | "RECOVERY" | "CORRECTION" | "REVERSAL";
+        ClaimCaseCharge: {
+            lineAmount: string;
+            /** Format: uuid */
+            medicalReportId?: string | null;
+            quantity: string;
+            /** Format: uuid */
+            serviceDefinitionId: string;
+        };
+        ClaimCaseSource: {
+            /** Format: uuid */
+            caseId: string;
+            /** Format: date-time */
+            openedAt: string;
+            personDisplayName: string;
+            requestReference: string;
+            /** Format: int64 */
+            rowVersion: number;
+            /** Format: date */
+            serviceDate: string;
+        };
+        ClaimCaseSourceDetail: {
+            lines: components["schemas"]["ClaimCaseSourceLine"][];
+            source: components["schemas"]["ClaimCaseSource"];
+        };
+        ClaimCaseSourceLine: {
+            /** @description Present only with heldAmount. The currency of the money hold. */
+            currencyCode?: string;
+            /** @description Present only when the authorization holds money for this line. The amount the hold still carries, as an exact decimal string. The claim draws the payer amount for the line from it, not quantity times the reservation factor. */
+            heldAmount?: string;
+            quantity: string;
+            serviceCode: string;
+            /** Format: uuid */
+            serviceDefinitionId: string;
+            serviceName: string;
+            stayBillingEvidence?: components["schemas"]["StayBillingEvidence"];
+            unitType: string;
+        };
+        ClaimCaseSourcePage: {
+            items: components["schemas"]["ClaimCaseSource"][];
+            nextCursor?: string;
+        };
         /**
          * @description What was decided about one line. CUT is a reduction the payer applied to an otherwise
          *     valid line; PARTIALLY_APPROVED is a smaller quantity than was claimed. They are two
@@ -7239,6 +10453,15 @@ export interface components {
          * @enum {string}
          */
         ClaimDecisionStage: "AUTO" | "MEDICAL" | "FINANCIAL";
+        ClaimDeviceItem: {
+            barcode: string;
+            /** Format: uuid */
+            catalogItemId: string;
+            codeSystemCode: string;
+            codeSystemVersion: string;
+            /** @description Server-resolved price authority; never supplied by the caller. */
+            priceSource?: string | null;
+        };
         /**
          * @description One thing the submit pipeline found that a person has to look at. It is not a decision
          *     — the line is still undecided — it is the answer to "why is this claim in front of me",
@@ -7310,6 +10533,7 @@ export interface components {
              *     typing a line description is not thinking about who will read it.
              */
             description?: string | null;
+            deviceItem?: components["schemas"]["ClaimDeviceItem"];
             /**
              * Format: uuid
              * @description Present only in the clinical projection. An id beside a name is an invitation to
@@ -7328,6 +10552,7 @@ export interface components {
             medicalReportId?: string | null;
             /** Format: uuid */
             practitionerId?: string | null;
+            pricingEvidence?: components["schemas"]["ClaimLinePricingEvidence"];
             /** @description Exact decimal as a string, never a JSON number. */
             quantity: string;
             /** Format: int64 */
@@ -7336,6 +10561,13 @@ export interface components {
             serviceCode?: string | null;
             /** Format: uuid */
             serviceDefinitionId: string;
+            /**
+             * @description The catalogue name of the service, resolved on the way out from the claim's own
+             *     tenant, so that a reader who may not browse the catalogue still sees what was billed.
+             *     Absent when the definition cannot be read.
+             */
+            serviceName?: string;
+            surgery?: components["schemas"]["ClaimSurgery"];
             unitAmount?: string | null;
             unitType: string;
         };
@@ -7388,6 +10620,20 @@ export interface components {
              */
             reasonText?: string | null;
         };
+        /** @description Frozen clinical pricing provenance. Decimal amounts are strings; unpriced criteria require review rather than guessed reimbursement. */
+        ClaimLinePricingEvidence: {
+            appliedCriterionCodes: string[];
+            baseContractAmount: string;
+            explanations: {
+                code: string;
+                source?: string;
+            }[];
+            /** Format: uuid */
+            priceItemId?: string;
+            resultingContractAmount: string;
+            ruleSetVersionIds: string[];
+            unpricedCriterionCodes: string[];
+        };
         ClaimPage: {
             items: components["schemas"]["Claim"][];
             nextCursor: string | null;
@@ -7407,7 +10653,8 @@ export interface components {
         };
         /**
          * @description What a claim was raised from. It is one vocabulary for every vertical, so a settlement
-         *     never has to know which module wrote a claim.
+         *     never has to know which module wrote a claim. Inpatient claims use HEALTH_CASE
+         *     with the case ID as sourceId; the exact stay and authorization allocation remain internal.
          * @enum {string}
          */
         ClaimSourceType: "HEALTH_CASE" | "BOOKING" | "REIMBURSEMENT";
@@ -7424,6 +10671,19 @@ export interface components {
          * @enum {string}
          */
         ClaimStatus: "DRAFT" | "SUBMITTED" | "AUTO_ADJUDICATED" | "PENDING_MEDICAL" | "PENDING_FINANCIAL" | "RETURNED" | "PARTIALLY_APPROVED" | "APPROVED" | "REJECTED" | "INVOICED" | "BATCHED" | "SETTLED" | "CLOSED_UNPAID" | "CANCELLED";
+        /** @description Clinical projection only. Criterion codes are validated against the selected versioned catalogue and consumed by published pricing rules. */
+        ClaimSurgery: {
+            /** Format: uuid */
+            anesthetistPractitionerId?: string | null;
+            /** Format: uuid */
+            operatingRoomServiceDefinitionId?: string | null;
+            /** Format: uuid */
+            operatorPractitionerId: string;
+            specialCircumstanceCodes: string[];
+            /** Format: uuid */
+            specialCircumstanceCodeSystemId?: string | null;
+            specialCircumstanceCodeSystemVersion?: string;
+        };
         ClaimVersion: {
             exceptions: components["schemas"]["ClaimException"][];
             lines: components["schemas"]["ClaimLine"][];
@@ -7776,6 +11036,9 @@ export interface components {
              */
             reversesAdjustmentId?: string | null;
         };
+        CreateClaimFromCase: {
+            lines: components["schemas"]["ClaimCaseCharge"][];
+        };
         CreateCodeSystemRequest: {
             authority: components["schemas"]["CodeSystemAuthority"];
             code: string;
@@ -7941,6 +11204,7 @@ export interface components {
              * Format: uuid
              * @description Narrows a member with two programs to one of them. It is honoured, never trusted:
              *     a program the person is not enrolled in on the first night selects nothing.
+             *     More than one active enrollment in that program still refuses the hold.
              */
             programId?: string;
             /** Format: uuid */
@@ -7971,6 +11235,8 @@ export interface components {
             /** Format: uuid */
             locationId?: string | null;
             /** Format: uuid */
+            medicalReportId?: string;
+            /** Format: uuid */
             providerOrganizationId: string;
         };
         /**
@@ -7983,8 +11249,9 @@ export interface components {
             currencyCode?: string | null;
             /**
              * Format: uuid
-             * @description The scanned image. It has to be a document object of this tenant the scanner has
-             *     cleared; a file still in quarantine is not evidence a reviewer can open.
+             * @description The scanned image. It must be a document object of this tenant that is CLEAN, not purged,
+             *     and within the caller's current document.link source scope. Invoice management
+             *     alone does not authorize a source document.
              */
             documentId?: string | null;
             /** @description Defaults to GENERIC. */
@@ -8001,8 +11268,8 @@ export interface components {
             providerOrganizationId: string;
             /**
              * Format: uuid
-             * @description Opens this draft as the correction of that invoice, copying its header fields that
-             *     were not sent and all of its allocations.
+             * @description Opens this draft as the correction of a RETURNED invoice, copying its header fields
+             *     that were not sent and all of its allocations. A REJECTED invoice is terminal.
              */
             supersedesInvoiceId?: string | null;
             taxAmount: components["schemas"]["DecimalAmount"];
@@ -8031,6 +11298,8 @@ export interface components {
              *     never reaches a notification, an audit detail, a work item title or a log line.
              */
             clinicalSummary?: string | null;
+            /** @description External physician report number; clinical-only in reads, separate from Kapsora reference. */
+            externalReportNumber?: string | null;
             /**
              * Format: date
              * @description The day the doctor wrote it. May not be in the future.
@@ -8042,12 +11311,15 @@ export interface components {
             issuingProviderOrganizationId?: string | null;
             /** Format: uuid */
             personId: string;
+            /** @description Configured report preparation type; clinical-only in reads. */
+            preparationType?: string | null;
             reportSubtype?: string | null;
             /**
              * @description A code system value, governed by the code system WP-I5-05 seeds. Required unless
              *     the report is a correction, which inherits it.
              */
             reportType?: string;
+            specialtyDetails?: components["schemas"]["MedicalReportSpecialtyDetails"];
             /**
              * Format: uuid
              * @description The decided version this one corrects. With it, everything below is optional: the
@@ -8058,6 +11330,45 @@ export interface components {
             validFrom?: string | null;
             /** Format: date */
             validTo?: string | null;
+        };
+        CreateMedicalReportDetailSchema: {
+            allowedDetailKeys: ("attemptCount" | "factorCode" | "femaleDiagnosisCode" | "maleDiagnosisCode" | "sharedChild" | "stemCellTreatment" | "plannedAdmissionDate" | "diagnosisExplanation" | "selectedServiceDefinitionId")[];
+            allowedServiceDefinitionIds: string[];
+            /** Format: date */
+            effectiveFrom: string;
+            preparationTypes: string[];
+            reportSubtype?: string | null;
+            reportType: string;
+            schemaVersion: string;
+            sourceRef: string;
+        };
+        CreateMedicalReportRequirement: {
+            /** Format: date */
+            effectiveFrom: string;
+            /** Format: date */
+            effectiveTo?: string | null;
+            /** Format: uuid */
+            programId: string;
+            reportSubtype?: string | null;
+            reportType: string;
+            required: boolean;
+            schemaVersion: string;
+            /** Format: uuid */
+            serviceDefinitionId: string;
+            sourceRef: string;
+            /** Format: uuid */
+            supersedesRequirementId?: string | null;
+        };
+        CreateMemberInvitationRequest: {
+            /** @enum {string} */
+            deliveryChannel: "MANUAL";
+            /** Format: int64 */
+            expectedPersonVersion?: number;
+            /** Format: uuid */
+            personId: string;
+            /** Format: email */
+            recipientEmail: string;
+            verification: components["schemas"]["MemberInvitationVerification"];
         };
         CreateMembershipRequest: {
             externalMemberNo?: string;
@@ -8162,6 +11473,7 @@ export interface components {
         };
         CreatePractitionerRequest: {
             branchCode?: string;
+            diplomaNumber?: string;
             fullName: string;
             /** Format: uuid */
             personId?: string;
@@ -8242,6 +11554,12 @@ export interface components {
             status?: components["schemas"]["PropertyStatus"] | null;
             timezone: string;
         };
+        CreateProviderEInvoiceCapability: {
+            copyOnSubmit: boolean;
+            /** Format: date */
+            effectiveFrom: string;
+            sourceRef: string;
+        };
         CreateProviderLocationRequest: {
             addressLine?: string;
             city?: string;
@@ -8270,6 +11588,12 @@ export interface components {
             /** Format: uuid */
             tenantOrganizationId: string;
         };
+        CreateProvisionTemplatePolicy: {
+            /** Format: date */
+            effectiveFrom: string;
+            requiresDischarge: boolean;
+            sourceRef: string;
+        };
         /**
          * @description What the member is asking to be paid back, and where to send it.
          *
@@ -8289,10 +11613,17 @@ export interface components {
              * Format: uuid
              * @description Optional and, when present, has to be the caller's own person: a client echoing back
              *     what it read from `getMyPerson` is doing nothing wrong, and a body naming anybody
-             *     else is 403. The answer is the server's either way.
+             *     else is 403. The answer is the server's either way. This echo does not set the
+             *     owner of receiptDocumentId, which is checked against the caller's resolved PERSON.
              */
             personId?: string | null;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description The receipt logical document. For a member's new reimbursement, it must already
+             *     be server-bound to the same PERSON as the authorized service request. A link is
+             *     not required as ownership proof; a legacy unbound document is not inferred to
+             *     belong to the caller.
+             */
             receiptDocumentId: string;
             requestedAmount: components["schemas"]["DecimalAmount"];
             /** Format: uuid */
@@ -8306,6 +11637,24 @@ export interface components {
             validFrom: string;
             /** Format: date */
             validTo?: string;
+        };
+        CreateRoleChangeAssignRequest: {
+            configurationHash: string;
+            /** @enum {string} */
+            operation: "ASSIGN";
+            /** @enum {string} */
+            reasonCode: "ONBOARDING" | "DUTY_ASSIGNMENT";
+            roleCode: string;
+        };
+        CreateRoleChangeRequest: components["schemas"]["CreateRoleChangeAssignRequest"] | components["schemas"]["CreateRoleChangeRevokeRequest"];
+        CreateRoleChangeRevokeRequest: {
+            configurationHash: string;
+            /** Format: uuid */
+            grantId: string;
+            /** @enum {string} */
+            operation: "REVOKE";
+            /** @enum {string} */
+            reasonCode: "ACCESS_REVIEW" | "DUTY_ENDED" | "SECURITY_CONCERN";
         };
         CreateRoomType: {
             attributes?: {
@@ -8393,6 +11742,26 @@ export interface components {
              */
             supersedesRequestId?: string;
         };
+        CreateStayQuantityProfile: {
+            /** @enum {string} */
+            basis: "EXPLICIT_QUANTITY" | "INCLUSIVE_CIVIL_DAYS";
+            /** Format: date */
+            effectiveFrom: string;
+            /** Format: date */
+            effectiveTo?: string | null;
+            /** Format: uuid */
+            programId: string;
+            /** Format: uuid */
+            serviceDefinitionId: string;
+            sourceReference: string;
+            /** Format: uuid */
+            supersedesProfileId?: string;
+            tenantZone: string;
+        };
+        CreateTenantInvitationRequest: {
+            /** Format: email */
+            email: string;
+        };
         CreateUpload: {
             /**
              * Format: int64
@@ -8408,6 +11777,8 @@ export interface components {
              * Format: uuid
              * @description Which provider the document belongs to. A provider-scoped caller may only name
              *     an organization it holds, and one holding exactly one does not have to say which.
+             *     A member cannot set an organization owner; the server binds member uploads to
+             *     the resolved PERSON without exposing a public person-owner setter.
              */
             ownerOrganizationId?: string | null;
             /**
@@ -8611,12 +11982,14 @@ export interface components {
             /**
              * Format: uuid
              * @description Set when these exact bytes were already stored under another document, which
-             *     this one now points at. It carries no second copy of the file.
+             *     this one now points at. It carries no second copy of the file. This optional
+             *     property is omitted from member responses so another logical document's ID is
+             *     not disclosed.
              */
             duplicateOfDocumentId?: string | null;
             /** Format: uuid */
             id: string;
-            /** @description The records this document belongs to. */
+            /** @description The records visible in this caller's document view. Member views include only supported own SERVICE_REQUEST / RECEIPT links. */
             links: components["schemas"]["DocumentLink"][];
             /**
              * @description The name the file was uploaded under, kept so a person can recognise their own
@@ -8658,14 +12031,16 @@ export interface components {
         DocumentClassification: "INTERNAL" | "CONFIDENTIAL" | "PERSONAL" | "HEALTH";
         DocumentDownload: {
             classification: components["schemas"]["DocumentClassification"];
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Recommended time to request fresh download metadata, not expiry of the authenticated path. Each GET rechecks current authority and persisted export expiry.
+             */
             expiresAt: string;
             /** @enum {string} */
             method: "GET";
             /**
-             * Format: uri
-             * @description Where to GET the file from the secure bucket. It is a bearer credential with a
-             *     short life; it is never logged and never shared.
+             * Format: uri-reference
+             * @description Authenticated same-origin logical-document byte route. Send the current session and tenant, app and purpose context; this is not a bearer URL.
              */
             url: string;
         };
@@ -8787,6 +12162,7 @@ export interface components {
                 /** @enum {string} */
                 severity: "INFO" | "WARNING" | "ERROR";
             }[];
+            historicalPolicy?: components["schemas"]["EligibilityHistoricalPolicyDecision"];
             /** @description Per requested item, in request order. */
             items?: {
                 availableQuantity?: number | null;
@@ -8830,6 +12206,26 @@ export interface components {
             /** Format: date */
             serviceDate: string;
         };
+        /** @description Published historical query-window decision derived from trusted enrollment context. Absent when no configured rule applies. */
+        EligibilityHistoricalPolicyDecision: {
+            accepted: boolean;
+            active: boolean;
+            /** Format: date */
+            commandDay: string;
+            /** Format: uuid */
+            contentVersionId: string;
+            days: number;
+            /** Format: date */
+            effectiveFrom: string;
+            /** Format: date */
+            effectiveTo?: string;
+            /** Format: uuid */
+            scheduleRevisionId: string;
+            scope: string;
+            /** Format: date */
+            serviceDay: string;
+            tenantZone: string;
+        };
         Encounter: {
             /**
              * @description The medical branch, from a code system. Present only in the clinical
@@ -8859,6 +12255,10 @@ export interface components {
         };
         /** @enum {string} */
         EncounterType: "OUTPATIENT" | "INPATIENT" | "EMERGENCY" | "TELEHEALTH";
+        EndEncounter: {
+            /** Format: date-time */
+            endedAt: string;
+        };
         EndPeriodCommand: {
             /** Format: date */
             endsOn: string;
@@ -9150,6 +12550,600 @@ export interface components {
              */
             reasonText?: string | null;
         };
+        FiscalInboxDetail: {
+            history: components["schemas"]["FiscalReviewEvent"][];
+            item: components["schemas"]["FiscalInboxItem"];
+        };
+        FiscalInboxImport: {
+            /** Format: uuid */
+            documentId: string;
+            /** Format: uuid */
+            providerOrganizationId: string;
+        };
+        FiscalInboxItem: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            createdBy?: string | null;
+            currencyCode: string;
+            /** Format: uuid */
+            documentId: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            invoiceId?: string | null;
+            invoiceNumber: string;
+            invoiceTypeCode?: string;
+            /** Format: date */
+            issueDate: string;
+            /** @description Exact XML decimal amount */
+            payableAmount: string;
+            profileId?: string;
+            /** Format: uuid */
+            providerOrganizationId: string;
+            rawSha256: string;
+            reviewStatus: components["schemas"]["FiscalReviewStatus"];
+            /** Format: int64 */
+            rowVersion: number;
+            /** @enum {string} */
+            trustStatus: "PARSED_UNVERIFIED";
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: uuid */
+            xmlUuid: string;
+        };
+        FiscalInboxLink: {
+            /** Format: uuid */
+            invoiceId: string;
+            /** Format: int64 */
+            invoiceVersion: number;
+            /**
+             * Format: int64
+             * @description Required when replacing an existing association
+             */
+            previousInvoiceVersion?: number;
+        };
+        FiscalInboxPage: {
+            items: components["schemas"]["FiscalInboxItem"][];
+            nextCursor?: string | null;
+        };
+        FiscalInvoiceCandidate: {
+            alreadyLinked: boolean;
+            associationEligible: boolean;
+            currencyCode: string;
+            dateMatches: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            invoiceDate: string;
+            invoiceNumber: string;
+            numberMatches: boolean;
+            /** @description Exact decimal */
+            payableAmount: string;
+            /** Format: int64 */
+            rowVersion: number;
+        };
+        FiscalInvoiceCandidatePage: {
+            /** Format: int64 */
+            inboxRowVersion: number;
+            items: components["schemas"]["FiscalInvoiceCandidate"][];
+            /** @enum {string} */
+            multiplicity: "NONE" | "ONE" | "MANY";
+            nextCursor?: string | null;
+        };
+        FiscalMockCapability: {
+            enabled: boolean;
+            fixtures: components["schemas"]["FiscalMockFixture"][];
+            fixtureSet: string;
+            fixtureVersion: number;
+        };
+        FiscalMockClockAdvance: {
+            /** Format: date-time */
+            toUtc: string;
+        };
+        FiscalMockEnroll: {
+            /** Format: uuid */
+            documentId: string;
+            fixtureKey: string;
+        };
+        FiscalMockEntry: {
+            attemptCount: number;
+            /** Format: uuid */
+            documentId: string;
+            /** Format: uuid */
+            envelopeId: string;
+            fixtureKey: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            inboxId?: string | null;
+            /** Format: uuid */
+            mailboxId: string;
+            /** Format: date-time */
+            nextEligibleAt?: string | null;
+            /** @enum {string} */
+            outcome: "REGISTERED" | "IMPORTED" | "DUPLICATE" | "CONFLICT" | "RETRY_PENDING";
+            safeErrorCode?: string;
+            sequence: number;
+            sha256: string;
+            /** Format: date-time */
+            syntheticReceivedAt: string;
+            /** Format: uuid */
+            xmlUuid: string;
+        };
+        FiscalMockEvent: {
+            action: string;
+            /** Format: uuid */
+            actorId: string;
+            attemptNo?: number | null;
+            /** Format: uuid */
+            entryId?: string | null;
+            /** Format: uuid */
+            envelopeId?: string | null;
+            fixtureSet: string;
+            fixtureVersion: number;
+            /** Format: uuid */
+            id: string;
+            newState?: string;
+            /** Format: date-time */
+            observedAt: string;
+            priorState?: string;
+            /** Format: uuid */
+            runId?: string | null;
+            sha256?: string;
+            /** Format: date-time */
+            syntheticReceivedAt?: string | null;
+        };
+        FiscalMockEventPage: {
+            items: components["schemas"]["FiscalMockEvent"][];
+            nextCursor?: string | null;
+        };
+        FiscalMockFixture: {
+            key: string;
+            sha256: string;
+            /** Format: date-time */
+            syntheticReceivedAt: string;
+            /** Format: uuid */
+            xmlUuid: string;
+        };
+        FiscalMockMailbox: {
+            committedSequence: number;
+            /** Format: date-time */
+            createdAt: string;
+            enabled: boolean;
+            fixtureSet: string;
+            fixtureVersion: number;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            providerOrganizationId: string;
+            /** Format: int64 */
+            rowVersion: number;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        FiscalMockMailboxClock: {
+            /** Format: date-time */
+            advancedTo?: string;
+            /** Format: date-time */
+            currentUtc: string;
+            /** Format: date-time */
+            effectiveAt: string;
+            /** Format: uuid */
+            mailboxId: string;
+            rowVersion: number;
+        };
+        FiscalMockMailboxCreate: {
+            /** Format: uuid */
+            providerOrganizationId: string;
+        };
+        FiscalMockMailboxDetail: {
+            activeRun?: components["schemas"]["FiscalMockRun"];
+            entries: components["schemas"]["FiscalMockEntry"][];
+            mailbox: components["schemas"]["FiscalMockMailbox"];
+        };
+        FiscalMockMailboxEnable: {
+            enabled: boolean;
+        };
+        FiscalMockMailboxPage: {
+            items: components["schemas"]["FiscalMockMailbox"][];
+            nextCursor?: string | null;
+        };
+        FiscalMockPoll: {
+            /** @default 10 */
+            pageSize?: number;
+        };
+        FiscalMockResponse: {
+            /** Format: date-time */
+            acknowledgedAt?: string | null;
+            approvedSha256?: string;
+            attemptCount: number;
+            /** Format: uuid */
+            checkerId?: string | null;
+            contentRevision: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            creatorId: string;
+            /** @enum {string} */
+            decision: "ACCEPT" | "REJECT";
+            /** Format: uuid */
+            entryId: string;
+            fixtureSet: string;
+            fixtureVersion: number;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            inboxId: string;
+            /** Format: uuid */
+            mailboxId: string;
+            /** Format: date-time */
+            nextEligibleAt?: string | null;
+            policyVersion: number;
+            /** Format: uuid */
+            providerOrganizationId: string;
+            reasonCode?: string;
+            reasonText?: string;
+            /** Format: uuid */
+            receiptId?: string | null;
+            /** Format: int64 */
+            rowVersion: number;
+            safeErrorCode?: string;
+            sourceSha256: string;
+            /** @enum {string} */
+            status: "DRAFT" | "PENDING_APPROVAL" | "APPROVED" | "ACKNOWLEDGED" | "CANCELLED";
+            submittedRevision?: number | null;
+            /** Format: uuid */
+            submitterId?: string | null;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        FiscalMockResponseAvailability: {
+            eligible: boolean;
+            /** @enum {string} */
+            reasonCode?: "BASIC_PROFILE" | "NOT_CATALOGUED";
+            response: components["schemas"]["FiscalMockResponse"] | null;
+        };
+        FiscalMockResponseContent: {
+            /** @enum {string} */
+            decision: "ACCEPT" | "REJECT";
+            reasonCode?: string;
+            reasonText?: string;
+        };
+        FiscalMockResponseEvent: {
+            /** @enum {string} */
+            action: "CREATE" | "EDIT" | "SUBMIT" | "RETURN" | "CANCEL" | "APPROVE" | "DELIVERY_RETRY" | "ACKNOWLEDGE";
+            /** Format: uuid */
+            actorId: string;
+            contentRevision: number;
+            /** Format: uuid */
+            id: string;
+            newStatus: string;
+            /** Format: date-time */
+            occurredAt: string;
+            priorStatus?: string;
+            /** Format: uuid */
+            receiptId?: string | null;
+            safeCode?: string;
+        };
+        FiscalMockResponseHistory: {
+            items: components["schemas"]["FiscalMockResponseEvent"][];
+        };
+        FiscalMockResponseSLA: {
+            /** Format: date-time */
+            closedAt?: string;
+            closeReason?: string;
+            /** Format: date-time */
+            dueAt: string;
+            /** Format: uuid */
+            entryId: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            inboxId: string;
+            /** Format: uuid */
+            mailboxId: string;
+            /** Format: date-time */
+            overdueAt?: string;
+            policyVersion: number;
+            /** Format: date-time */
+            receivedAt: string;
+            /** Format: date-time */
+            remindedAt?: string;
+            /** Format: date-time */
+            reminderAt: string;
+            rowVersion: number;
+            /** Format: uuid */
+            workItemId: string;
+        };
+        FiscalMockRun: {
+            /** Format: date-time */
+            createdAt: string;
+            endingSequence?: number | null;
+            /** Format: date-time */
+            finishedAt?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            leaseExpiresAt: string;
+            /** Format: uuid */
+            mailboxId: string;
+            /** Format: int64 */
+            mailboxVersion: number;
+            pageSize: number;
+            safeErrorCode?: string;
+            startingSequence: number;
+            /** @enum {string} */
+            status: "ACTIVE" | "COMPLETE" | "FAILED" | "INTERRUPTED";
+        };
+        FiscalReviewEvent: {
+            /** @enum {string} */
+            action: "LINK" | "REPLACE" | "UNLINK";
+            /** Format: uuid */
+            actorId?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            invoiceId?: string | null;
+            /** Format: date-time */
+            occurredAt: string;
+            /** Format: uuid */
+            previousInvoiceId?: string | null;
+        };
+        /** @enum {string} */
+        FiscalReviewStatus: "UNMATCHED" | "LINKED_TO_MANUAL_INVOICE";
+        FiscalRevocationCheckRequest: {
+            /**
+             * Format: byte
+             * @description Base64 of at most 700 KiB exact DER CRL bytes
+             */
+            crlDerBase64: string;
+            /** Format: uuid */
+            signatureEvidenceId: string;
+        };
+        FiscalRevocationCheckView: {
+            evidence: components["schemas"]["FiscalRevocationEvidence"];
+            reused: boolean;
+        };
+        FiscalRevocationEvidence: {
+            /** Format: date-time */
+            checkedAt: string;
+            /** Format: uuid */
+            checkedBy: string;
+            crlSha256: string;
+            engineVersion: string;
+            /** Format: date-time */
+            evaluationAt: string;
+            /** Format: uuid */
+            id: string;
+            issuerSha256: string;
+            leafSha256: string;
+            /** Format: date-time */
+            nextUpdate: string;
+            /** @enum {string} */
+            outcome: "GOOD" | "REVOKED";
+            policySha256: string;
+            policyVersion: string;
+            rawSha256: string;
+            /** Format: uuid */
+            signatureEvidenceId: string;
+            /** Format: date-time */
+            thisUpdate: string;
+        };
+        FiscalRevocationEvidenceView: {
+            evidence: components["schemas"]["FiscalRevocationEvidence"][];
+            /** Format: uuid */
+            nextCursor?: string;
+        };
+        FiscalSignatureAttempt: {
+            /** Format: date-time */
+            checkedAt: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            outcome: "RESOURCE_LIMIT" | "UNAVAILABLE" | "INTERNAL";
+        };
+        FiscalSignatureCapability: {
+            enabled: boolean;
+            /** @enum {boolean} */
+            evaluationTimeIsCurrent: false;
+            /** @enum {string} */
+            fixtureKey: "signed-invoice-v1";
+            fixtureSha256: string;
+            policy: components["schemas"]["FiscalSyntheticSignaturePolicy"];
+            revocation: components["schemas"]["FiscalSyntheticRevocationCapability"];
+        };
+        FiscalSignatureEvidence: {
+            allowedSignerSha256: string;
+            /** Format: date-time */
+            checkedAt: string;
+            /** Format: uuid */
+            checkedBy: string;
+            coveredElement?: string;
+            engineVersion: string;
+            /**
+             * Format: date-time
+             * @description Fixed historical synthetic test time; not current real trust
+             */
+            evaluationAt: string;
+            /** @enum {string} */
+            fixtureKey: "signed-invoice-v1" | "signed-invoice-v2";
+            fixtureSha256: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            integrity: "PASS" | "REJECT" | "UNSUPPORTED" | "NOT_CHECKED";
+            policySha256: string;
+            policyVersion: string;
+            rawSha256: string;
+            /** @enum {string} */
+            revocation: "NOT_CHECKED";
+            rootSha256: string;
+            /** @enum {string} */
+            signer: "PASS" | "REJECT" | "UNSUPPORTED";
+            signerSha256?: string;
+            /** @enum {string} */
+            trustDomain: "SYNTHETIC_TEST";
+        };
+        FiscalSignatureVerificationView: {
+            attempt?: components["schemas"]["FiscalSignatureAttempt"];
+            evidence?: components["schemas"]["FiscalSignatureEvidence"];
+            reused: boolean;
+        };
+        FiscalSyntheticMatchCatalog: {
+            items: components["schemas"]["FiscalSyntheticMatchScenario"][];
+        };
+        FiscalSyntheticMatchCohort: {
+            /** Format: date-time */
+            completedAt: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            createdBy: string;
+            enrolledCount: number;
+            fixtureSet: string;
+            fixtureVersion: number;
+            generatorVersion: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            latestRunId: string | null;
+            manifestSha256: string;
+            policyVersion: string;
+            /** Format: uuid */
+            providerOrganizationId: string;
+            rowVersion: number;
+            scenarioKey: string;
+            /** Format: date-time */
+            sealedAt: string | null;
+            sourceCount: number;
+            state: string;
+            targetCount: number;
+            targetSetSha256: string;
+        };
+        FiscalSyntheticMatchCohortPage: {
+            items: components["schemas"]["FiscalSyntheticMatchCohort"][];
+            nextCursor: string | null;
+        };
+        FiscalSyntheticMatchCreate: {
+            /** Format: uuid */
+            providerOrganizationId: string;
+            /** @enum {string} */
+            scenarioKey: "synthetic-match-small-v1" | "synthetic-match-1000-v1";
+        };
+        FiscalSyntheticMatchEnroll: {
+            /** Format: uuid */
+            documentId: string;
+            /** Format: uuid */
+            inboxId: string;
+            sequence: number;
+        };
+        FiscalSyntheticMatchRun: {
+            ambiguousCount: number;
+            /** Format: uuid */
+            cohortId: string;
+            /** Format: date-time */
+            completedAt: string | null;
+            /** Format: uuid */
+            id: string;
+            invalidSourceCount: number;
+            /** Format: date-time */
+            leaseUntil: string | null;
+            manifestSha256: string;
+            matchedCount: number;
+            nextSequence: number;
+            policyVersion: string;
+            /** Format: date-time */
+            startedAt: string;
+            status: string;
+            targetSetSha256: string;
+            unknownProviderCount: number;
+            unmatchedCount: number;
+        };
+        FiscalSyntheticMatchScenario: {
+            generatorVersion: string;
+            key: string;
+            manifestSha256: string;
+            policyVersion: string;
+            sourceCount: number;
+            targetCount: number;
+            targetSetSha256: string;
+        };
+        FiscalSyntheticMatchTrace: {
+            /** Format: uuid */
+            inboxId: string;
+            /** Format: date-time */
+            observedAt: string;
+            /** @enum {string} */
+            outcome: "SYNTHETIC_MATCHED" | "AMBIGUOUS" | "UNKNOWN_PROVIDER" | "UNMATCHED" | "INVALID_SOURCE";
+            rawSha256: string;
+            reasonCode: string;
+            sequence: number;
+            targetKey?: string;
+        };
+        FiscalSyntheticMatchTracePage: {
+            items: components["schemas"]["FiscalSyntheticMatchTrace"][];
+            nextCursor: string | null;
+        };
+        FiscalSyntheticRevocationCapability: {
+            enabled: boolean;
+            /** Format: date-time */
+            evaluationTime: string;
+            /** @enum {string} */
+            fixtureKey: "signed-invoice-v2";
+            fixtureSha256: string;
+            goodCRLUrl: string;
+            maxCrlBytes: number;
+            policy: components["schemas"]["FiscalSyntheticSignaturePolicy"];
+            revokedCRLUrl: string;
+            signedInvoiceUrl: string;
+        };
+        FiscalSyntheticSignaturePolicy: {
+            allowedSignerSha256: string;
+            /**
+             * Format: date-time
+             * @description Fixed historical synthetic test time; not current real trust
+             */
+            evaluationTime: string;
+            id: string;
+            policySha256: string;
+            rootSha256: string;
+            /** @enum {string} */
+            trustDomain: "SYNTHETIC_TEST";
+            version: string;
+        };
+        FiscalXMLAttempt: {
+            /** Format: date-time */
+            checkedAt: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            outcome: "RESOURCE_LIMIT" | "UNAVAILABLE" | "INTERNAL";
+        };
+        FiscalXMLEvidence: {
+            /** Format: date-time */
+            checkedAt: string;
+            /** Format: uuid */
+            checkedBy: string;
+            engineVersion: string;
+            /** Format: uuid */
+            id: string;
+            policyVersion: string;
+            rawSha256: string;
+            /** @enum {string} */
+            rules: "UNAVAILABLE";
+            schemaArchiveSha256: string;
+            schemaManifestSha256: string;
+            /** @enum {string} */
+            signature: "NOT_CHECKED";
+            /** @enum {string} */
+            xsd: "PASS" | "REJECT" | "UNSUPPORTED";
+        };
+        FiscalXMLValidationView: {
+            attempt?: components["schemas"]["FiscalXMLAttempt"];
+            evidence?: components["schemas"]["FiscalXMLEvidence"];
+            reused: boolean;
+        };
         /**
          * @description How a service definition is delivered once it is requested.
          * @enum {string}
@@ -9350,6 +13344,8 @@ export interface components {
             id: string;
             /** Format: uuid */
             locationId?: string | null;
+            /** Format: uuid */
+            medicalReportId?: string | null;
             /**
              * @description The admission used more days than were approved. Nothing was released, and the
              *     claim raises it as an exception.
@@ -9389,6 +13385,18 @@ export interface components {
          * @enum {string}
          */
         InpatientStayStatus: "REQUESTED" | "AUTHORIZED" | "ADMITTED" | "DISCHARGED" | "CANCELLED" | "REJECTED";
+        InspectInvitationRequest: {
+            code: string;
+        };
+        InspectInvitationResponse: {
+            /** Format: date-time */
+            expiresAt: string;
+            invitationStatus: components["schemas"]["TenantInvitationStatus"];
+            personConfirmation?: string;
+            /** @enum {string} */
+            purpose?: "MEMBER";
+            tenantDisplayName: string;
+        };
         InventoryDay: {
             /**
              * @description False for a night this provider has opened nothing on. It is not the same
@@ -9410,6 +13418,22 @@ export interface components {
             stayDate: string;
             /** Format: date-time */
             updatedAt?: string | null;
+        };
+        InvitationAcceptanceReceiptRequest: {
+            code: string;
+            /** Format: password */
+            password: string;
+        };
+        InvitationHandoff: {
+            code: string;
+            /** @enum {string} */
+            deliveryChannel: "MANUAL";
+            /** @enum {string} */
+            deliveryStatus: "MANUAL_HANDOFF";
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: int64 */
+            rowVersion: number;
         };
         /**
          * @description An invoice the provider raised elsewhere, as KAPSORA records it, with the claims it
@@ -9465,6 +13489,8 @@ export interface components {
              *     assertion in a service.
              */
             payableAmount: string;
+            /** @description Display name of the actual stored payer relationship, when named. */
+            payerName?: string;
             /**
              * Format: uuid
              * @description The sponsor the contract names. Null means the tenant itself is the payer, which
@@ -9545,9 +13571,23 @@ export interface components {
         InvoiceChain: {
             items: components["schemas"]["InvoiceSummary"][];
         };
+        InvoiceElectronicNumber: {
+            /** Format: uuid */
+            invoiceId: string;
+            number: string;
+            /** Format: date-time */
+            recordedAt: string;
+            /** Format: uuid */
+            recordedBy: string;
+            rowVersion: number;
+        };
         InvoicePage: {
             items: components["schemas"]["InvoiceSummary"][];
             nextCursor: string | null;
+        };
+        InvoicePayerOptionPage: {
+            items: components["schemas"]["BatchPayerOption"][];
+            nextCursor?: string;
         };
         /**
          * @description Where the document came from. Only MANUAL is reachable now: KAPSORA produces no fiscal
@@ -9587,6 +13627,8 @@ export interface components {
             invoiceNumber: string;
             lineExtensionAmount?: string;
             payableAmount: string;
+            /** @description Display name of the actual stored payer relationship, when named. */
+            payerName?: string;
             /** Format: uuid */
             payerOrganizationId?: string | null;
             providerName?: string;
@@ -9646,7 +13688,12 @@ export interface components {
              *     queue.
              */
             priority?: number;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Narrows the queue entry to one program active on the first night. More than
+             *     one active enrollment within that program still refuses the entry with
+             *     ENROLLMENT_MULTIPLE.
+             */
             programId?: string;
             /** Format: uuid */
             propertyId: string;
@@ -9804,6 +13851,8 @@ export interface components {
              *     fact about the patient too.
              */
             documents: components["schemas"]["MedicalReportDocument"][];
+            /** @description External physician report number; clinical-only in reads, separate from Kapsora reference. */
+            externalReportNumber?: string | null;
             /** Format: uuid */
             id: string;
             /** Format: date */
@@ -9814,6 +13863,8 @@ export interface components {
             issuingProviderOrganizationId?: string | null;
             /** Format: uuid */
             personId: string;
+            /** @description Configured report preparation type; clinical-only in reads. */
+            preparationType?: string | null;
             projection: components["schemas"]["HealthProjection"];
             /**
              * @description Names the chain rather than the version: every version of one report shares it,
@@ -9845,6 +13896,7 @@ export interface components {
             /** Format: int64 */
             rowVersion: number;
             services: components["schemas"]["MedicalReportService"][];
+            specialtyDetails?: components["schemas"]["MedicalReportSpecialtyDetails"];
             status: components["schemas"]["MedicalReportStatus"];
             /** Format: date-time */
             submittedAt?: string | null;
@@ -9860,6 +13912,35 @@ export interface components {
              */
             validTo: string;
             versionNo: number;
+        };
+        MedicalReportCreator: {
+            displayName: string;
+            /** Format: uuid */
+            id: string;
+        };
+        MedicalReportCreatorPage: {
+            items: components["schemas"]["MedicalReportCreator"][];
+        };
+        MedicalReportDetailSchema: {
+            /** Format: date-time */
+            activatedAt?: string | null;
+            allowedDetailKeys: ("attemptCount" | "factorCode" | "femaleDiagnosisCode" | "maleDiagnosisCode" | "sharedChild" | "stemCellTreatment" | "plannedAdmissionDate" | "diagnosisExplanation" | "selectedServiceDefinitionId")[];
+            allowedServiceDefinitionIds: string[];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date */
+            effectiveFrom: string;
+            /** Format: uuid */
+            id: string;
+            preparationTypes: string[];
+            reportSubtype?: string | null;
+            reportType: string;
+            /** Format: int64 */
+            rowVersion: number;
+            schemaVersion: string;
+            sourceRef: string;
+            /** @enum {string} */
+            status: "DRAFT" | "ACTIVE" | "RETIRED";
         };
         MedicalReportDocument: {
             /** @enum {string} */
@@ -9886,6 +13967,35 @@ export interface components {
         MedicalReportPage: {
             items: components["schemas"]["MedicalReport"][];
             nextCursor?: string | null;
+        };
+        MedicalReportRequirement: {
+            /** Format: date-time */
+            activatedAt?: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date */
+            effectiveFrom: string;
+            /** Format: date */
+            effectiveTo?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            programId: string;
+            reportSubtype?: string | null;
+            reportType: string;
+            required: boolean;
+            rowVersion: number;
+            schemaVersion: string;
+            /** Format: uuid */
+            serviceDefinitionId: string;
+            sourceRef: string;
+            /** @enum {string} */
+            status: "DRAFT" | "ACTIVE";
+            /** Format: uuid */
+            supersedesRequirementId?: string | null;
+        };
+        MedicalReportRequirementPage: {
+            items: components["schemas"]["MedicalReportRequirement"][];
         };
         MedicalReportService: {
             coveredAmount?: string | null;
@@ -9916,6 +14026,28 @@ export interface components {
             notes?: string | null;
             /** Format: uuid */
             serviceDefinitionId: string;
+        };
+        /**
+         * @description Clinical specialty facts validated against the configured report detail schema.
+         *     Omitted booleans mean unknown, not false. A decided report retains its schema version.
+         *     Never present in financial projections or generic audit/log payloads.
+         */
+        MedicalReportSpecialtyDetails: {
+            attemptCount?: number | null;
+            diagnosisExplanation?: string | null;
+            factorCode?: string | null;
+            femaleDiagnosisCode?: string | null;
+            maleDiagnosisCode?: string | null;
+            /**
+             * Format: date
+             * @description Explicit physician-stated planned admission calendar date, distinct from report issue and validity dates.
+             */
+            plannedAdmissionDate?: string | null;
+            schemaVersion: string;
+            /** Format: uuid */
+            selectedServiceDefinitionId?: string | null;
+            sharedChild?: boolean | null;
+            stemCellTreatment?: boolean | null;
         };
         /**
          * @description SUPERSEDED is what a version becomes when a later version of its chain is approved. It
@@ -10004,6 +14136,59 @@ export interface components {
             /** @enum {string} */
             status: "PENDING" | "VALID" | "INVALID" | "MATCHED" | "CONFLICT" | "APPLIED" | "SKIPPED";
         };
+        MemberInvitation: {
+            actions?: {
+                approve: boolean;
+                cancel: boolean;
+                handoff: boolean;
+            };
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            deliveryChannel: "MANUAL";
+            /** @enum {string} */
+            deliveryStatus: "AWAITING_APPROVAL" | "READY_FOR_HANDOFF" | "MANUAL_HANDOFF" | "ACCEPTED" | "CANCELLED" | "EXPIRED";
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: uuid */
+            invitationId: string;
+            maskedRecipient: string;
+            personDisplayName: string;
+            /** Format: uuid */
+            personId: string;
+            /**
+             * Format: email
+             * @description Available only in an authorized nonterminal member invitation detail so the independent reviewer can verify the exact recipient. Omitted from lists, create responses and replay receipts.
+             */
+            recipientEmail?: string;
+            /** Format: int64 */
+            rowVersion: number;
+            status: components["schemas"]["MemberInvitationStatus"];
+        };
+        MemberInvitationOptions: {
+            emailEnabled: boolean;
+            manualEnabled: boolean;
+            persons: {
+                displayName: string;
+                /** Format: uuid */
+                personId: string;
+                /** Format: int64 */
+                rowVersion: number;
+            }[];
+        };
+        MemberInvitationPage: {
+            items: components["schemas"]["MemberInvitation"][];
+            nextCursor?: string | null;
+        };
+        /** @enum {string} */
+        MemberInvitationStatus: "AWAITING_APPROVAL" | "PENDING" | "ACCEPTED" | "CANCELLED" | "EXPIRED";
+        MemberInvitationVerification: {
+            /** @constant */
+            confirmed: true;
+            /** @enum {string} */
+            method: "IN_PERSON" | "KNOWN_CHANNEL" | "INSTITUTION_PROCESS";
+            reference: string;
+        };
         /**
          * @description How much of the price the member carries; NONE means the payer carries all of it.
          * @enum {string}
@@ -10021,9 +14206,16 @@ export interface components {
             enrollments: components["schemas"]["Enrollment"][];
             person: components["schemas"]["PersonSummary"];
         };
+        /** @description A versioned catalogue code mapping must resolve to the line's service at its service date. Barcode is opaque text, preserving leading zeros. */
+        NewClaimDeviceItem: {
+            barcode: string;
+            codeSystemCode: string;
+            codeSystemVersion: string;
+        };
         NewClaimLine: {
             currencyCode?: string | null;
             description?: string | null;
+            deviceItem?: components["schemas"]["NewClaimDeviceItem"];
             /** Format: uuid */
             diagnosisId?: string | null;
             lineAmount: string;
@@ -10035,8 +14227,23 @@ export interface components {
             quantity: string;
             /** Format: uuid */
             serviceDefinitionId: string;
+            surgery?: components["schemas"]["NewClaimSurgery"];
             unitAmount?: string | null;
             unitType: string;
+        };
+        NewClaimSurgery: {
+            /** Format: uuid */
+            anesthetistPractitionerId?: string | null;
+            /** Format: uuid */
+            operatingRoomServiceDefinitionId?: string | null;
+            /** Format: uuid */
+            operatorPractitionerId: string;
+            specialCircumstanceCodes: string[];
+            /**
+             * Format: uuid
+             * @description Required when specialCircumstanceCodes is nonempty; identifies the configured catalogue edition.
+             */
+            specialCircumstanceCodeSystemId?: string | null;
         };
         /**
          * @description A provider's claim that nobody arrived, and the payer's answer to it.
@@ -10048,12 +14255,12 @@ export interface components {
             /** Format: uuid */
             bookingId: string;
             /**
-             * @description What a confirmation actually took off the plan, in whole nights. It is recorded
-             *     because the policy is a percentage and the entitlement is nights: the row says
-             *     what was consumed rather than leaving a reader to redo the rounding.
+             * @description Whole-number portion of actual consumedServiceNights when entitlementEffect is
+             *     present. Prefer the exact effect for display; historical rows may lack it.
              */
             consumedNights: number;
             currencyCode: string;
+            entitlementEffect?: components["schemas"]["CancellationEntitlementEffect"];
             /** Format: uuid */
             evidenceDocumentId?: string | null;
             /** Format: uuid */
@@ -10101,8 +14308,8 @@ export interface components {
             attemptedAt: string;
             attemptNo: number;
             /**
-             * @description The provider's answer, bounded and with addresses removed: a bounce quotes the
-             *     recipient, and that quote would otherwise be stored here forever.
+             * @description A bounded outcome summary. SMTP reply text is not stored because it may
+             *     contain recipient addresses, message content, or other private data.
              */
             detail?: string | null;
             /** Format: uuid */
@@ -10429,7 +14636,13 @@ export interface components {
          */
         PatchInvoiceDraft: {
             currencyCode?: string | null;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description A non-null resulting value must be CLEAN, not purged, and within the caller's
+             *     current document.link source scope. Omission retains the current value and still
+             *     requires that authority. Null clears the reference without requiring authority
+             *     over the removed document.
+             */
             documentId?: string | null;
             domainCode?: string | null;
             /** Format: date */
@@ -10447,14 +14660,19 @@ export interface components {
             /** Format: uuid */
             caseId?: string | null;
             clinicalSummary?: string | null;
+            /** @description External physician report number; clinical-only in reads, separate from Kapsora reference. */
+            externalReportNumber?: string | null;
             /** Format: date */
             issuedAt: string;
             /** Format: uuid */
             issuingPractitionerId?: string | null;
             /** Format: uuid */
             issuingProviderOrganizationId?: string | null;
+            /** @description Configured report preparation type; clinical-only in reads. */
+            preparationType?: string | null;
             reportSubtype?: string | null;
             reportType: string;
+            specialtyDetails?: components["schemas"]["MedicalReportSpecialtyDetails"];
             /** Format: date */
             validFrom: string;
             /** Format: date */
@@ -10695,8 +14913,543 @@ export interface components {
             validTo?: string | null;
             versionNo: number;
         };
+        PolicyActivateAdmissionPayerRequest: {
+            /** @constant */
+            contextVersion: "admission-payer-context-v1";
+            /** Format: uuid */
+            expectedHeadRevisionId: string;
+            /** @enum {string} */
+            reasonCode: "OPERATING_REQUIREMENT" | "CORRECT_CONFIGURATION";
+            reviewFingerprint: string;
+            tenantZone: string;
+        };
+        PolicyActivateAdmissionRequest: {
+            /** @constant */
+            dateBasis: "tenant_calendar_day";
+            /** @constant */
+            dateTransitionAck: "utc_to_tenant_calendar_day_v1";
+            /** Format: uuid */
+            expectedHeadRevisionId: string;
+            /** @enum {string} */
+            reasonCode: "OPERATING_REQUIREMENT" | "CORRECT_CONFIGURATION";
+            reviewFingerprint: string;
+            tenantZone: string;
+        };
+        PolicyActivateFinanceFieldRequest: {
+            currencySelector: string | null;
+            /** Format: uuid */
+            expectedHeadRevisionId: string;
+            /** @enum {string} */
+            fieldKey: "billing.batch_decision_threshold" | "billing.settlement_checker_threshold" | "billing.reimbursement_duplicate_window_days";
+            /** @enum {string} */
+            reasonCode: "OPERATING_REQUIREMENT" | "CORRECT_CONFIGURATION";
+            reviewFingerprint: string;
+        };
+        PolicyActivateInvoiceFieldRequest: {
+            checkingCurrency: string;
+            currencySelector: string | null;
+            /** Format: uuid */
+            expectedHeadRevisionId: string;
+            /** @enum {string} */
+            fieldKey: "billing.allocation_tolerance" | "billing.invoice_requires_image";
+            /** @enum {string} */
+            reasonCode: "OPERATING_REQUIREMENT" | "CORRECT_CONFIGURATION";
+            reviewFingerprint: string;
+        };
+        PolicyAdmissionActivation: {
+            /** Format: uuid */
+            activationId: string;
+            /** Format: uuid */
+            checkedScheduleRevisionId: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @constant */
+            dateBasis: "tenant_calendar_day";
+            /** @constant */
+            dateTransitionAck: "utc_to_tenant_calendar_day_v1";
+            tenantZone: string;
+        };
+        PolicyAdmissionActivationPreview: {
+            backdateSource: components["schemas"]["PolicyAdmissionActivationSource"];
+            blockers: string[];
+            /** Format: uuid */
+            checkedScheduleRevisionId: string | null;
+            coverageDatePartitions: number;
+            /** @constant */
+            dateBasis: "tenant_calendar_day";
+            futureSource: components["schemas"]["PolicyAdmissionActivationSource"];
+            legacyBackdateDays: number | null;
+            /** @constant */
+            legacyDateBasis: "utc_calendar_day";
+            legacyFutureDays: number | null;
+            numericParityProven: boolean;
+            /** @constant */
+            outcomeParityProven: false;
+            ready: boolean;
+            reviewFingerprint: string | null;
+            tenantZone: string | null;
+        };
+        PolicyAdmissionActivationPreviewRequest: {
+            /** Format: uuid */
+            expectedHeadRevisionId: string;
+        };
+        PolicyAdmissionActivationResult: {
+            /** Format: uuid */
+            activationId: string;
+            /** Format: uuid */
+            headRevisionId: string;
+        };
+        PolicyAdmissionActivationSource: {
+            /** Format: date-time */
+            createdAt: string | null;
+            normalizedValue: string | null;
+            /** Format: int64 */
+            rowVersion: number | null;
+            /** @enum {string|null} */
+            status: "absent" | "valid_legacy" | "invalid_value" | "unsupported_representation" | null;
+            /** Format: date-time */
+            updatedAt: string | null;
+        };
+        PolicyAdmissionActivationState: {
+            activation: components["schemas"]["PolicyAdmissionActivation"] | null;
+            active: boolean;
+        };
+        PolicyAdmissionPayerActivation: {
+            /** Format: uuid */
+            activationId: string;
+            /** Format: uuid */
+            baseActivationId: string;
+            /** Format: uuid */
+            checkedScheduleRevisionId: string;
+            /** @constant */
+            contextVersion: "admission-payer-context-v1";
+            /** Format: date-time */
+            createdAt: string;
+            tenantZone: string;
+        };
+        PolicyAdmissionPayerActivationPreview: {
+            /** Format: uuid */
+            baseActivationId: string | null;
+            blockers: string[];
+            /** Format: uuid */
+            checkedScheduleRevisionId: string | null;
+            /** @constant */
+            contextVersion: "admission-payer-context-v1";
+            coverageDatePartitions: number;
+            coveragePayerContexts: number;
+            /**
+             * @description In capability mode invalid case lineage can surface before an out-of-window denial.
+             * @constant
+             */
+            errorOrderChange: "payer_context_before_window_decision";
+            /**
+             * @description The preview does not inspect patient case lineage; the active command validates it before deciding the window.
+             * @constant
+             */
+            lineageValidation: "per_case_at_command";
+            /** @constant */
+            outcomeParityProven: false;
+            ready: boolean;
+            reviewFingerprint: string | null;
+            tenantZone: string | null;
+        };
+        PolicyAdmissionPayerActivationPreviewRequest: {
+            /** Format: uuid */
+            expectedHeadRevisionId: string;
+        };
+        PolicyAdmissionPayerActivationResult: {
+            /** Format: uuid */
+            activationId: string;
+            /** Format: uuid */
+            headRevisionId: string;
+        };
+        PolicyAdmissionPayerActivationState: {
+            activation: components["schemas"]["PolicyAdmissionPayerActivation"] | null;
+            active: boolean;
+        };
+        PolicyBatchCountActivateRequest: {
+            /** Format: uuid */
+            expectedHeadRevisionId: string;
+            /** @enum {string} */
+            reasonCode: "OPERATING_REQUIREMENT" | "CORRECT_CONFIGURATION";
+            reviewFingerprint: string;
+        };
+        PolicyBatchCountActivation: {
+            /** Format: uuid */
+            activationId: string;
+            /** Format: uuid */
+            checkedScheduleRevisionId: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        PolicyBatchCountActivationPreview: {
+            active: boolean;
+            blockers: string[];
+            /** Format: uuid */
+            checkedScheduleRevisionId: string | null;
+            countPredicateParityProven: boolean;
+            coverageDatePartitions: number;
+            coveragePayerContexts: number;
+            legacyMaximum: number | null;
+            legacyMinimum: number | null;
+            maximumSource: components["schemas"]["PolicyBatchCountActivationSource"];
+            minimumSource: components["schemas"]["PolicyBatchCountActivationSource"];
+            ready: boolean;
+            reviewFingerprint: string | null;
+            /** @constant */
+            validatorVersion: "batch-count-parity-v1";
+        };
+        PolicyBatchCountActivationPreviewRequest: {
+            /** Format: uuid */
+            expectedHeadRevisionId: string;
+        };
+        PolicyBatchCountActivationResult: {
+            /** Format: uuid */
+            activationId: string;
+            /** Format: uuid */
+            headRevisionId: string;
+        };
+        PolicyBatchCountActivationSource: {
+            /** Format: date-time */
+            createdAt: string | null;
+            normalizedValue: string | null;
+            /** Format: int64 */
+            rowVersion: number | null;
+            /** @enum {string|null} */
+            status: "absent" | "valid_legacy" | "invalid_value" | "unsupported_representation" | null;
+            /** Format: date-time */
+            updatedAt: string | null;
+        };
+        PolicyBatchCountActivationState: {
+            activation: components["schemas"]["PolicyBatchCountActivation"] | null;
+            active: boolean;
+        };
+        PolicyCommandResult: {
+            /** Format: uuid */
+            contentVersionId: string | null;
+            /** Format: uuid */
+            headRevisionId: string | null;
+            /** Format: uuid */
+            scheduleRevisionId: string | null;
+        };
+        PolicyContent: {
+            /** Format: uuid */
+            authorId: string;
+            /** Format: uuid */
+            contentVersionId: string;
+            currency: string | null;
+            key: components["schemas"]["PolicyKey"];
+            /** @enum {string} */
+            kind: "integer" | "boolean" | "money";
+            /** Format: uuid */
+            payerId: string | null;
+            /** @enum {string} */
+            scope: "tenant" | "payer";
+            sourceCoverage: components["schemas"]["PolicySourceCoverage"];
+            sourceEvidence: components["schemas"]["PolicySourceEvidence"][];
+            value: string;
+        };
+        PolicyContentPage: {
+            items: components["schemas"]["PolicyContent"][];
+            /** Format: uuid */
+            nextCursor: string | null;
+        };
+        PolicyCreateContentRequest: {
+            currency: string | null;
+            key: components["schemas"]["PolicyKey"];
+            /** Format: uuid */
+            payerId: string | null;
+            /** @enum {string} */
+            reasonCode: "OPERATING_REQUIREMENT" | "CORRECT_CONFIGURATION";
+            /** @enum {string} */
+            scope: "tenant" | "payer";
+            sourceEvidence?: components["schemas"]["PolicySourceEvidence"][];
+            /**
+             * @description Required for payer-scoped admission content.
+             * @enum {integer}
+             */
+            supportedAdmissionContextVersion?: 1;
+            /**
+             * @description Required when sourceEvidence is nonempty.
+             * @enum {integer}
+             */
+            supportedSourceEvidenceVersion?: 1;
+            value: string;
+        };
+        PolicyDecision: {
+            /** Format: date */
+            businessDate: string;
+            /** Format: uuid */
+            contentVersionId: string | null;
+            currency: string | null;
+            /** Format: date */
+            effectiveFrom: string | null;
+            /** Format: date */
+            effectiveTo: string | null;
+            key: components["schemas"]["PolicyKey"];
+            /** @enum {string} */
+            kind: "integer" | "boolean" | "money";
+            /** @enum {string} */
+            origin: "configured" | "application_default";
+            /** Format: uuid */
+            payerId: string | null;
+            /** @enum {string} */
+            scope: "tenant" | "payer" | "default";
+            value: string;
+        };
+        PolicyField: {
+            consumer: string;
+            currencyBasis: string;
+            dateBasis: string;
+            defaultValue: string;
+            key: components["schemas"]["PolicyKey"];
+            /** @enum {string} */
+            kind: "integer" | "boolean" | "money";
+            maximum: string;
+            minimum: string;
+            scopes: ("tenant" | "payer")[];
+        };
+        PolicyFinanceActivation: {
+            /** Format: uuid */
+            activationId: string;
+            /** Format: uuid */
+            checkedScheduleRevisionId: string;
+            /** Format: date-time */
+            createdAt: string;
+            currencySelector: string | null;
+            /** @enum {string} */
+            fieldKey: "billing.batch_decision_threshold" | "billing.settlement_checker_threshold" | "billing.reimbursement_duplicate_window_days";
+        };
+        PolicyFinanceActivationList: {
+            items: components["schemas"]["PolicyFinanceActivation"][];
+            supportedFields: components["schemas"]["PolicyFinanceSupportedField"][];
+        };
+        PolicyFinanceActivationPreview: {
+            active: boolean;
+            blockers: string[];
+            /** Format: uuid */
+            checkedScheduleRevisionId: string | null;
+            coverageDatePartitions: number;
+            coveragePayerContexts: number;
+            currencySelector: string | null;
+            /** @enum {string} */
+            fieldKey: "billing.batch_decision_threshold" | "billing.settlement_checker_threshold" | "billing.reimbursement_duplicate_window_days";
+            legacySource: components["schemas"]["PolicyBatchCountActivationSource"];
+            legacyValue: string | null;
+            ready: boolean;
+            reviewFingerprint: string | null;
+            /** @constant */
+            validatorVersion: "finance-field-parity-v1";
+        };
+        PolicyFinanceActivationPreviewRequest: {
+            currencySelector: string | null;
+            /** Format: uuid */
+            expectedHeadRevisionId: string;
+            /** @enum {string} */
+            fieldKey: "billing.batch_decision_threshold" | "billing.settlement_checker_threshold" | "billing.reimbursement_duplicate_window_days";
+        };
+        PolicyFinanceActivationResult: {
+            /** Format: uuid */
+            activationId: string;
+            /** Format: uuid */
+            headRevisionId: string;
+        };
+        PolicyFinanceSupportedField: {
+            currencySelectorRequired: boolean;
+            /** @enum {string} */
+            fieldKey: "billing.batch_decision_threshold" | "billing.settlement_checker_threshold" | "billing.reimbursement_duplicate_window_days";
+        };
+        PolicyHead: {
+            /** Format: uuid */
+            headRevisionId: string | null;
+            schedule: components["schemas"]["PolicySchedule"] | null;
+        };
+        PolicyInterval: {
+            /** Format: uuid */
+            authorId: string;
+            /** Format: uuid */
+            contentVersionId: string;
+            currency: string | null;
+            /** Format: date */
+            effectiveFrom: string;
+            /** Format: date */
+            effectiveTo: string | null;
+            key: components["schemas"]["PolicyKey"];
+            /** @enum {string} */
+            kind: "integer" | "boolean" | "money";
+            /** Format: uuid */
+            payerId: string | null;
+            /** @enum {string} */
+            scope: "tenant" | "payer";
+            sourceCoverage: components["schemas"]["PolicySourceCoverage"];
+            sourceEvidence: components["schemas"]["PolicySourceEvidence"][];
+            value: string;
+        };
+        PolicyInvoiceActivation: {
+            /** Format: uuid */
+            activationId: string;
+            /** Format: uuid */
+            checkedScheduleRevisionId: string;
+            /** Format: date-time */
+            createdAt: string;
+            currencySelector: string | null;
+            /** @enum {string} */
+            fieldKey: "billing.allocation_tolerance" | "billing.invoice_requires_image";
+        };
+        PolicyInvoiceActivationField: {
+            checkingCurrencyRequired: boolean;
+            currencySelectorRequired: boolean;
+            /** @enum {string} */
+            fieldKey: "billing.allocation_tolerance" | "billing.invoice_requires_image";
+        };
+        PolicyInvoiceActivationList: {
+            items: components["schemas"]["PolicyInvoiceActivation"][];
+            supportedFields: components["schemas"]["PolicyInvoiceActivationField"][];
+        };
+        PolicyInvoiceActivationPreview: {
+            blockers: string[];
+            /** Format: uuid */
+            checkedScheduleRevisionId: string;
+            checkingCurrency: string;
+            coverageDatePartitions: number;
+            coveragePayerContexts: number;
+            currencySelector: string | null;
+            /** @enum {string} */
+            fieldKey: "billing.allocation_tolerance" | "billing.invoice_requires_image";
+            /** Format: date-time */
+            legacyCreatedAt: string | null;
+            /** Format: int64 */
+            legacyRowVersion: number | null;
+            /** @enum {string|null} */
+            legacySourceStatus: "absent" | "valid_legacy" | "invalid_value" | "unsupported_representation" | null;
+            /** Format: date-time */
+            legacyUpdatedAt: string | null;
+            legacyValue: string | null;
+            ready: boolean;
+            reviewFingerprint: string | null;
+        };
+        PolicyInvoiceActivationPreviewRequest: {
+            checkingCurrency: string;
+            currencySelector: string | null;
+            /** Format: uuid */
+            expectedHeadRevisionId: string;
+            /** @enum {string} */
+            fieldKey: "billing.allocation_tolerance" | "billing.invoice_requires_image";
+        };
+        PolicyInvoiceActivationResult: {
+            /** Format: uuid */
+            activationId: string;
+            /** Format: uuid */
+            headRevisionId: string;
+        };
+        /** @enum {string} */
+        PolicyKey: "eligibility.historical_lookback_days" | "health.inpatient.backdate_days" | "health.inpatient.future_days" | "billing.allocation_tolerance" | "billing.invoice_requires_image" | "billing.batch_min_invoices" | "billing.batch_max_invoices" | "billing.batch_decision_threshold" | "billing.settlement_checker_threshold" | "billing.reimbursement_duplicate_window_days";
+        PolicyPayer: {
+            displayName: string;
+            /** Format: uuid */
+            payerId: string;
+        };
+        PolicyPayerPage: {
+            items: components["schemas"]["PolicyPayer"][];
+            /** Format: uuid */
+            nextCursor: string | null;
+        };
+        PolicyPreview: {
+            decisions: components["schemas"]["PolicyDecision"][];
+            /** Format: uuid */
+            scheduleRevisionId: string;
+        };
+        PolicyPublishRequest: {
+            /** @enum {string} */
+            reasonCode: "OPERATING_REQUIREMENT" | "CORRECT_CONFIGURATION";
+            /**
+             * @description Required when the target or current published schedule contains payer-scoped admission content.
+             * @enum {integer}
+             */
+            supportedAdmissionContextVersion?: 1;
+            /**
+             * @description Required when the target or current published schedule references source evidence.
+             * @enum {integer}
+             */
+            supportedSourceEvidenceVersion?: 1;
+        };
+        PolicyRegistry: {
+            fields: components["schemas"]["PolicyField"][];
+        };
+        PolicySchedule: {
+            /** Format: uuid */
+            authorId: string;
+            entries: components["schemas"]["PolicyInterval"][];
+            /** Format: uuid */
+            expectedHeadId: string | null;
+            /** Format: uuid */
+            headRevisionId: string | null;
+            published: boolean;
+            /** Format: uuid */
+            scheduleRevisionId: string;
+        };
+        PolicySchedulePage: {
+            items: components["schemas"]["PolicyScheduleSummary"][];
+            /** Format: uuid */
+            nextCursor: string | null;
+        };
+        PolicyScheduleSummary: {
+            /** Format: uuid */
+            authorId: string;
+            /** Format: date-time */
+            createdAt: string;
+            entryCount: number;
+            /** Format: uuid */
+            expectedHeadId: string | null;
+            published: boolean;
+            /** Format: uuid */
+            scheduleRevisionId: string;
+        };
+        /**
+         * @description Advisory submitted metadata coverage; it does not indicate source approval or completeness.
+         * @enum {string}
+         */
+        PolicySourceCoverage: "UNREFERENCED" | "REFERENCED" | "INTERPRETATION_PRESENT";
+        PolicySourceEvidence: {
+            /** @enum {string} */
+            basis: "PROJECT_BASELINE" | "INTERPRETATION" | "SYNTHETIC";
+            locator: string;
+            /** @description Required and nonblank for INTERPRETATION. */
+            note?: string;
+            revision: string;
+            /**
+             * Format: uuid
+             * @description Required for eligibility evidence and absent for scalar content.
+             */
+            ruleId?: string;
+            sha256: string;
+            sourceId: string;
+            sourceRuleId: string;
+            title: string;
+            /** @description HTTPS URL without credentials */
+            url?: string;
+        };
+        PolicySubmitEntry: {
+            /** Format: uuid */
+            contentVersionId: string;
+            /** Format: date */
+            effectiveFrom: string;
+            /** Format: date */
+            effectiveTo: string | null;
+        };
+        PolicySubmitRequest: {
+            entries: components["schemas"]["PolicySubmitEntry"][];
+            /** @enum {string} */
+            reasonCode: "OPERATING_REQUIREMENT" | "CORRECT_CONFIGURATION";
+            /**
+             * @description Required when the submitted schedule contains payer-scoped admission content.
+             * @enum {integer}
+             */
+            supportedAdmissionContextVersion?: 1;
+        };
         Practitioner: {
             branchCode?: string | null;
+            diplomaNumber?: string;
             fullName: string;
             /** Format: uuid */
             id: string;
@@ -10892,6 +15645,15 @@ export interface components {
          * @enum {string}
          */
         PriceMatchTarget: "DEFINITION" | "PACKAGE" | "CATEGORY";
+        PriceProviderOption: {
+            organizationName: string;
+            /** Format: uuid */
+            providerProfileId: string;
+        };
+        PriceProviderOptionPage: {
+            items: components["schemas"]["PriceProviderOption"][];
+            nextCursor: string | null;
+        };
         PriceQuote: {
             contractAmount: string;
             /**
@@ -11022,12 +15784,37 @@ export interface components {
              */
             serviceDefinitionId?: string;
         };
+        PriceServiceOption: {
+            code: string;
+            name: string;
+            /** Format: uuid */
+            serviceDefinitionId: string;
+        };
+        PriceServiceOptionPage: {
+            items: components["schemas"]["PriceServiceOption"][];
+            nextCursor: string | null;
+        };
         /**
          * @description How the amount of a price item is arrived at. FIXED and UNIT carry an amount,
          *     PERCENT_OF_LIST a percent, FORMULA the key of a calculation rule.
          * @enum {string}
          */
         PricingMethod: "FIXED" | "UNIT" | "PERCENT_OF_LIST" | "FORMULA";
+        PrivilegedRoleAssignmentOption: {
+            code: string;
+            configurationHash: string;
+            description: string;
+            hasSensitivePermissions: boolean;
+            name: string;
+            permissionCodes: string[];
+            /** @enum {boolean} */
+            requiresApproval: true;
+            /** @enum {string} */
+            scopeType: "TENANT";
+        };
+        PrivilegedRoleAssignmentOptions: {
+            items: components["schemas"]["PrivilegedRoleAssignmentOption"][];
+        };
         /**
          * @description RFC 9457 problem detail. Extension members are permitted and are serialised flat
          *     beside the standard members: a problem type may carry the one fact that makes it
@@ -11075,9 +15862,24 @@ export interface components {
             /** Format: date */
             validTo?: string | null;
         };
+        ProgramAdmissionService: {
+            configured: boolean;
+            defaultServiceCode: string;
+            /** Format: uuid */
+            programId: string;
+            requireReportAdmissionDate: boolean;
+            serviceCode: string;
+        };
         ProgramPage: {
             items: components["schemas"]["Program"][];
             nextCursor?: string | null;
+        };
+        ProgramType: {
+            code: string;
+            displayName: string;
+        };
+        ProgramTypeList: {
+            items: components["schemas"]["ProgramType"][];
         };
         Property: {
             amenities: components["schemas"]["PropertyAmenity"][];
@@ -11147,6 +15949,7 @@ export interface components {
             notes?: string | null;
             organizationName: string;
             providerType: components["schemas"]["ProviderType"];
+            requirePractitionerDiplomaNumber?: boolean;
             rowVersion: number;
             status: components["schemas"]["ProviderStatus"];
             /**
@@ -11220,6 +16023,31 @@ export interface components {
             approvedTotal: string;
             claimCount: number;
             status: components["schemas"]["ClaimStatus"];
+        };
+        ProviderEInvoiceCapability: {
+            /** Format: date-time */
+            activatedAt?: string | null;
+            /** Format: uuid */
+            activatedBy?: string | null;
+            copyOnSubmit: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            createdBy: string;
+            /** Format: date */
+            effectiveFrom: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            providerOrganizationId: string;
+            rowVersion: number;
+            sourceRef: string;
+            /** @enum {string} */
+            status: "DRAFT" | "ACTIVE" | "RETIRED";
+            version: number;
+        };
+        ProviderEInvoiceCapabilityPage: {
+            items: components["schemas"]["ProviderEInvoiceCapability"][];
         };
         ProviderLocation: {
             addressLine?: string | null;
@@ -11348,6 +16176,95 @@ export interface components {
          * @enum {string}
          */
         ProviderType: "HOSPITAL" | "CLINIC" | "PHARMACY" | "LABORATORY" | "IMAGING" | "HOTEL" | "AGENCY" | "TRANSPORT" | "EDUCATION" | "SPORT" | "OTHER";
+        ProvisionArtifact: {
+            /** Format: uuid */
+            authorizationId: string;
+            contentSha256: string;
+            /** Format: uuid */
+            documentId: string;
+            /** Format: date-time */
+            generatedAt: string;
+            /** Format: uuid */
+            generatedBy?: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            requestId: string;
+            revision: number;
+            signature?: components["schemas"]["ProvisionSignature"];
+            snapshot: components["schemas"]["ProvisionSnapshot"];
+            templateVersion: number;
+        };
+        ProvisionArtifactPage: {
+            items: components["schemas"]["ProvisionArtifact"][];
+        };
+        ProvisionSignature: {
+            /** Format: date-time */
+            collectedAt: string;
+            /** Format: uuid */
+            collectedBy: string;
+            /** Format: uuid */
+            id: string;
+            recipientName: string;
+            /** Format: uuid */
+            signedDocumentId?: string;
+        };
+        ProvisionSnapshot: {
+            admissionAt?: string;
+            artifactId: string;
+            authorizationId: string;
+            authorizationReference: string;
+            authorizationStatus: string;
+            caseId?: string;
+            dischargeAt?: string;
+            /** Format: date-time */
+            generatedAt: string;
+            personId: string;
+            personName: string;
+            providerName?: string;
+            providerOrganizationId?: string;
+            requestId: string;
+            requestReference: string;
+            revision: number;
+            serviceDate: string;
+            serviceNames?: string[];
+            sourceAuthorizationVersion: number;
+            sourceRequestVersion: number;
+            sourceStayVersion?: number;
+            /** Format: date */
+            templateEffectiveFrom?: string;
+            /** Format: uuid */
+            templatePolicyId?: string;
+            templateSourceRef?: string;
+            templateVersion: number;
+            /** @description IANA time zone captured for the immutable printable snapshot. */
+            timeZone?: string;
+        };
+        ProvisionTemplatePolicy: {
+            /** Format: date-time */
+            activatedAt?: string;
+            /** Format: uuid */
+            activatedBy?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            createdBy: string;
+            /** Format: date */
+            effectiveFrom: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            programId: string;
+            requiresDischarge: boolean;
+            rowVersion: number;
+            sourceRef: string;
+            /** @enum {string} */
+            status: "DRAFT" | "ACTIVE";
+            version: number;
+        };
+        ProvisionTemplatePolicyPage: {
+            items: components["schemas"]["ProvisionTemplatePolicy"][];
+        };
         PutApprovalPolicies: {
             actionCode: string;
             /**
@@ -11415,6 +16332,9 @@ export interface components {
              * @description Inclusive last night of the allotment.
              */
             to: string;
+        };
+        PutStayBillableServices: {
+            items: components["schemas"]["StayBillableServiceInput"][];
         };
         PutStaySegments: {
             /** @description The whole set. An empty array clears the stay's segments. */
@@ -11528,6 +16448,25 @@ export interface components {
          * @enum {string}
          */
         ReconciliationScope: "TENANT" | "PROVIDER";
+        RecordCreatorOption: {
+            /** Format: uuid */
+            actorId: string;
+            displayName: string;
+        };
+        RecordCreatorOptionPage: {
+            items: components["schemas"]["RecordCreatorOption"][];
+            nextCursor?: string;
+        };
+        RecordProvisionSignature: {
+            /**
+             * Format: date-time
+             * @description Optional collection time. When omitted, the server records its current time. Explicit values must be no earlier than artifact generation and no later than the server time; null is invalid.
+             */
+            collectedAt?: string;
+            recipientName: string;
+            /** Format: uuid */
+            signedDocumentId?: string;
+        };
         /**
          * @description The reference the bank gave back. KAPSORA moved nothing; this is the note that it was
          *     moved.
@@ -11539,6 +16478,15 @@ export interface components {
              */
             paidAt?: string | null;
             paymentReference: string;
+        };
+        RecoverWorkItem: {
+            /**
+             * Format: uuid
+             * @description Who is to hold the item from now on.
+             */
+            assigneeActorId: string;
+            reasonCode: string;
+            reasonText?: string;
         };
         RedeemVoucher: {
             items: components["schemas"]["FulfilmentItemInput"][];
@@ -11600,6 +16548,11 @@ export interface components {
             paymentReference?: string | null;
             /** Format: uuid */
             personId: string;
+            /**
+             * @description The display name of `providerOrganizationId`, read with the record for the same reason.
+             *     Absent on the answer of a command that read the header alone.
+             */
+            providerName?: string;
             /** Format: uuid */
             providerOrganizationId: string;
             /** Format: uuid */
@@ -11612,6 +16565,12 @@ export interface components {
             serviceDate: string;
             /** Format: uuid */
             serviceDefinitionId: string;
+            /**
+             * @description The catalogue name of `serviceDefinitionId`, read with the record so that the person
+             *     deciding the refund need not be allowed to browse the catalogue. Absent on the answer
+             *     of a command that read the header alone.
+             */
+            serviceName?: string;
             /**
              * Format: uuid
              * @description WP-I4-01's REIMBURSEMENT request, which carries the service and the date.
@@ -11637,6 +16596,10 @@ export interface components {
             /** @description Why, as a code. A rejection nobody can count is a rejection nobody can improve on. */
             rejectReasonCode: string;
             reviewComment?: string | null;
+        };
+        RejectRoleChangeRequest: {
+            /** @enum {string} */
+            reasonCode: "NOT_JUSTIFIED" | "INCORRECT_ACCESS" | "STALE_REQUEST";
         };
         /**
          * @description A reason is optional here: putting work down may be nothing more than the end of a
@@ -11683,10 +16646,25 @@ export interface components {
             /**
              * Format: uuid
              * @description The document object the provider is pointing at. It must be linked to this
-             *     booking and cleared by the scanner. Omitted, any clean document linked to the
-             *     booking satisfies the gate; a booking with none is refused either way.
+             *     booking as NO_SHOW_EVIDENCE. Both the linked and canonical objects must be
+             *     CLEAN, secure, retained and owned by this property's provider or the tenant.
+             *     Omitted, any linked document meeting those conditions satisfies the gate;
+             *     a booking with none is refused either way.
              */
             evidenceDocumentId?: string;
+        };
+        RequiredMedicalReportCandidate: {
+            /** Format: uuid */
+            id: string;
+            reference: string;
+            /** Format: date */
+            validFrom: string;
+            /** Format: date */
+            validTo: string;
+            versionNo: number;
+        };
+        RequiredMedicalReportCandidatePage: {
+            items: components["schemas"]["RequiredMedicalReportCandidate"][];
         };
         ResolvedPrice: {
             amount?: string | null;
@@ -11779,6 +16757,153 @@ export interface components {
              * @enum {string}
              */
             status: "CONFIRMED" | "DISPUTED" | "REJECTED";
+        };
+        RevokeTenantRoleGrantRequest: {
+            /** @enum {string} */
+            reasonCode: "ACCESS_REVIEW" | "DUTY_ENDED" | "SECURITY_CONCERN";
+        };
+        RoleAssignmentOption: {
+            code: string;
+            description: string;
+            hasSensitivePermissions: boolean;
+            name: string;
+            permissionCodes: string[];
+            /** @enum {string} */
+            scopeType: "TENANT" | "ORGANIZATION";
+        };
+        RoleAssignmentOptions: {
+            items: components["schemas"]["RoleAssignmentOption"][];
+        };
+        RoleAssignmentOrganization: {
+            displayName: string;
+            /**
+             * Format: uuid
+             * @description Tenant organization relationship ID, never global organization or profile ID.
+             */
+            id: string;
+            tenantCode: string | null;
+        };
+        RoleAssignmentOrganizationPage: {
+            items: components["schemas"]["RoleAssignmentOrganization"][];
+            nextCursor: string | null;
+        };
+        RoleChangeAppliedGrant: {
+            /** Format: uuid */
+            id: string;
+            isSystemRole: boolean;
+            roleCode: string;
+            roleName: string;
+            /** @enum {string} */
+            scopeType: "TENANT";
+            /** Format: date-time */
+            validFrom: string | null;
+            validityEmpty: boolean;
+            /** Format: date-time */
+            validTo: string | null;
+        };
+        RoleChangeCommandResult: {
+            appliedGrant: components["schemas"]["RoleChangeAppliedGrant"] | null;
+            /** Format: int64 */
+            membershipRowVersion: number | null;
+            request: components["schemas"]["RoleChangeRequest"];
+        };
+        RoleChangeEligibility: {
+            assignmentRefusalCode: string | null;
+            canRequestAssignment: boolean;
+            /** @enum {string} */
+            checkerAvailability: "AVAILABLE" | "NO_ELIGIBLE_CHECKER";
+            /** Format: uuid */
+            membershipId: string;
+            /** Format: int64 */
+            membershipRowVersion: number;
+            revokeGrantIds: string[];
+        };
+        RoleChangePermission: {
+            code: string;
+            /** @enum {string} */
+            sensitivity: "NORMAL" | "SENSITIVE" | "PRIVILEGED";
+        };
+        RoleChangeRequest: {
+            /** Format: uuid */
+            appliedGrantId: string | null;
+            /** Format: int64 */
+            appliedMembershipVersion: number | null;
+            appliedValidity: components["schemas"]["RoleChangeValidity"] | null;
+            configurationHash: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt: string | null;
+            /** Format: uuid */
+            decidedByMembershipId: string | null;
+            decisionReasonCode: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            makerMembershipId: string;
+            /** @enum {string} */
+            operation: "ASSIGN" | "REVOKE";
+            permissionSnapshot: components["schemas"]["RoleChangePermission"][];
+            reasonCode: string;
+            /** Format: uuid */
+            revokeGrantId: string | null;
+            revokeValidity: components["schemas"]["RoleChangeValidity"] | null;
+            roleCode: string;
+            /** Format: int64 */
+            rowVersion: number;
+            /** @enum {string} */
+            scopeType: "TENANT";
+            /** @enum {string} */
+            status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+            /** Format: uuid */
+            targetMembershipId: string;
+            /** Format: int64 */
+            targetMembershipVersion: number;
+        };
+        RoleChangeRequestDetail: {
+            approvalRefusalCode: string | null;
+            canApprove: boolean;
+            canCancel: boolean;
+            cancellationRefusalCode: string | null;
+            canReject: boolean;
+            /** @enum {string} */
+            checkerAvailability: "AVAILABLE" | "NO_ELIGIBLE_CHECKER";
+            rejectionRefusalCode: string | null;
+            request: components["schemas"]["RoleChangeRequest"];
+        };
+        RoleChangeRequestPage: {
+            items: components["schemas"]["RoleChangeRequestSummary"][];
+            nextCursor: string | null;
+        };
+        RoleChangeRequestSummary: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            decidedAt: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            makerMembershipId: string;
+            /** @enum {string} */
+            operation: "ASSIGN" | "REVOKE";
+            reasonCode: string;
+            roleCode: string;
+            /** Format: int64 */
+            rowVersion: number;
+            /** @enum {string} */
+            scopeType: "TENANT";
+            /** @enum {string} */
+            status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+            /** Format: uuid */
+            targetMembershipId: string;
+        };
+        RoleChangeValidity: {
+            /** Format: date-time */
+            from: string | null;
+            fromInclusive: boolean;
+            /** Format: date-time */
+            to: string | null;
+            toInclusive: boolean;
         };
         RoomType: {
             /**
@@ -12299,8 +17424,16 @@ export interface components {
             lineNo: number;
             requestedAmount?: string | null;
             requestedQuantity: components["schemas"]["DecimalAmount"];
+            /**
+             * @description The catalogue code of `serviceDefinitionId`, read with the line from the request's
+             *     own tenant, so that a reviewer who may not browse the catalogue still sees which service
+             *     was asked for. Absent when the definition cannot be read.
+             */
+            serviceCode?: string;
             /** Format: uuid */
             serviceDefinitionId: string;
+            /** @description The catalogue name of `serviceDefinitionId`, read the same way as `serviceCode`. */
+            serviceName?: string;
             status: components["schemas"]["ServiceRequestItemStatus"];
             unitType: components["schemas"]["ServiceUnitType"];
         };
@@ -12417,6 +17550,19 @@ export interface components {
             mustChangePassword: boolean;
             /** Format: date-time */
             stepUpExpiresAt: string | null;
+        };
+        SetAccommodationTenantSettingsRequest: {
+            holdMinutes: number;
+            quoteTtlMinutes: number;
+            /** @enum {string} */
+            reasonCode: "OPERATING_REQUIREMENT" | "CORRECT_CONFIGURATION";
+        };
+        SetInvoiceElectronicNumber: {
+            number: string;
+        };
+        SetProgramAdmissionServiceRequest: {
+            requireReportAdmissionDate?: boolean;
+            serviceCode: string;
         };
         /**
          * @description What the payer owes one provider for one decided icmal.
@@ -12613,6 +17759,68 @@ export interface components {
             settledTotal: string;
             settlementCount: number;
         };
+        StayBillableService: {
+            /** Format: uuid */
+            authorizationId?: string;
+            /** @enum {string} */
+            basis: "EXPLICIT_QUANTITY" | "INCLUSIVE_CIVIL_DAYS";
+            billingQuantity: string;
+            /** Format: date */
+            endDate?: string;
+            entitlementQuantity: string | null;
+            /** Format: date-time */
+            frozenAt?: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            profileId: string;
+            profileVersionNo: number;
+            /** Format: uuid */
+            serviceDefinitionId: string;
+            sourceHash: string;
+            sourceRevision: number;
+            /** Format: date */
+            startDate?: string;
+            /** @enum {string} */
+            state: "PROVISIONAL" | "FROZEN";
+            tenantZone: string;
+            unitType: string;
+        };
+        StayBillableServiceInput: {
+            /** Format: uuid */
+            authorizationId?: string;
+            /** Format: date */
+            endDate?: string;
+            explicitQuantity?: string;
+            /** Format: uuid */
+            serviceDefinitionId: string;
+            /** Format: date */
+            startDate?: string;
+        };
+        StayBillableServicePage: {
+            items: components["schemas"]["StayBillableService"][];
+            stayRowVersion: number;
+        };
+        StayBillingEvidence: {
+            /** Format: uuid */
+            authorizationId: string;
+            /** @enum {string} */
+            basis: "EXPLICIT_QUANTITY" | "INCLUSIVE_CIVIL_DAYS";
+            billingQuantity: string;
+            /** Format: date */
+            endDate?: string;
+            entitlementQuantity: string;
+            /** Format: uuid */
+            profileId: string;
+            profileVersionNo: number;
+            sourceHash: string;
+            sourceRevision: number;
+            /** Format: date */
+            startDate?: string;
+            /** Format: uuid */
+            stayBillableServiceId: string;
+            tenantZone: string;
+        };
         StayExtension: {
             additionalDays: number;
             /**
@@ -12641,6 +17849,59 @@ export interface components {
         };
         /** @enum {string} */
         StayExtensionStatus: "REQUESTED" | "APPROVED" | "REJECTED" | "CANCELLED";
+        StayQuantityProfile: {
+            /** @enum {string} */
+            basis: "EXPLICIT_QUANTITY" | "INCLUSIVE_CIVIL_DAYS";
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            createdBy?: string;
+            /** Format: date */
+            effectiveFrom: string;
+            /** Format: date */
+            effectiveTo?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            programId: string;
+            /** Format: date-time */
+            publishedAt?: string;
+            /** Format: uuid */
+            publishedBy?: string;
+            rowVersion: number;
+            /** Format: uuid */
+            serviceDefinitionId: string;
+            sourceReference: string;
+            /** @enum {string} */
+            status: "DRAFT" | "PUBLISHED";
+            /** Format: uuid */
+            supersedesProfileId?: string;
+            tenantZone: string;
+            versionNo: number;
+        };
+        StayQuantityProfileChoice: {
+            /** @enum {string} */
+            basis: "EXPLICIT_QUANTITY" | "INCLUSIVE_CIVIL_DAYS";
+            /** Format: date */
+            effectiveFrom: string;
+            /** Format: date */
+            effectiveTo?: string | null;
+            /** Format: uuid */
+            profileId: string;
+            profileVersionNo: number;
+            serviceCode: string;
+            /** Format: uuid */
+            serviceDefinitionId: string;
+            serviceName: string;
+            tenantZone: string;
+            unitType: string;
+        };
+        StayQuantityProfileChoicePage: {
+            items: components["schemas"]["StayQuantityProfileChoice"][];
+        };
+        StayQuantityProfilePage: {
+            items: components["schemas"]["StayQuantityProfile"][];
+        };
         StayReconciliation: {
             actualDays: string;
             /** Format: date-time */
@@ -12699,17 +17960,55 @@ export interface components {
          * @enum {string}
          */
         StaySegmentType: "WARD" | "ICU" | "SURGERY" | "OBSERVATION" | "COMPANION";
+        SuspendTenantUserRequest: {
+            /** @enum {string} */
+            reasonCode: "ACCESS_REVIEW" | "STAFF_DEPARTURE" | "SECURITY_CONCERN";
+        };
         /**
          * @description Whether the agreed amounts already include VAT, exclude it, or are exempt.
          * @enum {string}
          */
         TaxBehaviour: "EXCLUSIVE" | "INCLUSIVE" | "EXEMPT";
+        TenantAssignedRole: {
+            code: string;
+            isSystemRole: boolean;
+            name: string;
+            /** @enum {string} */
+            scopeType: "TENANT" | "ORGANIZATION" | "PROGRAM" | "PROVIDER_LOCATION" | "WORK_QUEUE" | "PERSON";
+            /** Format: date-time */
+            validFrom: string | null;
+            /** @description True when the stored assignment period contains no instants. */
+            validityEmpty: boolean;
+            /** Format: date-time */
+            validTo: string | null;
+        };
         TenantContext: {
             /**
              * @description The apps the account has work in here, from all of its grants. The single
              *     sign-in sends a person straight to the one app, or offers the choice.
              */
             apps: ("backoffice" | "provider" | "member")[];
+            canDraftHealthFinancePolicy?: boolean;
+            /** @description True only when current TENANT grants correlate identity.user.read and identity.role.manage on this active membership in backoffice or unrestricted app context. */
+            canManageTenantRoles?: boolean;
+            /** @description True for current TENANT-correlated read and manage settings authority on active human membership; commands additionally require fresh local-session password step-up. */
+            canManageTenantSettings?: boolean;
+            /**
+             * @description True only when identity.user.manage belongs to an active TENANT-scoped grant
+             *     in this tenant and the request uses backoffice or unrestricted app context.
+             */
+            canManageTenantUsers?: boolean;
+            canPublishHealthFinancePolicy?: boolean;
+            canReadHealthFinancePolicy?: boolean;
+            /** @description True for current TENANT-correlated platform.tenant_settings.read authority on active human membership in backoffice or unrestricted context. */
+            canReadTenantSettings?: boolean;
+            /**
+             * @description Server-computed Management Users capability. True only when identity.user.read
+             *     belongs to an active TENANT-scoped grant in this tenant and the request uses
+             *     the backoffice or unrestricted app context; flattened permissions and scopes
+             *     cannot establish that correlation.
+             */
+            canReadTenantUsers?: boolean;
             permissions: string[];
             /**
              * Format: uuid
@@ -12735,6 +18034,76 @@ export interface components {
             selfPersonId?: string | null;
             tenant: components["schemas"]["TenantSummary"];
         };
+        TenantInvitation: {
+            /** Format: date-time */
+            createdAt: string;
+            deliveryStatus: components["schemas"]["TenantInvitationDeliveryStatus"];
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: uuid */
+            invitationId: string;
+            maskedRecipient: string;
+            /** Format: int64 */
+            rowVersion: number;
+            status: components["schemas"]["TenantInvitationStatus"];
+        };
+        /** @enum {string} */
+        TenantInvitationDeliveryStatus: "QUEUED" | "SENT" | "FAILED" | "CANCELLED" | "READY_FOR_HANDOFF" | "MANUAL_HANDOFF";
+        TenantInvitationPage: {
+            items: components["schemas"]["TenantInvitation"][];
+            nextCursor: string | null;
+        };
+        /** @enum {string} */
+        TenantInvitationStatus: "PENDING" | "ACCEPTED" | "CANCELLED" | "EXPIRED";
+        /** @enum {string} */
+        TenantMembershipStatus: "PENDING" | "ACTIVE" | "SUSPENDED" | "REVOKED";
+        TenantRoleGrant: {
+            canRevoke: boolean;
+            /** Format: uuid */
+            id: string;
+            isSystemRole: boolean;
+            organizationDisplayName: string | null;
+            /** Format: uuid */
+            organizationRelationshipId: string | null;
+            revocationRefusalCode: string | null;
+            roleCode: string;
+            roleName: string;
+            scopeType: string;
+            /** Format: date-time */
+            validFrom: string | null;
+            validityEmpty: boolean;
+            /** Format: date-time */
+            validTo: string | null;
+        };
+        TenantRoleGrantPage: {
+            assignmentRefusalCode: string | null;
+            canAssign: boolean;
+            items: components["schemas"]["TenantRoleGrant"][];
+            /** Format: uuid */
+            membershipId: string;
+            /** Format: int64 */
+            membershipRowVersion: number;
+            nextCursor: string | null;
+        };
+        TenantRoleGrantResult: {
+            grant: components["schemas"]["TenantRoleGrant"];
+            /** Format: uuid */
+            membershipId: string;
+            /** Format: int64 */
+            membershipRowVersion: number;
+        };
+        TenantSettingInteger: {
+            defaultValue: number;
+            effectiveValue: number;
+            /** @constant */
+            maximum: 1440;
+            /** @constant */
+            minimum: 1;
+            /** @enum {string} */
+            source: "CONFIGURED" | "DEFAULT" | "INVALID_FALLBACK";
+            /** Format: date-time */
+            updatedAt: string | null;
+        };
         TenantSummary: {
             code: string;
             defaultLocale?: string;
@@ -12744,6 +18113,39 @@ export interface components {
             id: string;
             /** @enum {string} */
             status: "PROVISIONING" | "ACTIVE" | "SUSPENDED" | "CLOSED";
+        };
+        TenantUser: {
+            /** @enum {string} */
+            actorStatus: "INVITED" | "ACTIVE" | "SUSPENDED" | "CLOSED";
+            /** @enum {string} */
+            actorType: "HUMAN" | "SERVICE_ACCOUNT" | "SYSTEM";
+            displayName: string;
+            /**
+             * Format: uuid
+             * @description Tenant membership ID; never a global actor ID.
+             */
+            id: string;
+            membershipStatus: components["schemas"]["TenantMembershipStatus"];
+            /**
+             * Format: int64
+             * @description Concurrency version; use the detail ETag for suspension's If-Match.
+             */
+            rowVersion: number;
+            /** Format: date */
+            validFrom: string | null;
+            /** @description True when the stored membership period contains no dates. */
+            validityEmpty: boolean;
+            /** Format: date */
+            validTo: string | null;
+        };
+        TenantUserDetail: {
+            /** @description Assignments can be future or expired and are not effective permissions. */
+            assignedRoles: components["schemas"]["TenantAssignedRole"][];
+            membership: components["schemas"]["TenantUser"];
+        };
+        TenantUserPage: {
+            items: components["schemas"]["TenantUser"][];
+            nextCursor: string | null;
         };
         /** @description Merge-patch body; code and version are absent because they are immutable. */
         UpdateCodeSystemRequest: {
@@ -12832,6 +18234,7 @@ export interface components {
          */
         UpdatePractitionerRequest: {
             branchCode?: string | null;
+            diplomaNumber?: string | null;
             fullName?: string;
             /** Format: uuid */
             personId?: string | null;
@@ -12880,6 +18283,7 @@ export interface components {
             networkTier?: string | null;
             notes?: string | null;
             providerType?: components["schemas"]["ProviderType"];
+            requirePractitionerDiplomaNumber?: boolean;
         };
         /**
          * @description Merge-patch body. The code, the service domain and the purpose are absent because
@@ -13039,6 +18443,11 @@ export interface components {
              *     colleague instead of showing their id, without one extra request per line.
              */
             assigneeDisplayName?: string | null;
+            /**
+             * @description Present only when the deadline is evaluated against a synthetic mailbox clock.
+             * @enum {string}
+             */
+            clockKind?: "SYNTHETIC_MAILBOX";
             /** Format: date-time */
             completedAt?: string | null;
             /** Format: uuid */
@@ -13047,9 +18456,7 @@ export interface components {
             createdAt: string;
             /**
              * Format: date-time
-             * @description When this item is late, computed once from the queue's SLA as it stood when the
-             *     item was raised. Nothing moves it afterwards, escalation included: a late item
-             *     stays late.
+             * @description Pinned deadline. Ordinary work uses the queue SLA at creation; synthetic fiscal response work uses its catalog receipt and versioned test policy. For SYNTHETIC_MAILBOX, use syntheticOverdue rather than wall time to display lateness. Escalation does not move the deadline.
              */
             dueAt?: string | null;
             /**
@@ -13076,6 +18483,8 @@ export interface components {
             /** @description The queue's SLA as it stood when this item was raised. */
             slaMinutesSnapshot?: number | null;
             status: components["schemas"]["WorkItemStatus"];
+            /** @description Whether this active synthetic work item is overdue at its mailbox simulator clock; never infer this from wall time. */
+            syntheticOverdue?: boolean;
             title: string;
         };
         WorkItemComment: {
@@ -13177,6 +18586,15 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description If-Match no longer identifies the published head */
+        PreconditionFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description Rate limit exceeded for tenant + actor + route */
         TooManyRequests: {
             headers: {
@@ -13261,6 +18679,9 @@ export interface components {
         EnrollmentId: string;
         EvaluationId: string;
         ExportId: string;
+        FiscalInboxId: string;
+        FiscalMockMailboxId: string;
+        FiscalMockResponseId: string;
         FulfilmentId: string;
         /** @description Client-generated unique key retained for at least 24 hours. */
         IdempotencyKey: string;
@@ -13270,6 +18691,10 @@ export interface components {
         IfMatch: string;
         ImportId: string;
         ImportRowId: string;
+        /** @description Must exactly match the origin of the configured invitation link base. */
+        InvitationOrigin: string;
+        /** @description Must be exactly 1 on anonymous invitation requests. */
+        InvitationRequestMarker: "1";
         InvoiceId: string;
         LegalHoldId: string;
         Limit: number;
@@ -13291,6 +18716,8 @@ export interface components {
         RelationshipId: string;
         ReportId: string;
         RequestId: string;
+        RoleAssignmentMembershipId: string;
+        RoleChangeRequestId: string;
         RoomTypeId: string;
         RuleEvaluationId: string;
         RuleSetId: string;
@@ -13320,11 +18747,20 @@ export interface components {
     };
     pathItems: never;
 }
+export type SchemaAcceptExistingInvitationRequest = components['schemas']['AcceptExistingInvitationRequest'];
+export type SchemaAcceptExistingInvitationResponse = components['schemas']['AcceptExistingInvitationResponse'];
+export type SchemaAcceptNewInvitationRequest = components['schemas']['AcceptNewInvitationRequest'];
+export type SchemaAcceptNewInvitationResponse = components['schemas']['AcceptNewInvitationResponse'];
+export type SchemaAccommodationTenantSettings = components['schemas']['AccommodationTenantSettings'];
+export type SchemaAcknowledgeReconciliationWorkItem = components['schemas']['AcknowledgeReconciliationWorkItem'];
 export type SchemaAddWorkItemComment = components['schemas']['AddWorkItemComment'];
 export type SchemaApprovalPolicy = components['schemas']['ApprovalPolicy'];
 export type SchemaApprovalPolicyInput = components['schemas']['ApprovalPolicyInput'];
 export type SchemaApprovalPolicyList = components['schemas']['ApprovalPolicyList'];
+export type SchemaApproveMemberInvitationRequest = components['schemas']['ApproveMemberInvitationRequest'];
+export type SchemaApproveRoleChangeRequest = components['schemas']['ApproveRoleChangeRequest'];
 export type SchemaAssignmentPolicy = components['schemas']['AssignmentPolicy'];
+export type SchemaAssignTenantRoleGrantRequest = components['schemas']['AssignTenantRoleGrantRequest'];
 export type SchemaAuthorization = components['schemas']['Authorization'];
 export type SchemaAuthorizationItem = components['schemas']['AuthorizationItem'];
 export type SchemaAuthorizationItemInput = components['schemas']['AuthorizationItemInput'];
@@ -13338,8 +18774,39 @@ export type SchemaAvailabilitySearchRequest = components['schemas']['Availabilit
 export type SchemaAvailabilitySearchResult = components['schemas']['AvailabilitySearchResult'];
 export type SchemaBatch = components['schemas']['Batch'];
 export type SchemaBatchDecision = components['schemas']['BatchDecision'];
+export type SchemaBatchEligibilityActivateRequest = components['schemas']['BatchEligibilityActivateRequest'];
+export type SchemaBatchEligibilityActivationPreview = components['schemas']['BatchEligibilityActivationPreview'];
+export type SchemaBatchEligibilityActivationPreviewRequest = components['schemas']['BatchEligibilityActivationPreviewRequest'];
+export type SchemaBatchEligibilityActivationResult = components['schemas']['BatchEligibilityActivationResult'];
+export type SchemaBatchEligibilityActivationState = components['schemas']['BatchEligibilityActivationState'];
+export type SchemaBatchEligibilityCarryOver = components['schemas']['BatchEligibilityCarryOver'];
+export type SchemaBatchEligibilityCreateRequest = components['schemas']['BatchEligibilityCreateRequest'];
+export type SchemaBatchEligibilityCreateResult = components['schemas']['BatchEligibilityCreateResult'];
+export type SchemaBatchEligibilityEpoch = components['schemas']['BatchEligibilityEpoch'];
+export type SchemaBatchEligibilityHead = components['schemas']['BatchEligibilityHead'];
+export type SchemaBatchEligibilityPreview = components['schemas']['BatchEligibilityPreview'];
+export type SchemaBatchEligibilityPreviewRequest = components['schemas']['BatchEligibilityPreviewRequest'];
+export type SchemaBatchEligibilityPublishRequest = components['schemas']['BatchEligibilityPublishRequest'];
+export type SchemaBatchEligibilityPublishResult = components['schemas']['BatchEligibilityPublishResult'];
+export type SchemaBatchEligibilityRule = components['schemas']['BatchEligibilityRule'];
+export type SchemaBatchEligibilitySchedule = components['schemas']['BatchEligibilitySchedule'];
+export type SchemaBatchEligibilitySchedulePage = components['schemas']['BatchEligibilitySchedulePage'];
+export type SchemaBatchEligibilityScheduleSummary = components['schemas']['BatchEligibilityScheduleSummary'];
 export type SchemaBatchInvoice = components['schemas']['BatchInvoice'];
+export type SchemaBatchInvoiceCandidate = components['schemas']['BatchInvoiceCandidate'];
+export type SchemaBatchInvoiceCandidatePage = components['schemas']['BatchInvoiceCandidatePage'];
+export type SchemaBatchMonthlyCountException = components['schemas']['BatchMonthlyCountException'];
+export type SchemaBatchMonthlyCountExceptionActivateRequest = components['schemas']['BatchMonthlyCountExceptionActivateRequest'];
+export type SchemaBatchMonthlyCountExceptionActivation = components['schemas']['BatchMonthlyCountExceptionActivation'];
+export type SchemaBatchMonthlyCountExceptionActivationPreview = components['schemas']['BatchMonthlyCountExceptionActivationPreview'];
+export type SchemaBatchMonthlyCountExceptionActivationPreviewRequest = components['schemas']['BatchMonthlyCountExceptionActivationPreviewRequest'];
+export type SchemaBatchMonthlyCountExceptionActivationResult = components['schemas']['BatchMonthlyCountExceptionActivationResult'];
+export type SchemaBatchMonthlyCountExceptionActivationState = components['schemas']['BatchMonthlyCountExceptionActivationState'];
+export type SchemaBatchMonthlyCountExceptionPreview = components['schemas']['BatchMonthlyCountExceptionPreview'];
+export type SchemaBatchMonthlyCountExceptionPreviewRequest = components['schemas']['BatchMonthlyCountExceptionPreviewRequest'];
 export type SchemaBatchPage = components['schemas']['BatchPage'];
+export type SchemaBatchPayerOption = components['schemas']['BatchPayerOption'];
+export type SchemaBatchPayerOptionPage = components['schemas']['BatchPayerOptionPage'];
 export type SchemaBatchStatus = components['schemas']['BatchStatus'];
 export type SchemaBatchSummary = components['schemas']['BatchSummary'];
 export type SchemaBatchSummaryRow = components['schemas']['BatchSummaryRow'];
@@ -13355,9 +18822,11 @@ export type SchemaBookingVoucher = components['schemas']['BookingVoucher'];
 export type SchemaCancelBookingRequest = components['schemas']['CancelBookingRequest'];
 export type SchemaCancelInpatientStay = components['schemas']['CancelInpatientStay'];
 export type SchemaCancellation = components['schemas']['Cancellation'];
+export type SchemaCancellationEntitlementEffect = components['schemas']['CancellationEntitlementEffect'];
 export type SchemaCancellationPreview = components['schemas']['CancellationPreview'];
 export type SchemaCancellationQuote = components['schemas']['CancellationQuote'];
 export type SchemaCancellationResult = components['schemas']['CancellationResult'];
+export type SchemaCancelRoleChangeRequest = components['schemas']['CancelRoleChangeRequest'];
 export type SchemaCancelSettlement = components['schemas']['CancelSettlement'];
 export type SchemaCheckInBookingRequest = components['schemas']['CheckInBookingRequest'];
 export type SchemaCheckOutBookingRequest = components['schemas']['CheckOutBookingRequest'];
@@ -13367,20 +18836,28 @@ export type SchemaClaimAdjustmentList = components['schemas']['ClaimAdjustmentLi
 export type SchemaClaimAdjustmentResult = components['schemas']['ClaimAdjustmentResult'];
 export type SchemaClaimAdjustmentSource = components['schemas']['ClaimAdjustmentSource'];
 export type SchemaClaimAdjustmentType = components['schemas']['ClaimAdjustmentType'];
+export type SchemaClaimCaseCharge = components['schemas']['ClaimCaseCharge'];
+export type SchemaClaimCaseSource = components['schemas']['ClaimCaseSource'];
+export type SchemaClaimCaseSourceDetail = components['schemas']['ClaimCaseSourceDetail'];
+export type SchemaClaimCaseSourceLine = components['schemas']['ClaimCaseSourceLine'];
+export type SchemaClaimCaseSourcePage = components['schemas']['ClaimCaseSourcePage'];
 export type SchemaClaimDecisionKind = components['schemas']['ClaimDecisionKind'];
 export type SchemaClaimDecisionReason = components['schemas']['ClaimDecisionReason'];
 export type SchemaClaimDecisionStage = components['schemas']['ClaimDecisionStage'];
+export type SchemaClaimDeviceItem = components['schemas']['ClaimDeviceItem'];
 export type SchemaClaimException = components['schemas']['ClaimException'];
 export type SchemaClaimInvoiceBlocker = components['schemas']['ClaimInvoiceBlocker'];
 export type SchemaClaimInvoiceReadiness = components['schemas']['ClaimInvoiceReadiness'];
 export type SchemaClaimLine = components['schemas']['ClaimLine'];
 export type SchemaClaimLineDecision = components['schemas']['ClaimLineDecision'];
 export type SchemaClaimLineDecisionInput = components['schemas']['ClaimLineDecisionInput'];
+export type SchemaClaimLinePricingEvidence = components['schemas']['ClaimLinePricingEvidence'];
 export type SchemaClaimPage = components['schemas']['ClaimPage'];
 export type SchemaClaimReason = components['schemas']['ClaimReason'];
 export type SchemaClaimReturnReason = components['schemas']['ClaimReturnReason'];
 export type SchemaClaimSourceType = components['schemas']['ClaimSourceType'];
 export type SchemaClaimStatus = components['schemas']['ClaimStatus'];
+export type SchemaClaimSurgery = components['schemas']['ClaimSurgery'];
 export type SchemaClaimVersion = components['schemas']['ClaimVersion'];
 export type SchemaClaimVersionList = components['schemas']['ClaimVersionList'];
 export type SchemaClaimVersionStatus = components['schemas']['ClaimVersionStatus'];
@@ -13410,6 +18887,7 @@ export type SchemaCreateBatch = components['schemas']['CreateBatch'];
 export type SchemaCreateBookingGuest = components['schemas']['CreateBookingGuest'];
 export type SchemaCreateClaim = components['schemas']['CreateClaim'];
 export type SchemaCreateClaimAdjustment = components['schemas']['CreateClaimAdjustment'];
+export type SchemaCreateClaimFromCase = components['schemas']['CreateClaimFromCase'];
 export type SchemaCreateCodeSystemRequest = components['schemas']['CreateCodeSystemRequest'];
 export type SchemaCreateContractRequest = components['schemas']['CreateContractRequest'];
 export type SchemaCreateContractVersionRequest = components['schemas']['CreateContractVersionRequest'];
@@ -13424,6 +18902,9 @@ export type SchemaCreateInpatientStay = components['schemas']['CreateInpatientSt
 export type SchemaCreateInvoice = components['schemas']['CreateInvoice'];
 export type SchemaCreateLegalHold = components['schemas']['CreateLegalHold'];
 export type SchemaCreateMedicalReport = components['schemas']['CreateMedicalReport'];
+export type SchemaCreateMedicalReportDetailSchema = components['schemas']['CreateMedicalReportDetailSchema'];
+export type SchemaCreateMedicalReportRequirement = components['schemas']['CreateMedicalReportRequirement'];
+export type SchemaCreateMemberInvitationRequest = components['schemas']['CreateMemberInvitationRequest'];
 export type SchemaCreateMembershipRequest = components['schemas']['CreateMembershipRequest'];
 export type SchemaCreateNotificationTemplate = components['schemas']['CreateNotificationTemplate'];
 export type SchemaCreateOrganizationRequest = components['schemas']['CreateOrganizationRequest'];
@@ -13435,16 +18916,23 @@ export type SchemaCreatePractitionerRequest = components['schemas']['CreatePract
 export type SchemaCreatePriceQuoteRequest = components['schemas']['CreatePriceQuoteRequest'];
 export type SchemaCreateProgramRequest = components['schemas']['CreateProgramRequest'];
 export type SchemaCreateProperty = components['schemas']['CreateProperty'];
+export type SchemaCreateProviderEInvoiceCapability = components['schemas']['CreateProviderEInvoiceCapability'];
 export type SchemaCreateProviderLocationRequest = components['schemas']['CreateProviderLocationRequest'];
 export type SchemaCreateProviderRequest = components['schemas']['CreateProviderRequest'];
+export type SchemaCreateProvisionTemplatePolicy = components['schemas']['CreateProvisionTemplatePolicy'];
 export type SchemaCreateReimbursement = components['schemas']['CreateReimbursement'];
 export type SchemaCreateRelationshipRequest = components['schemas']['CreateRelationshipRequest'];
+export type SchemaCreateRoleChangeAssignRequest = components['schemas']['CreateRoleChangeAssignRequest'];
+export type SchemaCreateRoleChangeRequest = components['schemas']['CreateRoleChangeRequest'];
+export type SchemaCreateRoleChangeRevokeRequest = components['schemas']['CreateRoleChangeRevokeRequest'];
 export type SchemaCreateRoomType = components['schemas']['CreateRoomType'];
 export type SchemaCreateRuleSetRequest = components['schemas']['CreateRuleSetRequest'];
 export type SchemaCreateRuleSetVersionRequest = components['schemas']['CreateRuleSetVersionRequest'];
 export type SchemaCreateServiceCategoryRequest = components['schemas']['CreateServiceCategoryRequest'];
 export type SchemaCreateServiceDefinitionRequest = components['schemas']['CreateServiceDefinitionRequest'];
 export type SchemaCreateServiceRequest = components['schemas']['CreateServiceRequest'];
+export type SchemaCreateStayQuantityProfile = components['schemas']['CreateStayQuantityProfile'];
+export type SchemaCreateTenantInvitationRequest = components['schemas']['CreateTenantInvitationRequest'];
 export type SchemaCreateUpload = components['schemas']['CreateUpload'];
 export type SchemaCreateWorkQueue = components['schemas']['CreateWorkQueue'];
 export type SchemaDashboardAgingFigure = components['schemas']['DashboardAgingFigure'];
@@ -13476,8 +18964,10 @@ export type SchemaDownloadDocument = components['schemas']['DownloadDocument'];
 export type SchemaEligibilityCheckRequest = components['schemas']['EligibilityCheckRequest'];
 export type SchemaEligibilityCheckResult = components['schemas']['EligibilityCheckResult'];
 export type SchemaEligibilityEvaluation = components['schemas']['EligibilityEvaluation'];
+export type SchemaEligibilityHistoricalPolicyDecision = components['schemas']['EligibilityHistoricalPolicyDecision'];
 export type SchemaEncounter = components['schemas']['Encounter'];
 export type SchemaEncounterType = components['schemas']['EncounterType'];
+export type SchemaEndEncounter = components['schemas']['EndEncounter'];
 export type SchemaEndPeriodCommand = components['schemas']['EndPeriodCommand'];
 export type SchemaEnrollment = components['schemas']['Enrollment'];
 export type SchemaEnrollmentPage = components['schemas']['EnrollmentPage'];
@@ -13497,6 +18987,58 @@ export type SchemaExportPage = components['schemas']['ExportPage'];
 export type SchemaExportStatus = components['schemas']['ExportStatus'];
 export type SchemaExtendAuthorization = components['schemas']['ExtendAuthorization'];
 export type SchemaExtendInpatientStay = components['schemas']['ExtendInpatientStay'];
+export type SchemaFiscalInboxDetail = components['schemas']['FiscalInboxDetail'];
+export type SchemaFiscalInboxImport = components['schemas']['FiscalInboxImport'];
+export type SchemaFiscalInboxItem = components['schemas']['FiscalInboxItem'];
+export type SchemaFiscalInboxLink = components['schemas']['FiscalInboxLink'];
+export type SchemaFiscalInboxPage = components['schemas']['FiscalInboxPage'];
+export type SchemaFiscalInvoiceCandidate = components['schemas']['FiscalInvoiceCandidate'];
+export type SchemaFiscalInvoiceCandidatePage = components['schemas']['FiscalInvoiceCandidatePage'];
+export type SchemaFiscalMockCapability = components['schemas']['FiscalMockCapability'];
+export type SchemaFiscalMockClockAdvance = components['schemas']['FiscalMockClockAdvance'];
+export type SchemaFiscalMockEnroll = components['schemas']['FiscalMockEnroll'];
+export type SchemaFiscalMockEntry = components['schemas']['FiscalMockEntry'];
+export type SchemaFiscalMockEvent = components['schemas']['FiscalMockEvent'];
+export type SchemaFiscalMockEventPage = components['schemas']['FiscalMockEventPage'];
+export type SchemaFiscalMockFixture = components['schemas']['FiscalMockFixture'];
+export type SchemaFiscalMockMailbox = components['schemas']['FiscalMockMailbox'];
+export type SchemaFiscalMockMailboxClock = components['schemas']['FiscalMockMailboxClock'];
+export type SchemaFiscalMockMailboxCreate = components['schemas']['FiscalMockMailboxCreate'];
+export type SchemaFiscalMockMailboxDetail = components['schemas']['FiscalMockMailboxDetail'];
+export type SchemaFiscalMockMailboxEnable = components['schemas']['FiscalMockMailboxEnable'];
+export type SchemaFiscalMockMailboxPage = components['schemas']['FiscalMockMailboxPage'];
+export type SchemaFiscalMockPoll = components['schemas']['FiscalMockPoll'];
+export type SchemaFiscalMockResponse = components['schemas']['FiscalMockResponse'];
+export type SchemaFiscalMockResponseAvailability = components['schemas']['FiscalMockResponseAvailability'];
+export type SchemaFiscalMockResponseContent = components['schemas']['FiscalMockResponseContent'];
+export type SchemaFiscalMockResponseEvent = components['schemas']['FiscalMockResponseEvent'];
+export type SchemaFiscalMockResponseHistory = components['schemas']['FiscalMockResponseHistory'];
+export type SchemaFiscalMockResponseSla = components['schemas']['FiscalMockResponseSLA'];
+export type SchemaFiscalMockRun = components['schemas']['FiscalMockRun'];
+export type SchemaFiscalReviewEvent = components['schemas']['FiscalReviewEvent'];
+export type SchemaFiscalReviewStatus = components['schemas']['FiscalReviewStatus'];
+export type SchemaFiscalRevocationCheckRequest = components['schemas']['FiscalRevocationCheckRequest'];
+export type SchemaFiscalRevocationCheckView = components['schemas']['FiscalRevocationCheckView'];
+export type SchemaFiscalRevocationEvidence = components['schemas']['FiscalRevocationEvidence'];
+export type SchemaFiscalRevocationEvidenceView = components['schemas']['FiscalRevocationEvidenceView'];
+export type SchemaFiscalSignatureAttempt = components['schemas']['FiscalSignatureAttempt'];
+export type SchemaFiscalSignatureCapability = components['schemas']['FiscalSignatureCapability'];
+export type SchemaFiscalSignatureEvidence = components['schemas']['FiscalSignatureEvidence'];
+export type SchemaFiscalSignatureVerificationView = components['schemas']['FiscalSignatureVerificationView'];
+export type SchemaFiscalSyntheticMatchCatalog = components['schemas']['FiscalSyntheticMatchCatalog'];
+export type SchemaFiscalSyntheticMatchCohort = components['schemas']['FiscalSyntheticMatchCohort'];
+export type SchemaFiscalSyntheticMatchCohortPage = components['schemas']['FiscalSyntheticMatchCohortPage'];
+export type SchemaFiscalSyntheticMatchCreate = components['schemas']['FiscalSyntheticMatchCreate'];
+export type SchemaFiscalSyntheticMatchEnroll = components['schemas']['FiscalSyntheticMatchEnroll'];
+export type SchemaFiscalSyntheticMatchRun = components['schemas']['FiscalSyntheticMatchRun'];
+export type SchemaFiscalSyntheticMatchScenario = components['schemas']['FiscalSyntheticMatchScenario'];
+export type SchemaFiscalSyntheticMatchTrace = components['schemas']['FiscalSyntheticMatchTrace'];
+export type SchemaFiscalSyntheticMatchTracePage = components['schemas']['FiscalSyntheticMatchTracePage'];
+export type SchemaFiscalSyntheticRevocationCapability = components['schemas']['FiscalSyntheticRevocationCapability'];
+export type SchemaFiscalSyntheticSignaturePolicy = components['schemas']['FiscalSyntheticSignaturePolicy'];
+export type SchemaFiscalXmlAttempt = components['schemas']['FiscalXMLAttempt'];
+export type SchemaFiscalXmlEvidence = components['schemas']['FiscalXMLEvidence'];
+export type SchemaFiscalXmlValidationView = components['schemas']['FiscalXMLValidationView'];
 export type SchemaFulfillmentMode = components['schemas']['FulfillmentMode'];
 export type SchemaFulfilment = components['schemas']['Fulfilment'];
 export type SchemaFulfilmentItem = components['schemas']['FulfilmentItem'];
@@ -13517,12 +19059,18 @@ export type SchemaImportCodeValuesRequest = components['schemas']['ImportCodeVal
 export type SchemaInpatientStay = components['schemas']['InpatientStay'];
 export type SchemaInpatientStayPage = components['schemas']['InpatientStayPage'];
 export type SchemaInpatientStayStatus = components['schemas']['InpatientStayStatus'];
+export type SchemaInspectInvitationRequest = components['schemas']['InspectInvitationRequest'];
+export type SchemaInspectInvitationResponse = components['schemas']['InspectInvitationResponse'];
 export type SchemaInventoryDay = components['schemas']['InventoryDay'];
+export type SchemaInvitationAcceptanceReceiptRequest = components['schemas']['InvitationAcceptanceReceiptRequest'];
+export type SchemaInvitationHandoff = components['schemas']['InvitationHandoff'];
 export type SchemaInvoice = components['schemas']['Invoice'];
 export type SchemaInvoiceAllocation = components['schemas']['InvoiceAllocation'];
 export type SchemaInvoiceAllocationInput = components['schemas']['InvoiceAllocationInput'];
 export type SchemaInvoiceChain = components['schemas']['InvoiceChain'];
+export type SchemaInvoiceElectronicNumber = components['schemas']['InvoiceElectronicNumber'];
 export type SchemaInvoicePage = components['schemas']['InvoicePage'];
+export type SchemaInvoicePayerOptionPage = components['schemas']['InvoicePayerOptionPage'];
 export type SchemaInvoiceSource = components['schemas']['InvoiceSource'];
 export type SchemaInvoiceStatus = components['schemas']['InvoiceStatus'];
 export type SchemaInvoiceSummary = components['schemas']['InvoiceSummary'];
@@ -13539,19 +19087,32 @@ export type SchemaLodgingTerms = components['schemas']['LodgingTerms'];
 export type SchemaLodgingTermsPolicy = components['schemas']['LodgingTermsPolicy'];
 export type SchemaMaskedIdentifier = components['schemas']['MaskedIdentifier'];
 export type SchemaMedicalReport = components['schemas']['MedicalReport'];
+export type SchemaMedicalReportCreator = components['schemas']['MedicalReportCreator'];
+export type SchemaMedicalReportCreatorPage = components['schemas']['MedicalReportCreatorPage'];
+export type SchemaMedicalReportDetailSchema = components['schemas']['MedicalReportDetailSchema'];
 export type SchemaMedicalReportDocument = components['schemas']['MedicalReportDocument'];
 export type SchemaMedicalReportPage = components['schemas']['MedicalReportPage'];
+export type SchemaMedicalReportRequirement = components['schemas']['MedicalReportRequirement'];
+export type SchemaMedicalReportRequirementPage = components['schemas']['MedicalReportRequirementPage'];
 export type SchemaMedicalReportService = components['schemas']['MedicalReportService'];
 export type SchemaMedicalReportServiceInput = components['schemas']['MedicalReportServiceInput'];
+export type SchemaMedicalReportSpecialtyDetails = components['schemas']['MedicalReportSpecialtyDetails'];
 export type SchemaMedicalReportStatus = components['schemas']['MedicalReportStatus'];
 export type SchemaMedicalReportUsage = components['schemas']['MedicalReportUsage'];
 export type SchemaMedicalReportUsagePage = components['schemas']['MedicalReportUsagePage'];
 export type SchemaMedicalReportUsedByType = components['schemas']['MedicalReportUsedByType'];
 export type SchemaMemberImportBatch = components['schemas']['MemberImportBatch'];
 export type SchemaMemberImportRow = components['schemas']['MemberImportRow'];
+export type SchemaMemberInvitation = components['schemas']['MemberInvitation'];
+export type SchemaMemberInvitationOptions = components['schemas']['MemberInvitationOptions'];
+export type SchemaMemberInvitationPage = components['schemas']['MemberInvitationPage'];
+export type SchemaMemberInvitationStatus = components['schemas']['MemberInvitationStatus'];
+export type SchemaMemberInvitationVerification = components['schemas']['MemberInvitationVerification'];
 export type SchemaMemberShareMethod = components['schemas']['MemberShareMethod'];
 export type SchemaMyPerson = components['schemas']['MyPerson'];
+export type SchemaNewClaimDeviceItem = components['schemas']['NewClaimDeviceItem'];
 export type SchemaNewClaimLine = components['schemas']['NewClaimLine'];
+export type SchemaNewClaimSurgery = components['schemas']['NewClaimSurgery'];
 export type SchemaNoShowReport = components['schemas']['NoShowReport'];
 export type SchemaNoShowResult = components['schemas']['NoShowResult'];
 export type SchemaNoShowStatus = components['schemas']['NoShowStatus'];
@@ -13604,6 +19165,61 @@ export type SchemaPersonSummary = components['schemas']['PersonSummary'];
 export type SchemaPlan = components['schemas']['Plan'];
 export type SchemaPlanVersion = components['schemas']['PlanVersion'];
 export type SchemaPlanVersionSummary = components['schemas']['PlanVersionSummary'];
+export type SchemaPolicyActivateAdmissionPayerRequest = components['schemas']['PolicyActivateAdmissionPayerRequest'];
+export type SchemaPolicyActivateAdmissionRequest = components['schemas']['PolicyActivateAdmissionRequest'];
+export type SchemaPolicyActivateFinanceFieldRequest = components['schemas']['PolicyActivateFinanceFieldRequest'];
+export type SchemaPolicyActivateInvoiceFieldRequest = components['schemas']['PolicyActivateInvoiceFieldRequest'];
+export type SchemaPolicyAdmissionActivation = components['schemas']['PolicyAdmissionActivation'];
+export type SchemaPolicyAdmissionActivationPreview = components['schemas']['PolicyAdmissionActivationPreview'];
+export type SchemaPolicyAdmissionActivationPreviewRequest = components['schemas']['PolicyAdmissionActivationPreviewRequest'];
+export type SchemaPolicyAdmissionActivationResult = components['schemas']['PolicyAdmissionActivationResult'];
+export type SchemaPolicyAdmissionActivationSource = components['schemas']['PolicyAdmissionActivationSource'];
+export type SchemaPolicyAdmissionActivationState = components['schemas']['PolicyAdmissionActivationState'];
+export type SchemaPolicyAdmissionPayerActivation = components['schemas']['PolicyAdmissionPayerActivation'];
+export type SchemaPolicyAdmissionPayerActivationPreview = components['schemas']['PolicyAdmissionPayerActivationPreview'];
+export type SchemaPolicyAdmissionPayerActivationPreviewRequest = components['schemas']['PolicyAdmissionPayerActivationPreviewRequest'];
+export type SchemaPolicyAdmissionPayerActivationResult = components['schemas']['PolicyAdmissionPayerActivationResult'];
+export type SchemaPolicyAdmissionPayerActivationState = components['schemas']['PolicyAdmissionPayerActivationState'];
+export type SchemaPolicyBatchCountActivateRequest = components['schemas']['PolicyBatchCountActivateRequest'];
+export type SchemaPolicyBatchCountActivation = components['schemas']['PolicyBatchCountActivation'];
+export type SchemaPolicyBatchCountActivationPreview = components['schemas']['PolicyBatchCountActivationPreview'];
+export type SchemaPolicyBatchCountActivationPreviewRequest = components['schemas']['PolicyBatchCountActivationPreviewRequest'];
+export type SchemaPolicyBatchCountActivationResult = components['schemas']['PolicyBatchCountActivationResult'];
+export type SchemaPolicyBatchCountActivationSource = components['schemas']['PolicyBatchCountActivationSource'];
+export type SchemaPolicyBatchCountActivationState = components['schemas']['PolicyBatchCountActivationState'];
+export type SchemaPolicyCommandResult = components['schemas']['PolicyCommandResult'];
+export type SchemaPolicyContent = components['schemas']['PolicyContent'];
+export type SchemaPolicyContentPage = components['schemas']['PolicyContentPage'];
+export type SchemaPolicyCreateContentRequest = components['schemas']['PolicyCreateContentRequest'];
+export type SchemaPolicyDecision = components['schemas']['PolicyDecision'];
+export type SchemaPolicyField = components['schemas']['PolicyField'];
+export type SchemaPolicyFinanceActivation = components['schemas']['PolicyFinanceActivation'];
+export type SchemaPolicyFinanceActivationList = components['schemas']['PolicyFinanceActivationList'];
+export type SchemaPolicyFinanceActivationPreview = components['schemas']['PolicyFinanceActivationPreview'];
+export type SchemaPolicyFinanceActivationPreviewRequest = components['schemas']['PolicyFinanceActivationPreviewRequest'];
+export type SchemaPolicyFinanceActivationResult = components['schemas']['PolicyFinanceActivationResult'];
+export type SchemaPolicyFinanceSupportedField = components['schemas']['PolicyFinanceSupportedField'];
+export type SchemaPolicyHead = components['schemas']['PolicyHead'];
+export type SchemaPolicyInterval = components['schemas']['PolicyInterval'];
+export type SchemaPolicyInvoiceActivation = components['schemas']['PolicyInvoiceActivation'];
+export type SchemaPolicyInvoiceActivationField = components['schemas']['PolicyInvoiceActivationField'];
+export type SchemaPolicyInvoiceActivationList = components['schemas']['PolicyInvoiceActivationList'];
+export type SchemaPolicyInvoiceActivationPreview = components['schemas']['PolicyInvoiceActivationPreview'];
+export type SchemaPolicyInvoiceActivationPreviewRequest = components['schemas']['PolicyInvoiceActivationPreviewRequest'];
+export type SchemaPolicyInvoiceActivationResult = components['schemas']['PolicyInvoiceActivationResult'];
+export type SchemaPolicyKey = components['schemas']['PolicyKey'];
+export type SchemaPolicyPayer = components['schemas']['PolicyPayer'];
+export type SchemaPolicyPayerPage = components['schemas']['PolicyPayerPage'];
+export type SchemaPolicyPreview = components['schemas']['PolicyPreview'];
+export type SchemaPolicyPublishRequest = components['schemas']['PolicyPublishRequest'];
+export type SchemaPolicyRegistry = components['schemas']['PolicyRegistry'];
+export type SchemaPolicySchedule = components['schemas']['PolicySchedule'];
+export type SchemaPolicySchedulePage = components['schemas']['PolicySchedulePage'];
+export type SchemaPolicyScheduleSummary = components['schemas']['PolicyScheduleSummary'];
+export type SchemaPolicySourceCoverage = components['schemas']['PolicySourceCoverage'];
+export type SchemaPolicySourceEvidence = components['schemas']['PolicySourceEvidence'];
+export type SchemaPolicySubmitEntry = components['schemas']['PolicySubmitEntry'];
+export type SchemaPolicySubmitRequest = components['schemas']['PolicySubmitRequest'];
 export type SchemaPractitioner = components['schemas']['Practitioner'];
 export type SchemaPractitionerLocation = components['schemas']['PractitionerLocation'];
 export type SchemaPractitionerLocationInput = components['schemas']['PractitionerLocationInput'];
@@ -13620,15 +19236,24 @@ export type SchemaPriceList = components['schemas']['PriceList'];
 export type SchemaPriceListInput = components['schemas']['PriceListInput'];
 export type SchemaPriceListList = components['schemas']['PriceListList'];
 export type SchemaPriceMatchTarget = components['schemas']['PriceMatchTarget'];
+export type SchemaPriceProviderOption = components['schemas']['PriceProviderOption'];
+export type SchemaPriceProviderOptionPage = components['schemas']['PriceProviderOptionPage'];
 export type SchemaPriceQuote = components['schemas']['PriceQuote'];
 export type SchemaPriceQuoteExplanation = components['schemas']['PriceQuoteExplanation'];
 export type SchemaPriceQuoteItem = components['schemas']['PriceQuoteItem'];
 export type SchemaPriceQuoteOutcome = components['schemas']['PriceQuoteOutcome'];
 export type SchemaPriceQuoteRequestItem = components['schemas']['PriceQuoteRequestItem'];
+export type SchemaPriceServiceOption = components['schemas']['PriceServiceOption'];
+export type SchemaPriceServiceOptionPage = components['schemas']['PriceServiceOptionPage'];
 export type SchemaPricingMethod = components['schemas']['PricingMethod'];
+export type SchemaPrivilegedRoleAssignmentOption = components['schemas']['PrivilegedRoleAssignmentOption'];
+export type SchemaPrivilegedRoleAssignmentOptions = components['schemas']['PrivilegedRoleAssignmentOptions'];
 export type SchemaProblem = components['schemas']['Problem'];
 export type SchemaProgram = components['schemas']['Program'];
+export type SchemaProgramAdmissionService = components['schemas']['ProgramAdmissionService'];
 export type SchemaProgramPage = components['schemas']['ProgramPage'];
+export type SchemaProgramType = components['schemas']['ProgramType'];
+export type SchemaProgramTypeList = components['schemas']['ProgramTypeList'];
 export type SchemaProperty = components['schemas']['Property'];
 export type SchemaPropertyAmenity = components['schemas']['PropertyAmenity'];
 export type SchemaPropertyPage = components['schemas']['PropertyPage'];
@@ -13641,6 +19266,8 @@ export type SchemaProviderCapabilityList = components['schemas']['ProviderCapabi
 export type SchemaProviderEarnings = components['schemas']['ProviderEarnings'];
 export type SchemaProviderEarningsCurrency = components['schemas']['ProviderEarningsCurrency'];
 export type SchemaProviderEarningsStatusTotal = components['schemas']['ProviderEarningsStatusTotal'];
+export type SchemaProviderEInvoiceCapability = components['schemas']['ProviderEInvoiceCapability'];
+export type SchemaProviderEInvoiceCapabilityPage = components['schemas']['ProviderEInvoiceCapabilityPage'];
 export type SchemaProviderLocation = components['schemas']['ProviderLocation'];
 export type SchemaProviderLocationPage = components['schemas']['ProviderLocationPage'];
 export type SchemaProviderLocationStatus = components['schemas']['ProviderLocationStatus'];
@@ -13653,6 +19280,12 @@ export type SchemaProviderSearchResult = components['schemas']['ProviderSearchRe
 export type SchemaProviderStatement = components['schemas']['ProviderStatement'];
 export type SchemaProviderStatus = components['schemas']['ProviderStatus'];
 export type SchemaProviderType = components['schemas']['ProviderType'];
+export type SchemaProvisionArtifact = components['schemas']['ProvisionArtifact'];
+export type SchemaProvisionArtifactPage = components['schemas']['ProvisionArtifactPage'];
+export type SchemaProvisionSignature = components['schemas']['ProvisionSignature'];
+export type SchemaProvisionSnapshot = components['schemas']['ProvisionSnapshot'];
+export type SchemaProvisionTemplatePolicy = components['schemas']['ProvisionTemplatePolicy'];
+export type SchemaProvisionTemplatePolicyPage = components['schemas']['ProvisionTemplatePolicyPage'];
 export type SchemaPutApprovalPolicies = components['schemas']['PutApprovalPolicies'];
 export type SchemaPutBatchInvoices = components['schemas']['PutBatchInvoices'];
 export type SchemaPutClaimLines = components['schemas']['PutClaimLines'];
@@ -13663,6 +19296,7 @@ export type SchemaPutMedicalReportServices = components['schemas']['PutMedicalRe
 export type SchemaPutNotificationPreferences = components['schemas']['PutNotificationPreferences'];
 export type SchemaPutPaymentTermRequest = components['schemas']['PutPaymentTermRequest'];
 export type SchemaPutRoomTypeInventory = components['schemas']['PutRoomTypeInventory'];
+export type SchemaPutStayBillableServices = components['schemas']['PutStayBillableServices'];
 export type SchemaPutStaySegments = components['schemas']['PutStaySegments'];
 export type SchemaQuotaPeriodType = components['schemas']['QuotaPeriodType'];
 export type SchemaQuoteUnavailableReason = components['schemas']['QuoteUnavailableReason'];
@@ -13674,7 +19308,11 @@ export type SchemaReconciliationRun = components['schemas']['ReconciliationRun']
 export type SchemaReconciliationRunPage = components['schemas']['ReconciliationRunPage'];
 export type SchemaReconciliationRunStatus = components['schemas']['ReconciliationRunStatus'];
 export type SchemaReconciliationScope = components['schemas']['ReconciliationScope'];
+export type SchemaRecordCreatorOption = components['schemas']['RecordCreatorOption'];
+export type SchemaRecordCreatorOptionPage = components['schemas']['RecordCreatorOptionPage'];
+export type SchemaRecordProvisionSignature = components['schemas']['RecordProvisionSignature'];
 export type SchemaRecordReimbursementPayment = components['schemas']['RecordReimbursementPayment'];
+export type SchemaRecoverWorkItem = components['schemas']['RecoverWorkItem'];
 export type SchemaRedeemVoucher = components['schemas']['RedeemVoucher'];
 export type SchemaRegistrationAuthority = components['schemas']['RegistrationAuthority'];
 export type SchemaReimbursement = components['schemas']['Reimbursement'];
@@ -13682,6 +19320,7 @@ export type SchemaReimbursementDecision = components['schemas']['ReimbursementDe
 export type SchemaReimbursementPage = components['schemas']['ReimbursementPage'];
 export type SchemaReimbursementStatus = components['schemas']['ReimbursementStatus'];
 export type SchemaRejectMedicalReport = components['schemas']['RejectMedicalReport'];
+export type SchemaRejectRoleChangeRequest = components['schemas']['RejectRoleChangeRequest'];
 export type SchemaReleaseWorkItem = components['schemas']['ReleaseWorkItem'];
 export type SchemaReplacePackageDefinitionsRequest = components['schemas']['ReplacePackageDefinitionsRequest'];
 export type SchemaReplacePractitionerLocationsRequest = components['schemas']['ReplacePractitionerLocationsRequest'];
@@ -13693,12 +19332,28 @@ export type SchemaReplaceRulesRequest = components['schemas']['ReplaceRulesReque
 export type SchemaReplaceRuleTestCasesRequest = components['schemas']['ReplaceRuleTestCasesRequest'];
 export type SchemaReplaceServiceCodeMappingsRequest = components['schemas']['ReplaceServiceCodeMappingsRequest'];
 export type SchemaReportNoShowRequest = components['schemas']['ReportNoShowRequest'];
+export type SchemaRequiredMedicalReportCandidate = components['schemas']['RequiredMedicalReportCandidate'];
+export type SchemaRequiredMedicalReportCandidatePage = components['schemas']['RequiredMedicalReportCandidatePage'];
 export type SchemaResolvedPrice = components['schemas']['ResolvedPrice'];
 export type SchemaResolvePriceRequest = components['schemas']['ResolvePriceRequest'];
 export type SchemaResolvePriceResult = components['schemas']['ResolvePriceResult'];
 export type SchemaReviewBatchInvoice = components['schemas']['ReviewBatchInvoice'];
 export type SchemaReviewComment = components['schemas']['ReviewComment'];
 export type SchemaReviewNoShowRequest = components['schemas']['ReviewNoShowRequest'];
+export type SchemaRevokeTenantRoleGrantRequest = components['schemas']['RevokeTenantRoleGrantRequest'];
+export type SchemaRoleAssignmentOption = components['schemas']['RoleAssignmentOption'];
+export type SchemaRoleAssignmentOptions = components['schemas']['RoleAssignmentOptions'];
+export type SchemaRoleAssignmentOrganization = components['schemas']['RoleAssignmentOrganization'];
+export type SchemaRoleAssignmentOrganizationPage = components['schemas']['RoleAssignmentOrganizationPage'];
+export type SchemaRoleChangeAppliedGrant = components['schemas']['RoleChangeAppliedGrant'];
+export type SchemaRoleChangeCommandResult = components['schemas']['RoleChangeCommandResult'];
+export type SchemaRoleChangeEligibility = components['schemas']['RoleChangeEligibility'];
+export type SchemaRoleChangePermission = components['schemas']['RoleChangePermission'];
+export type SchemaRoleChangeRequest = components['schemas']['RoleChangeRequest'];
+export type SchemaRoleChangeRequestDetail = components['schemas']['RoleChangeRequestDetail'];
+export type SchemaRoleChangeRequestPage = components['schemas']['RoleChangeRequestPage'];
+export type SchemaRoleChangeRequestSummary = components['schemas']['RoleChangeRequestSummary'];
+export type SchemaRoleChangeValidity = components['schemas']['RoleChangeValidity'];
 export type SchemaRoomType = components['schemas']['RoomType'];
 export type SchemaRoomTypeInventoryRange = components['schemas']['RoomTypeInventoryRange'];
 export type SchemaRoomTypeList = components['schemas']['RoomTypeList'];
@@ -13753,6 +19408,9 @@ export type SchemaServiceRequestVersionStatus = components['schemas']['ServiceRe
 export type SchemaServiceRequestVersionSummary = components['schemas']['ServiceRequestVersionSummary'];
 export type SchemaServiceUnitType = components['schemas']['ServiceUnitType'];
 export type SchemaSessionInfo = components['schemas']['SessionInfo'];
+export type SchemaSetAccommodationTenantSettingsRequest = components['schemas']['SetAccommodationTenantSettingsRequest'];
+export type SchemaSetInvoiceElectronicNumber = components['schemas']['SetInvoiceElectronicNumber'];
+export type SchemaSetProgramAdmissionServiceRequest = components['schemas']['SetProgramAdmissionServiceRequest'];
 export type SchemaSettlement = components['schemas']['Settlement'];
 export type SchemaSettlementMethod = components['schemas']['SettlementMethod'];
 export type SchemaSettlementPage = components['schemas']['SettlementPage'];
@@ -13763,15 +19421,37 @@ export type SchemaSponsorMembership = components['schemas']['SponsorMembership']
 export type SchemaStatementInvoice = components['schemas']['StatementInvoice'];
 export type SchemaStatementSettlement = components['schemas']['StatementSettlement'];
 export type SchemaStatementTotals = components['schemas']['StatementTotals'];
+export type SchemaStayBillableService = components['schemas']['StayBillableService'];
+export type SchemaStayBillableServiceInput = components['schemas']['StayBillableServiceInput'];
+export type SchemaStayBillableServicePage = components['schemas']['StayBillableServicePage'];
+export type SchemaStayBillingEvidence = components['schemas']['StayBillingEvidence'];
 export type SchemaStayExtension = components['schemas']['StayExtension'];
 export type SchemaStayExtensionStatus = components['schemas']['StayExtensionStatus'];
+export type SchemaStayQuantityProfile = components['schemas']['StayQuantityProfile'];
+export type SchemaStayQuantityProfileChoice = components['schemas']['StayQuantityProfileChoice'];
+export type SchemaStayQuantityProfileChoicePage = components['schemas']['StayQuantityProfileChoicePage'];
+export type SchemaStayQuantityProfilePage = components['schemas']['StayQuantityProfilePage'];
 export type SchemaStayReconciliation = components['schemas']['StayReconciliation'];
 export type SchemaStaySegment = components['schemas']['StaySegment'];
 export type SchemaStaySegmentInput = components['schemas']['StaySegmentInput'];
 export type SchemaStaySegmentType = components['schemas']['StaySegmentType'];
+export type SchemaSuspendTenantUserRequest = components['schemas']['SuspendTenantUserRequest'];
 export type SchemaTaxBehaviour = components['schemas']['TaxBehaviour'];
+export type SchemaTenantAssignedRole = components['schemas']['TenantAssignedRole'];
 export type SchemaTenantContext = components['schemas']['TenantContext'];
+export type SchemaTenantInvitation = components['schemas']['TenantInvitation'];
+export type SchemaTenantInvitationDeliveryStatus = components['schemas']['TenantInvitationDeliveryStatus'];
+export type SchemaTenantInvitationPage = components['schemas']['TenantInvitationPage'];
+export type SchemaTenantInvitationStatus = components['schemas']['TenantInvitationStatus'];
+export type SchemaTenantMembershipStatus = components['schemas']['TenantMembershipStatus'];
+export type SchemaTenantRoleGrant = components['schemas']['TenantRoleGrant'];
+export type SchemaTenantRoleGrantPage = components['schemas']['TenantRoleGrantPage'];
+export type SchemaTenantRoleGrantResult = components['schemas']['TenantRoleGrantResult'];
+export type SchemaTenantSettingInteger = components['schemas']['TenantSettingInteger'];
 export type SchemaTenantSummary = components['schemas']['TenantSummary'];
+export type SchemaTenantUser = components['schemas']['TenantUser'];
+export type SchemaTenantUserDetail = components['schemas']['TenantUserDetail'];
+export type SchemaTenantUserPage = components['schemas']['TenantUserPage'];
 export type SchemaUpdateCodeSystemRequest = components['schemas']['UpdateCodeSystemRequest'];
 export type SchemaUpdateContractRequest = components['schemas']['UpdateContractRequest'];
 export type SchemaUpdateContractVersionRequest = components['schemas']['UpdateContractVersionRequest'];
@@ -13807,6 +19487,7 @@ export type SchemaWorkQueuePage = components['schemas']['WorkQueuePage'];
 export type ResponseConflict = components['responses']['Conflict'];
 export type ResponseForbidden = components['responses']['Forbidden'];
 export type ResponseNotFound = components['responses']['NotFound'];
+export type ResponsePreconditionFailed = components['responses']['PreconditionFailed'];
 export type ResponseTooManyRequests = components['responses']['TooManyRequests'];
 export type ResponseUnauthorized = components['responses']['Unauthorized'];
 export type ResponseValidationError = components['responses']['ValidationError'];
@@ -13832,12 +19513,17 @@ export type ParameterEncounterId = components['parameters']['EncounterId'];
 export type ParameterEnrollmentId = components['parameters']['EnrollmentId'];
 export type ParameterEvaluationId = components['parameters']['EvaluationId'];
 export type ParameterExportId = components['parameters']['ExportId'];
+export type ParameterFiscalInboxId = components['parameters']['FiscalInboxId'];
+export type ParameterFiscalMockMailboxId = components['parameters']['FiscalMockMailboxId'];
+export type ParameterFiscalMockResponseId = components['parameters']['FiscalMockResponseId'];
 export type ParameterFulfilmentId = components['parameters']['FulfilmentId'];
 export type ParameterIdempotencyKey = components['parameters']['IdempotencyKey'];
 export type ParameterIdempotencyKeyOptional = components['parameters']['IdempotencyKeyOptional'];
 export type ParameterIfMatch = components['parameters']['IfMatch'];
 export type ParameterImportId = components['parameters']['ImportId'];
 export type ParameterImportRowId = components['parameters']['ImportRowId'];
+export type ParameterInvitationOrigin = components['parameters']['InvitationOrigin'];
+export type ParameterInvitationRequestMarker = components['parameters']['InvitationRequestMarker'];
 export type ParameterInvoiceId = components['parameters']['InvoiceId'];
 export type ParameterLegalHoldId = components['parameters']['LegalHoldId'];
 export type ParameterLimit = components['parameters']['Limit'];
@@ -13859,6 +19545,8 @@ export type ParameterReimbursementId = components['parameters']['ReimbursementId
 export type ParameterRelationshipId = components['parameters']['RelationshipId'];
 export type ParameterReportId = components['parameters']['ReportId'];
 export type ParameterRequestId = components['parameters']['RequestId'];
+export type ParameterRoleAssignmentMembershipId = components['parameters']['RoleAssignmentMembershipId'];
+export type ParameterRoleChangeRequestId = components['parameters']['RoleChangeRequestId'];
 export type ParameterRoomTypeId = components['parameters']['RoomTypeId'];
 export type ParameterRuleEvaluationId = components['parameters']['RuleEvaluationId'];
 export type ParameterRuleSetId = components['parameters']['RuleSetId'];
@@ -14517,7 +20205,9 @@ export interface operations {
             };
             /**
              * @description The dates, the party or the guest list are outside what a stay may be.
-             *     VALIDATION_FAILED, OCCUPANCY_EXCEEDED, ENROLLMENT_NOT_FOUND.
+             *     VALIDATION_FAILED, OCCUPANCY_EXCEEDED, ENROLLMENT_NOT_FOUND or
+             *     ENROLLMENT_MULTIPLE. The latter means more than one active enrollment matches
+             *     the first night and optional program, so no funding choice was made.
              */
             422: {
                 headers: {
@@ -15002,7 +20692,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description VALIDATION_FAILED, PERSON_REQUIRED or ENROLLMENT_NOT_FOUND. */
+            /**
+             * @description VALIDATION_FAILED, PERSON_REQUIRED, ENROLLMENT_NOT_FOUND or
+             *     ENROLLMENT_MULTIPLE. More than one active enrollment within the optional
+             *     program also refuses a queue entry.
+             */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -15094,6 +20788,2684 @@ export interface operations {
             404: components["responses"]["NotFound"];
             /** @description WAITLIST_TRANSITION_INVALID - only a live entry can be given up. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getDependencyStatus: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Database, storage, and ClamAV status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getAdmissionActivation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Grouped activation state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyAdmissionActivationState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    activateAdmission: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyActivateAdmissionRequest"];
+            };
+        };
+        responses: {
+            /** @description Immutable grouped activation or exact replay */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyAdmissionActivationResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    previewAdmissionActivation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyAdmissionActivationPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Safe grouped readiness and transition result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyAdmissionActivationPreview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    getAdmissionPayerActivation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Payer-context capability state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyAdmissionPayerActivationState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    activateAdmissionPayer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyActivateAdmissionPayerRequest"];
+            };
+        };
+        responses: {
+            /** @description Immutable capability activation or exact replay */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyAdmissionPayerActivationResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    previewAdmissionPayerActivation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyAdmissionPayerActivationPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Safe capability readiness */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyAdmissionPayerActivationPreview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    getBatchCountActivation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Grouped count activation state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyBatchCountActivationState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    activateBatchCounts: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyBatchCountActivateRequest"];
+            };
+        };
+        responses: {
+            /** @description Immutable activation or exact replay */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyBatchCountActivationResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    previewBatchCountActivation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyBatchCountActivationPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Safe grouped count readiness */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyBatchCountActivationPreview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    getBatchEligibilityActivation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One-way activation state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchEligibilityActivationState"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    activateBatchEligibility: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchEligibilityActivateRequest"];
+            };
+        };
+        responses: {
+            /** @description Immutable activation */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchEligibilityActivationResult"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    previewBatchEligibilityActivation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchEligibilityActivationPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Readiness and new-gate acknowledgement */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchEligibilityActivationPreview"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    getBatchEligibilityHead: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Published typed eligibility head */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchEligibilityHead"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    previewBatchEligibility: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchEligibilityPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Safe hypothetical results */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchEligibilityPreview"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listBatchEligibilitySchedules: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Immutable schedule page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchEligibilitySchedulePage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createBatchEligibilitySchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchEligibilityCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Created schedule */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchEligibilityCreateResult"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    getBatchEligibilitySchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                scheduleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Complete immutable schedule */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchEligibilitySchedule"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    publishBatchEligibilitySchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                scheduleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchEligibilityPublishRequest"];
+            };
+        };
+        responses: {
+            /** @description Published schedule */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchEligibilityPublishResult"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    getBatchMonthlyCountExceptionActivation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Separate monthly exception activation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchMonthlyCountExceptionActivationState"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    activateBatchMonthlyCountException: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchMonthlyCountExceptionActivateRequest"];
+            };
+        };
+        responses: {
+            /** @description Immutable monthly exception activation */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchMonthlyCountExceptionActivationResult"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    previewBatchMonthlyCountExceptionActivation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchMonthlyCountExceptionActivationPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Current heads and activation readiness */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchMonthlyCountExceptionActivationPreview"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    previewBatchMonthlyCountException: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchMonthlyCountExceptionPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Current advisory count and bounds */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchMonthlyCountExceptionPreview"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listHealthFinancePolicyContents: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Immutable content page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyContentPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createHealthFinancePolicyContent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyCreateContentRequest"];
+            };
+        };
+        responses: {
+            /** @description Immutable content created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyCommandResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getHealthFinancePolicyContent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                contentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Immutable content */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyContent"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getFinanceActivations: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Finance activation list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyFinanceActivationList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    activateFinanceField: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyActivateFinanceFieldRequest"];
+            };
+        };
+        responses: {
+            /** @description Immutable activation or exact replay */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyFinanceActivationResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    previewFinanceActivation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyFinanceActivationPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Safe finance activation readiness */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyFinanceActivationPreview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    getHealthFinancePolicyHead: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current published projection, possibly absent */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyHead"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getInvoiceActivations: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current invoice activations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyInvoiceActivationList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    activateInvoiceField: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyActivateInvoiceFieldRequest"];
+            };
+        };
+        responses: {
+            /** @description Immutable activation or exact replay */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyInvoiceActivationResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    previewInvoiceActivation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyInvoiceActivationPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Safe readiness result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyInvoiceActivationPreview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    listHealthFinancePolicyPayers: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current payer page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyPayerPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getHealthFinancePolicyRegistry: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Typed policy registry */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyRegistry"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listHealthFinancePolicySchedules: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Schedule page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicySchedulePage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    submitHealthFinancePolicySchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicySubmitRequest"];
+            };
+        };
+        responses: {
+            /** @description Immutable proposal created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyCommandResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    getHealthFinancePolicySchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                scheduleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stored proposal */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicySchedule"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    previewHealthFinancePolicySchedule: {
+        parameters: {
+            query: {
+                businessDate: string;
+                currency: string;
+                payerId?: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                scheduleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stored proposal simulation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyPreview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    publishHealthFinancePolicySchedule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                scheduleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyPublishRequest"];
+            };
+        };
+        responses: {
+            /** @description Published head */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyCommandResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    listTenantInvitations: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                status?: components["schemas"]["TenantInvitationStatus"];
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Masked invitation page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantInvitationPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createTenantInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTenantInvitationRequest"];
+            };
+        };
+        responses: {
+            /** @description Invitation summary; never includes the code or raw contact */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantInvitation"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            /** @description Restricted invitation delivery is disabled */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTenantInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                invitationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Masked invitation summary */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantInvitation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    cancelTenantInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                invitationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled invitation summary */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantInvitation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["Conflict"];
+            428: components["responses"]["ValidationError"];
+        };
+    };
+    handoffTenantInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                invitationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized invitation result; no-store */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationHandoff"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description Precondition or delivery capability unavailable */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition or delivery capability unavailable */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition or delivery capability unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    memberInvitationOptions: {
+        parameters: {
+            query?: {
+                q?: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized invitation result; no-store */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberInvitationOptions"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listMemberInvitations: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                status?: components["schemas"]["MemberInvitationStatus"];
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized invitation result; no-store */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberInvitationPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    createMemberInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMemberInvitationRequest"];
+            };
+        };
+        responses: {
+            /** @description Authorized invitation result; no-store */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberInvitation"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description Precondition or delivery capability unavailable */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition or delivery capability unavailable */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition or delivery capability unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getMemberInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                invitationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized invitation result; no-store */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberInvitation"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    approveMemberInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                invitationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveMemberInvitationRequest"];
+            };
+        };
+        responses: {
+            /** @description Authorized invitation result; no-store */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberInvitation"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description Precondition or delivery capability unavailable */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition or delivery capability unavailable */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition or delivery capability unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelMemberInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                invitationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized invitation result; no-store */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberInvitation"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description Precondition or delivery capability unavailable */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition or delivery capability unavailable */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition or delivery capability unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    handoffMemberInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                invitationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized invitation result; no-store */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationHandoff"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description Precondition or delivery capability unavailable */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition or delivery capability unavailable */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Precondition or delivery capability unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPrivilegedRoleAssignmentOptions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Privileged role candidate catalog */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivilegedRoleAssignmentOptions"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getProgramAdmissionService: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                programId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Effective service and strong ETag for the whole tenant selector map */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramAdmissionService"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setProgramAdmissionService: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                programId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetProgramAdmissionServiceRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated service and strong map ETag */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramAdmissionService"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            428: components["responses"]["ValidationError"];
+        };
+    };
+    listRoleAssignmentOptions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available role candidates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleAssignmentOptions"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listRoleAssignmentOrganizations: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Provider relationship page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleAssignmentOrganizationPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listRoleChangeRequests: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                membershipId?: string;
+                status?: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Request page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleChangeRequestPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getRoleChangeRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                requestId: components["parameters"]["RoleChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Request detail */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleChangeRequestDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    approveRoleChangeRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                requestId: components["parameters"]["RoleChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveRoleChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Approved request and committed grant effect */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleChangeCommandResult"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description ROLE_CHANGE_NOT_PENDING, ROLE_CHANGE_TARGET_CHANGED, ROLE_CHANGE_CONFIGURATION_CHANGED, ROLE_CHANGE_MAKER_UNAUTHORIZED, EXISTING_ACCESS_CONFLICT, MEMBERSHIP_STATE_CONFLICT, LAST_TENANT_MANAGER, LAST_TENANT_ROLE_MANAGER or IDEMPOTENCY_KEY_REUSED. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request ETag mismatch */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description JSON content type is required */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelRoleChangeRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                requestId: components["parameters"]["RoleChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelRoleChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Cancelled request; target access unchanged */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleChangeCommandResult"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description ROLE_CHANGE_NOT_PENDING or IDEMPOTENCY_KEY_REUSED. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request ETag mismatch */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description JSON content type is required */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rejectRoleChangeRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                requestId: components["parameters"]["RoleChangeRequestId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectRoleChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Rejected request; target access unchanged */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleChangeCommandResult"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description ROLE_CHANGE_NOT_PENDING or IDEMPOTENCY_KEY_REUSED. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request ETag mismatch */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description JSON content type is required */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getAccommodationTenantSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Typed lodging timing settings */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccommodationTenantSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Origin rejected, account locked, or account suspended */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            409: components["responses"]["Conflict"];
+        };
+    };
+    setAccommodationTenantSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetAccommodationTenantSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Typed lodging timing settings */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccommodationTenantSettings"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            /** @description Settings version is stale; explicit reload is required */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Only application/json requests are supported */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            /** @description Strong If-Match precondition is required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    listTenantUsers: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                status?: components["schemas"]["TenantMembershipStatus"];
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current tenant membership page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantUserPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getTenantUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                membershipId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tenant membership and assignments */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantUserDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getTenantUserRoleChangeEligibility: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                membershipId: components["parameters"]["RoleAssignmentMembershipId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current target eligibility */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleChangeEligibility"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createTenantUserRoleChangeRequest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                membershipId: components["parameters"]["RoleAssignmentMembershipId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRoleChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Pending request; target grant and version unchanged */
+            201: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleChangeCommandResult"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description ROLE_CHANGE_PENDING_EXISTS, ROLE_CHANGE_TARGET_CHANGED, ROLE_CHANGE_CONFIGURATION_CHANGED, SELF_ROLE_CHANGE_FORBIDDEN, ROLE_ASSIGNMENT_UNSUPPORTED, EXISTING_ACCESS_CONFLICT, MEMBERSHIP_STATE_CONFLICT or IDEMPOTENCY_KEY_REUSED. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Target membership ETag mismatch */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description JSON content type is required */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTenantUserRoleGrants: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                membershipId: components["parameters"]["RoleAssignmentMembershipId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Grant history page */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRoleGrantPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    assignTenantUserRoleGrant: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                membershipId: components["parameters"]["RoleAssignmentMembershipId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignTenantRoleGrantRequest"];
+            };
+        };
+        responses: {
+            /** @description Committed grant and new membership version */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRoleGrantResult"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description Named domain codes: SELF_ROLE_CHANGE_FORBIDDEN, ROLE_CONFIGURATION_UNSUPPORTED,
+             *     ROLE_ASSIGNMENT_UNSUPPORTED, MEMBERSHIP_STATE_CONFLICT, EXISTING_ACCESS_CONFLICT,
+             *     GRANT_STATE_CONFLICT, LAST_TENANT_MANAGER, LAST_TENANT_ROLE_MANAGER.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Membership ETag no longer matches */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description JSON content type is required */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeTenantUserRoleGrant: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                grantId: string;
+                membershipId: components["parameters"]["RoleAssignmentMembershipId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeTenantRoleGrantRequest"];
+            };
+        };
+        responses: {
+            /** @description Ended grant and new membership version */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantRoleGrantResult"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description Named domain codes: SELF_ROLE_CHANGE_FORBIDDEN, ROLE_CONFIGURATION_UNSUPPORTED,
+             *     ROLE_ASSIGNMENT_UNSUPPORTED, MEMBERSHIP_STATE_CONFLICT, EXISTING_ACCESS_CONFLICT,
+             *     GRANT_STATE_CONFLICT, LAST_TENANT_MANAGER, LAST_TENANT_ROLE_MANAGER.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Membership ETag no longer matches */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description JSON content type is required */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    suspendTenantUser: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                membershipId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuspendTenantUserRequest"];
+            };
+        };
+        responses: {
+            /** @description Suspended tenant membership and assigned roles */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantUserDetail"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description Self-suspension, last usable tenant manager, invalid state or altered idempotency key */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Membership ETag no longer matches */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is required */
+            428: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15391,6 +23763,504 @@ export interface operations {
             };
         };
     };
+    listProvisionArtifacts: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                authorizationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisionArtifactPage"];
+                };
+            };
+            /** @description Request refused */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    generateProvisionArtifact: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                authorizationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisionArtifact"];
+                };
+            };
+            /** @description Request refused */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getProvisionArtifact: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                authorizationId: string;
+                revision: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisionArtifact"];
+                };
+            };
+            /** @description Request refused */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    downloadProvisionArtifact: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                authorizationId: string;
+                revision: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description Request refused */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    recordProvisionSignature: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                authorizationId: string;
+                revision: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordProvisionSignature"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisionSignature"];
+                };
+            };
+            /** @description Request refused */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     issueVoucher: {
         parameters: {
             query?: never;
@@ -15428,6 +24298,12 @@ export interface operations {
     listBatches: {
         parameters: {
             query?: {
+                /** @description Inclusive creation day in the tenant time zone; distinct from service or invoice date. */
+                createdDateFrom?: string;
+                /** @description Inclusive creation day in the tenant time zone. */
+                createdDateTo?: string;
+                /** @description Creator selected from scoped record creator choices. */
+                creatorId?: string;
                 currencyCode?: string;
                 /** @description Opaque cursor from the previous response. */
                 cursor?: components["parameters"]["Cursor"];
@@ -15628,6 +24504,38 @@ export interface operations {
                 };
             };
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    listBatchInvoiceCandidates: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                pageSize?: number;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                batchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scoped candidate page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchInvoiceCandidatePage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
         };
     };
     putBatchInvoices: {
@@ -15899,6 +24807,117 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    downloadBatchSummaryPDF: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                batchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Printable summary PDF */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBatchCreators: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                /** @description Search creator display names within current record scope. */
+                q?: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scoped creator choices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordCreatorOptionPage"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBatchPayerOptions: {
+        parameters: {
+            query: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                providerOrganizationId: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Payer references */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchPayerOptionPage"];
+                };
+            };
+            /** @description CURSOR_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
         };
     };
     listClaims: {
@@ -16433,7 +25452,10 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The claim has not been decided. CLAIM_NOT_DECIDED. */
+            /**
+             * @description The claim has not been decided (CLAIM_NOT_DECIDED), or an inpatient claim
+             *     lacks its complete consumption receipt (CLAIM_INPATIENT_ALLOCATION_MISSING).
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16941,6 +25963,128 @@ export interface operations {
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
             /** @description The claim belongs to a sensitive case and the caller stated no access purpose. */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listClaimCaseSources: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Candidate cases with an active authorization and no existing non-cancelled claim */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimCaseSourcePage"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getClaimCaseSource: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                caseId: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Financial source and available service quantities */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimCaseSourceDetail"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    createClaimFromCase: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                caseId: components["parameters"]["CaseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateClaimFromCase"];
+            };
+        };
+        responses: {
+            /** @description Linked draft created */
+            201: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Claim"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description Stale version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            /** @description If-Match required */
             428: {
                 headers: {
                     [name: string]: unknown;
@@ -18132,12 +27276,36 @@ export interface operations {
             422: components["responses"]["ValidationError"];
         };
     };
+    getDemoStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Demo availability */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                        /** @enum {string} */
+                        loginMode: "password" | "direct";
+                    };
+                };
+            };
+        };
+    };
     listDocuments: {
         parameters: {
             query?: {
-                /** @description With aggregateType, keep only the documents linked to that one record. */
+                /** @description With aggregateType, keep only visible documents linked to that record; this filter does not grant access or set ownership. */
                 aggregateId?: string;
-                /** @description Keep only the documents linked to records of this type. */
+                /** @description Keep only visible documents linked to records of this type; this filter does not grant access or set ownership. */
                 aggregateType?: string;
                 /** @description Keep only the documents of one confidentiality class. */
                 classification?: components["schemas"]["DocumentClassification"];
@@ -18148,6 +27316,32 @@ export interface operations {
                 scanStatus?: components["schemas"]["DocumentScanStatus"];
             };
             header: {
+                /**
+                 * @description Ask for the financial projection only. A caller who holds the sensitive grant may
+                 *     decline to read clinical detail; the answer is the financial projection, no purpose
+                 *     is required, and nothing is written to the access log.
+                 */
+                "X-Access-Projection"?: components["parameters"]["AccessProjectionHeader"];
+                /**
+                 * @description Why the caller is opening clinical data, as a code from the clinical access purpose
+                 *     reference (TREATMENT, PRE_AUTHORIZATION, CLAIM_REVIEW, MEDICAL_REVIEW, AUDIT,
+                 *     MEMBER_REQUEST). It is required for the clinical projection of a SENSITIVE case; a
+                 *     read without it is answered 428 ACCESS_PURPOSE_REQUIRED. It travels onto the access
+                 *     event, because "who read this" without "why" is not an answer a data protection
+                 *     review can use.
+                 */
+                "X-Access-Purpose"?: components["parameters"]["AccessPurposeHeader"];
+                /**
+                 * @description Free text beside the purpose, at most 200 characters once decoded, kept on the access
+                 *     event. It never carries an identifier: the event already names the person and the
+                 *     actor.
+                 *
+                 *     The value is percent-encoded UTF-8 (`encodeURIComponent`). An HTTP header value is
+                 *     ISO-8859-1, so a browser refuses to send one containing ğ, ş or ı — which is most of
+                 *     the Turkish somebody would actually type. A value with no percent sequences decodes
+                 *     to itself, so a plain ASCII reason may be sent as it is.
+                 */
+                "X-Access-Reason"?: components["parameters"]["AccessReasonHeader"];
                 /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
                 "X-Tenant-ID": components["parameters"]["TenantHeader"];
             };
@@ -18184,6 +27378,32 @@ export interface operations {
             header: {
                 /** @description Client-generated unique key retained for at least 24 hours. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /**
+                 * @description Ask for the financial projection only. A caller who holds the sensitive grant may
+                 *     decline to read clinical detail; the answer is the financial projection, no purpose
+                 *     is required, and nothing is written to the access log.
+                 */
+                "X-Access-Projection"?: components["parameters"]["AccessProjectionHeader"];
+                /**
+                 * @description Why the caller is opening clinical data, as a code from the clinical access purpose
+                 *     reference (TREATMENT, PRE_AUTHORIZATION, CLAIM_REVIEW, MEDICAL_REVIEW, AUDIT,
+                 *     MEMBER_REQUEST). It is required for the clinical projection of a SENSITIVE case; a
+                 *     read without it is answered 428 ACCESS_PURPOSE_REQUIRED. It travels onto the access
+                 *     event, because "who read this" without "why" is not an answer a data protection
+                 *     review can use.
+                 */
+                "X-Access-Purpose"?: components["parameters"]["AccessPurposeHeader"];
+                /**
+                 * @description Free text beside the purpose, at most 200 characters once decoded, kept on the access
+                 *     event. It never carries an identifier: the event already names the person and the
+                 *     actor.
+                 *
+                 *     The value is percent-encoded UTF-8 (`encodeURIComponent`). An HTTP header value is
+                 *     ISO-8859-1, so a browser refuses to send one containing ğ, ş or ı — which is most of
+                 *     the Turkish somebody would actually type. A value with no percent sequences decodes
+                 *     to itself, so a plain ASCII reason may be sent as it is.
+                 */
+                "X-Access-Reason"?: components["parameters"]["AccessReasonHeader"];
                 /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
                 "X-Tenant-ID": components["parameters"]["TenantHeader"];
             };
@@ -18210,6 +27430,15 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             422: components["responses"]["ValidationError"];
+            /** @description A saved receipt contains metadata for a SENSITIVE report without current purpose */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             429: components["responses"]["TooManyRequests"];
             /** @description The object store could not issue an upload URL */
             503: {
@@ -18226,6 +27455,32 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                /**
+                 * @description Ask for the financial projection only. A caller who holds the sensitive grant may
+                 *     decline to read clinical detail; the answer is the financial projection, no purpose
+                 *     is required, and nothing is written to the access log.
+                 */
+                "X-Access-Projection"?: components["parameters"]["AccessProjectionHeader"];
+                /**
+                 * @description Why the caller is opening clinical data, as a code from the clinical access purpose
+                 *     reference (TREATMENT, PRE_AUTHORIZATION, CLAIM_REVIEW, MEDICAL_REVIEW, AUDIT,
+                 *     MEMBER_REQUEST). It is required for the clinical projection of a SENSITIVE case; a
+                 *     read without it is answered 428 ACCESS_PURPOSE_REQUIRED. It travels onto the access
+                 *     event, because "who read this" without "why" is not an answer a data protection
+                 *     review can use.
+                 */
+                "X-Access-Purpose"?: components["parameters"]["AccessPurposeHeader"];
+                /**
+                 * @description Free text beside the purpose, at most 200 characters once decoded, kept on the access
+                 *     event. It never carries an identifier: the event already names the person and the
+                 *     actor.
+                 *
+                 *     The value is percent-encoded UTF-8 (`encodeURIComponent`). An HTTP header value is
+                 *     ISO-8859-1, so a browser refuses to send one containing ğ, ş or ı — which is most of
+                 *     the Turkish somebody would actually type. A value with no percent sequences decodes
+                 *     to itself, so a plain ASCII reason may be sent as it is.
+                 */
+                "X-Access-Reason"?: components["parameters"]["AccessReasonHeader"];
                 /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
                 "X-Tenant-ID": components["parameters"]["TenantHeader"];
             };
@@ -18247,6 +27502,114 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["ValidationError"];
+            /** @description Clinical disclosure requires a purpose for a SENSITIVE report */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getDocumentBytes: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Why the caller is opening clinical data, as a code from the clinical access purpose
+                 *     reference (TREATMENT, PRE_AUTHORIZATION, CLAIM_REVIEW, MEDICAL_REVIEW, AUDIT,
+                 *     MEMBER_REQUEST). It is required for the clinical projection of a SENSITIVE case; a
+                 *     read without it is answered 428 ACCESS_PURPOSE_REQUIRED. It travels onto the access
+                 *     event, because "who read this" without "why" is not an answer a data protection
+                 *     review can use.
+                 */
+                "X-Access-Purpose"?: components["parameters"]["AccessPurposeHeader"];
+                /**
+                 * @description Free text beside the purpose, at most 200 characters once decoded, kept on the access
+                 *     event. It never carries an identifier: the event already names the person and the
+                 *     actor.
+                 *
+                 *     The value is percent-encoded UTF-8 (`encodeURIComponent`). An HTTP header value is
+                 *     ISO-8859-1, so a browser refuses to send one containing ğ, ş or ı — which is most of
+                 *     the Turkish somebody would actually type. A value with no percent sequences decodes
+                 *     to itself, so a plain ASCII reason may be sent as it is.
+                 */
+                "X-Access-Reason"?: components["parameters"]["AccessReasonHeader"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Secure document bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    putDocumentBytes: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Why the caller is opening clinical data, as a code from the clinical access purpose
+                 *     reference (TREATMENT, PRE_AUTHORIZATION, CLAIM_REVIEW, MEDICAL_REVIEW, AUDIT,
+                 *     MEMBER_REQUEST). It is required for the clinical projection of a SENSITIVE case; a
+                 *     read without it is answered 428 ACCESS_PURPOSE_REQUIRED. It travels onto the access
+                 *     event, because "who read this" without "why" is not an answer a data protection
+                 *     review can use.
+                 */
+                "X-Access-Purpose"?: components["parameters"]["AccessPurposeHeader"];
+                /**
+                 * @description Free text beside the purpose, at most 200 characters once decoded, kept on the access
+                 *     event. It never carries an identifier: the event already names the person and the
+                 *     actor.
+                 *
+                 *     The value is percent-encoded UTF-8 (`encodeURIComponent`). An HTTP header value is
+                 *     ISO-8859-1, so a browser refuses to send one containing ğ, ş or ı — which is most of
+                 *     the Turkish somebody would actually type. A value with no percent sequences decodes
+                 *     to itself, so a plain ASCII reason may be sent as it is.
+                 */
+                "X-Access-Reason"?: components["parameters"]["AccessReasonHeader"];
+                /** @description Required when the request is authenticated with the BFF session cookie. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfHeader"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                documentId: components["parameters"]["DocumentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Bytes written to quarantine */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     completeUpload: {
@@ -18255,6 +27618,32 @@ export interface operations {
             header: {
                 /** @description Client-generated unique key retained for at least 24 hours. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /**
+                 * @description Ask for the financial projection only. A caller who holds the sensitive grant may
+                 *     decline to read clinical detail; the answer is the financial projection, no purpose
+                 *     is required, and nothing is written to the access log.
+                 */
+                "X-Access-Projection"?: components["parameters"]["AccessProjectionHeader"];
+                /**
+                 * @description Why the caller is opening clinical data, as a code from the clinical access purpose
+                 *     reference (TREATMENT, PRE_AUTHORIZATION, CLAIM_REVIEW, MEDICAL_REVIEW, AUDIT,
+                 *     MEMBER_REQUEST). It is required for the clinical projection of a SENSITIVE case; a
+                 *     read without it is answered 428 ACCESS_PURPOSE_REQUIRED. It travels onto the access
+                 *     event, because "who read this" without "why" is not an answer a data protection
+                 *     review can use.
+                 */
+                "X-Access-Purpose"?: components["parameters"]["AccessPurposeHeader"];
+                /**
+                 * @description Free text beside the purpose, at most 200 characters once decoded, kept on the access
+                 *     event. It never carries an identifier: the event already names the person and the
+                 *     actor.
+                 *
+                 *     The value is percent-encoded UTF-8 (`encodeURIComponent`). An HTTP header value is
+                 *     ISO-8859-1, so a browser refuses to send one containing ğ, ş or ı — which is most of
+                 *     the Turkish somebody would actually type. A value with no percent sequences decodes
+                 *     to itself, so a plain ASCII reason may be sent as it is.
+                 */
+                "X-Access-Reason"?: components["parameters"]["AccessReasonHeader"];
                 /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
                 "X-Tenant-ID": components["parameters"]["TenantHeader"];
             };
@@ -18282,6 +27671,15 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            /** @description The saved completion response contains clinical metadata requiring a purpose */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The object store could not be reached */
             503: {
                 headers: {
@@ -18332,6 +27730,15 @@ export interface operations {
                 };
             };
             422: components["responses"]["ValidationError"];
+            /** @description Clinical disclosure requires a purpose for a SENSITIVE report */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The object store could not issue a download URL */
             503: {
                 headers: {
@@ -18402,6 +27809,15 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description A MEDICAL_REPORT target is no longer DRAFT, or an INVOICE target is no longer DRAFT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     checkEligibility: {
@@ -18658,6 +28074,63 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    endEncounter: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                encounterId: components["parameters"]["EncounterId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EndEncounter"];
+            };
+        };
+        responses: {
+            /** @description Encounter ended */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Encounter"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description The encounter changed since the caller read it */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            /** @description If-Match is missing */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             429: components["responses"]["TooManyRequests"];
         };
     };
@@ -19169,6 +28642,1596 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
         };
     };
+    listFiscalInbox: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                providerOrganizationId?: string;
+                reviewStatus?: components["schemas"]["FiscalReviewStatus"];
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fiscal inbox page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalInboxPage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    importFiscalInbox: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalInboxImport"];
+            };
+        };
+        responses: {
+            /** @description Existing identical evidence */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalInboxItem"];
+                };
+            };
+            /** @description Imported evidence */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalInboxItem"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getFiscalInboxItem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fiscal inbox detail */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalInboxDetail"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    linkFiscalInboxInvoice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalInboxLink"];
+            };
+        };
+        responses: {
+            /** @description Associated evidence */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalInboxDetail"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    unlinkFiscalInboxInvoice: {
+        parameters: {
+            query: {
+                invoiceVersion: number;
+            };
+            header: {
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unlinked evidence */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalInboxDetail"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    listFiscalInboxInvoiceCandidates: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Currently authorized invoice candidates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalInvoiceCandidatePage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    inspectFiscalMockResponse: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current response availability */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockResponseAvailability"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createFiscalMockResponse: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalMockResponseContent"];
+            };
+        };
+        responses: {
+            /** @description Draft created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockResponse"];
+                };
+            };
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    getFiscalMockResponseSLA: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized synthetic timeline */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockResponseSLA"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    editFiscalMockResponse: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+                responseId: components["parameters"]["FiscalMockResponseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalMockResponseContent"];
+            };
+        };
+        responses: {
+            /** @description Updated draft */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockResponse"];
+                };
+            };
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    approveFiscalMockResponse: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+                responseId: components["parameters"]["FiscalMockResponseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Versioned synthetic response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockResponse"];
+                };
+            };
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    cancelFiscalMockResponse: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+                responseId: components["parameters"]["FiscalMockResponseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Versioned synthetic response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockResponse"];
+                };
+            };
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    listFiscalMockResponseHistory: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+                responseId: components["parameters"]["FiscalMockResponseId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded visible transition history */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockResponseHistory"];
+                };
+            };
+        };
+    };
+    retryFiscalMockResponse: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+                responseId: components["parameters"]["FiscalMockResponseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Versioned synthetic response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockResponse"];
+                };
+            };
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    returnFiscalMockResponse: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+                responseId: components["parameters"]["FiscalMockResponseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Versioned synthetic response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockResponse"];
+                };
+            };
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    submitFiscalMockResponse: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+                responseId: components["parameters"]["FiscalMockResponseId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Versioned synthetic response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockResponse"];
+                };
+            };
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    getFiscalRevocationVerification: {
+        parameters: {
+            query?: {
+                /** @description Last evidence ID from the preceding page. */
+                cursor?: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded current synthetic CRL evidence history */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalRevocationEvidenceView"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    checkFiscalRevocationVerification: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalRevocationCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Immutable supplied-CRL evidence or identical existing observation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalRevocationCheckView"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            412: components["responses"]["PreconditionFailed"];
+            /** @description Malformed, unsupported, mismatched, or expired CRL */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getFiscalSignatureVerification: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current policy evidence or latest attempt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalSignatureVerificationView"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    checkFiscalSignatureVerification: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Immutable completed component evidence or a classified incomplete attempt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalSignatureVerificationView"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            412: components["responses"]["PreconditionFailed"];
+            /** @description Check in progress or bounded verifier busy */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getFiscalXMLValidation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current structural evidence, or no completed check */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalXMLValidationView"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    checkFiscalXMLValidation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                inboxId: components["parameters"]["FiscalInboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Completed structural evidence or a safely classified incomplete attempt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalXMLValidationView"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description A check is already running or the bounded validator is busy; retry later */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getFiscalMockCapability: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Runtime capability */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockCapability"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    downloadFiscalMockFixture: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                fixtureKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Synthetic UBL XML */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": string;
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listFiscalMockMailboxes: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                providerOrganizationId?: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Mailbox page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockMailboxPage"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createFiscalMockMailbox: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalMockMailboxCreate"];
+            };
+        };
+        responses: {
+            /** @description Created mailbox */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockMailbox"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getFiscalMockMailbox: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mailboxId: components["parameters"]["FiscalMockMailboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Mailbox and disclosable entries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockMailboxDetail"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setFiscalMockMailboxEnabled: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mailboxId: components["parameters"]["FiscalMockMailboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalMockMailboxEnable"];
+            };
+        };
+        responses: {
+            /** @description Updated mailbox */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockMailbox"];
+                };
+            };
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    getFiscalMockMailboxClock: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mailboxId: components["parameters"]["FiscalMockMailboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized synthetic timeline */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockMailboxClock"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    advanceFiscalMockMailboxClock: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Required when the request is authenticated with the BFF session cookie. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfHeader"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mailboxId: components["parameters"]["FiscalMockMailboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalMockClockAdvance"];
+            };
+        };
+        responses: {
+            /** @description Authorized synthetic timeline */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockMailboxClock"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description If-Match clock version required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    enrollFiscalMockEntry: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mailboxId: components["parameters"]["FiscalMockMailboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalMockEnroll"];
+            };
+        };
+        responses: {
+            /** @description Existing identical envelope */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockEntry"];
+                };
+            };
+            /** @description Enrolled fixture */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockEntry"];
+                };
+            };
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    listFiscalMockMailboxHistory: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mailboxId: components["parameters"]["FiscalMockMailboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Visible synthetic event page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockEventPage"];
+                };
+            };
+        };
+    };
+    retryFiscalMockMailbox: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mailboxId: components["parameters"]["FiscalMockMailboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalMockPoll"];
+            };
+        };
+        responses: {
+            /** @description Completed or replayed retry */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockRun"];
+                };
+            };
+        };
+    };
+    pollFiscalMockMailbox: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                mailboxId: components["parameters"]["FiscalMockMailboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalMockPoll"];
+            };
+        };
+        responses: {
+            /** @description Completed or replayed run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalMockRun"];
+                };
+            };
+            412: components["responses"]["PreconditionFailed"];
+        };
+    };
+    getFiscalSyntheticMatchCatalog: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized synthetic result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalSyntheticMatchCatalog"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listFiscalSyntheticMatchCohorts: {
+        parameters: {
+            query: {
+                cursor?: string;
+                limit?: number;
+                providerOrganizationId: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized synthetic result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalSyntheticMatchCohortPage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createFiscalSyntheticMatchCohort: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Required when the request is authenticated with the BFF session cookie. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfHeader"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalSyntheticMatchCreate"];
+            };
+        };
+        responses: {
+            /** @description Authorized synthetic result */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalSyntheticMatchCohort"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getFiscalSyntheticMatchCohort: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                cohortId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized synthetic result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalSyntheticMatchCohort"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    runFiscalSyntheticMatchCohort: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Required when the request is authenticated with the BFF session cookie. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfHeader"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                cohortId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Authorized synthetic result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalSyntheticMatchRun"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            /** @description If-Match required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sealFiscalSyntheticMatchCohort: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Required when the request is authenticated with the BFF session cookie. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfHeader"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                cohortId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Authorized synthetic result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalSyntheticMatchCohort"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            /** @description If-Match required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    enrollFiscalSyntheticMatchSource: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Required when the request is authenticated with the BFF session cookie. */
+                "X-CSRF-Token"?: components["parameters"]["CsrfHeader"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                cohortId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FiscalSyntheticMatchEnroll"];
+            };
+        };
+        responses: {
+            /** @description Authorized synthetic result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalSyntheticMatchCohort"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            /** @description If-Match required */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    downloadFiscalSyntheticMatchFixture: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                scenarioKey: "synthetic-match-small-v1" | "synthetic-match-1000-v1";
+                sequence: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Fixed XML bytes */
+            200: {
+                headers: {
+                    "X-Content-SHA256"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": string;
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getFiscalSyntheticMatchRun: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized synthetic result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalSyntheticMatchRun"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listFiscalSyntheticMatchTraces: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+                outcome?: "SYNTHETIC_MATCHED" | "AMBIGUOUS" | "UNKNOWN_PROVIDER" | "UNMATCHED" | "INVALID_SOURCE";
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                runId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized synthetic result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalSyntheticMatchTracePage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getFiscalSignatureCapability: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Synthetic policy and fixture availability */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FiscalSignatureCapability"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    downloadFiscalSyntheticGoodCRLV2: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Public DER CRL attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pkix-crl": string;
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    downloadFiscalSyntheticRevokedCRLV2: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Public DER CRL attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pkix-crl": string;
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    downloadFiscalSyntheticSignedInvoice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Public signed example XML attachment */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    "X-Content-Type-Options"?: "nosniff";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": string;
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            /** @description Synthetic signature runtime disabled */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    downloadFiscalSyntheticSignedInvoiceV2: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Public signed example XML attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xml": string;
+                };
+            };
+            403: components["responses"]["Forbidden"];
+        };
+    };
     listFulfilments: {
         parameters: {
             query?: {
@@ -19394,7 +30457,7 @@ export interface operations {
                 /** @description Opaque cursor from the previous response. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description The member whose clinical data the log is about. */
+                /** @description Optional person filter that narrows the authorized tenant audit history; it does not grant access. */
                 personId?: string;
             };
             header: {
@@ -20219,6 +31282,134 @@ export interface operations {
             };
         };
     };
+    getStayBillableServices: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Ask for the financial projection only. A caller who holds the sensitive grant may
+                 *     decline to read clinical detail; the answer is the financial projection, no purpose
+                 *     is required, and nothing is written to the access log.
+                 */
+                "X-Access-Projection"?: components["parameters"]["AccessProjectionHeader"];
+                /**
+                 * @description Why the caller is opening clinical data, as a code from the clinical access purpose
+                 *     reference (TREATMENT, PRE_AUTHORIZATION, CLAIM_REVIEW, MEDICAL_REVIEW, AUDIT,
+                 *     MEMBER_REQUEST). It is required for the clinical projection of a SENSITIVE case; a
+                 *     read without it is answered 428 ACCESS_PURPOSE_REQUIRED. It travels onto the access
+                 *     event, because "who read this" without "why" is not an answer a data protection
+                 *     review can use.
+                 */
+                "X-Access-Purpose"?: components["parameters"]["AccessPurposeHeader"];
+                /**
+                 * @description Free text beside the purpose, at most 200 characters once decoded, kept on the access
+                 *     event. It never carries an identifier: the event already names the person and the
+                 *     actor.
+                 *
+                 *     The value is percent-encoded UTF-8 (`encodeURIComponent`). An HTTP header value is
+                 *     ISO-8859-1, so a browser refuses to send one containing ğ, ş or ı — which is most of
+                 *     the Turkish somebody would actually type. A value with no percent sequences decodes
+                 *     to itself, so a plain ASCII reason may be sent as it is.
+                 */
+                "X-Access-Reason"?: components["parameters"]["AccessReasonHeader"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                stayId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StayBillableServicePage"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putStayBillableServices: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "If-Match": string;
+                /**
+                 * @description Ask for the financial projection only. A caller who holds the sensitive grant may
+                 *     decline to read clinical detail; the answer is the financial projection, no purpose
+                 *     is required, and nothing is written to the access log.
+                 */
+                "X-Access-Projection"?: components["parameters"]["AccessProjectionHeader"];
+                /**
+                 * @description Why the caller is opening clinical data, as a code from the clinical access purpose
+                 *     reference (TREATMENT, PRE_AUTHORIZATION, CLAIM_REVIEW, MEDICAL_REVIEW, AUDIT,
+                 *     MEMBER_REQUEST). It is required for the clinical projection of a SENSITIVE case; a
+                 *     read without it is answered 428 ACCESS_PURPOSE_REQUIRED. It travels onto the access
+                 *     event, because "who read this" without "why" is not an answer a data protection
+                 *     review can use.
+                 */
+                "X-Access-Purpose"?: components["parameters"]["AccessPurposeHeader"];
+                /**
+                 * @description Free text beside the purpose, at most 200 characters once decoded, kept on the access
+                 *     event. It never carries an identifier: the event already names the person and the
+                 *     actor.
+                 *
+                 *     The value is percent-encoded UTF-8 (`encodeURIComponent`). An HTTP header value is
+                 *     ISO-8859-1, so a browser refuses to send one containing ğ, ş or ı — which is most of
+                 *     the Turkish somebody would actually type. A value with no percent sequences decodes
+                 *     to itself, so a plain ASCII reason may be sent as it is.
+                 */
+                "X-Access-Reason"?: components["parameters"]["AccessReasonHeader"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                stayId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutStayBillableServices"];
+            };
+        };
+        responses: {
+            /** @description Successful result */
+            200: {
+                headers: {
+                    /** @description Current row version */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StayBillableServicePage"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     cancelInpatientStay: {
         parameters: {
             query?: never;
@@ -20519,6 +31710,68 @@ export interface operations {
             };
         };
     };
+    listStayQuantityProfileChoices: {
+        parameters: {
+            query?: {
+                serviceDate?: string;
+            };
+            header: {
+                /**
+                 * @description Ask for the financial projection only. A caller who holds the sensitive grant may
+                 *     decline to read clinical detail; the answer is the financial projection, no purpose
+                 *     is required, and nothing is written to the access log.
+                 */
+                "X-Access-Projection"?: components["parameters"]["AccessProjectionHeader"];
+                /**
+                 * @description Why the caller is opening clinical data, as a code from the clinical access purpose
+                 *     reference (TREATMENT, PRE_AUTHORIZATION, CLAIM_REVIEW, MEDICAL_REVIEW, AUDIT,
+                 *     MEMBER_REQUEST). It is required for the clinical projection of a SENSITIVE case; a
+                 *     read without it is answered 428 ACCESS_PURPOSE_REQUIRED. It travels onto the access
+                 *     event, because "who read this" without "why" is not an answer a data protection
+                 *     review can use.
+                 */
+                "X-Access-Purpose"?: components["parameters"]["AccessPurposeHeader"];
+                /**
+                 * @description Free text beside the purpose, at most 200 characters once decoded, kept on the access
+                 *     event. It never carries an identifier: the event already names the person and the
+                 *     actor.
+                 *
+                 *     The value is percent-encoded UTF-8 (`encodeURIComponent`). An HTTP header value is
+                 *     ISO-8859-1, so a browser refuses to send one containing ğ, ş or ı — which is most of
+                 *     the Turkish somebody would actually type. A value with no percent sequences decodes
+                 *     to itself, so a plain ASCII reason may be sent as it is.
+                 */
+                "X-Access-Reason"?: components["parameters"]["AccessReasonHeader"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                stayId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scoped applicable profile choices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StayQuantityProfileChoicePage"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getInpatientStayReconciliation: {
         parameters: {
             query?: never;
@@ -20693,6 +31946,166 @@ export interface operations {
             };
         };
     };
+    acceptExistingInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptExistingInvitationRequest"];
+            };
+        };
+        responses: {
+            /** @description Joined tenant awaiting role assignment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptExistingInvitationResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    acceptNewInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Must exactly match the origin of the configured invitation link base. */
+                Origin: components["parameters"]["InvitationOrigin"];
+                /** @description Must be exactly 1 on anonymous invitation requests. */
+                "X-Invitation-Request": components["parameters"]["InvitationRequestMarker"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptNewInvitationRequest"];
+            };
+        };
+        responses: {
+            /** @description New account and tenant membership awaiting role assignment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptNewInvitationResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    recoverNewInvitationAcceptance: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Must exactly match the origin of the configured invitation link base. */
+                Origin: components["parameters"]["InvitationOrigin"];
+                /** @description Must be exactly 1 on anonymous invitation requests. */
+                "X-Invitation-Request": components["parameters"]["InvitationRequestMarker"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationAcceptanceReceiptRequest"];
+            };
+        };
+        responses: {
+            /** @description Previously accepted new account outcome */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptNewInvitationResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    inspectInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectInvitationRequest"];
+            };
+        };
+        responses: {
+            /** @description Valid invitation and tenant display */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectInvitationResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    inspectNewInvitation: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Must exactly match the origin of the configured invitation link base. */
+                Origin: components["parameters"]["InvitationOrigin"];
+                /** @description Must be exactly 1 on anonymous invitation requests. */
+                "X-Invitation-Request": components["parameters"]["InvitationRequestMarker"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectInvitationRequest"];
+            };
+        };
+        responses: {
+            /** @description Valid pending invitation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectInvitationResponse"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
     listInvoices: {
         parameters: {
             query?: {
@@ -20701,6 +32114,12 @@ export interface operations {
                  *     null on every invoice no icmal is collecting.
                  */
                 batchId?: string;
+                /** @description Inclusive creation day in the tenant time zone; distinct from service or invoice date. */
+                createdDateFrom?: string;
+                /** @description Inclusive creation day in the tenant time zone. */
+                createdDateTo?: string;
+                /** @description Creator selected from scoped record creator choices. */
+                creatorId?: string;
                 /** @description Opaque cursor from the previous response. */
                 cursor?: components["parameters"]["Cursor"];
                 fiscalYear?: number;
@@ -20794,8 +32213,8 @@ export interface operations {
             };
             /**
              * @description The number is already used by a live invoice of this provider in this fiscal year,
-             *     or the invoice named by `supersedesInvoiceId` is not in a state a correction may
-             *     replace. INVOICE_NUMBER_TAKEN, INVOICE_NOT_SUPERSEDABLE.
+             *     or the invoice named by `supersedesInvoiceId` is not RETURNED.
+             *     INVOICE_NUMBER_TAKEN, INVOICE_NOT_SUPERSEDABLE.
              */
             409: {
                 headers: {
@@ -20807,7 +32226,9 @@ export interface operations {
             };
             /**
              * @description The provider is not a provider of this tenant, carries no tax identity, or the
-             *     image names a document that is not a clean one of this tenant.
+             *     image names a document that is absent, not CLEAN and unpurged, or outside the
+             *     caller's current document.link source scope. These document cases have the same
+             *     nondisclosing response and code, INVOICE_DOCUMENT_UNUSABLE.
              *     INVOICE_PROVIDER_UNKNOWN, PROVIDER_TAX_ID_MISSING, INVOICE_DOCUMENT_UNUSABLE,
              *     VALIDATION_FAILED.
              */
@@ -21071,6 +32492,80 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
         };
     };
+    getInvoiceElectronicNumber: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                invoiceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceElectronicNumber"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setInvoiceElectronicNumber: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                invoiceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetInvoiceElectronicNumber"];
+            };
+        };
+        responses: {
+            /** @description Successful result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceElectronicNumber"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     submitInvoice: {
         parameters: {
             query?: never;
@@ -21103,8 +32598,9 @@ export interface operations {
             404: components["responses"]["NotFound"];
             /**
              * @description The invoice is not a draft, the allocations do not add up to the payable amount
-             *     within the tolerance, or the image the tenant requires is missing.
-             *     INVOICE_TRANSITION_INVALID, ALLOCATION_MISMATCH, INVOICE_IMAGE_REQUIRED.
+             *     within the tolerance, the image the tenant requires is missing, or the invoice's
+             *     correction parent is no longer RETURNED. INVOICE_TRANSITION_INVALID,
+             *     ALLOCATION_MISMATCH, INVOICE_IMAGE_REQUIRED, INVOICE_NOT_SUPERSEDABLE.
              */
             409: {
                 headers: {
@@ -21147,6 +32643,40 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
         };
     };
+    downloadInvoiceSummaryPDF: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                invoiceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Printable summary PDF */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listInvoiceVersions: {
         parameters: {
             query?: never;
@@ -21172,6 +32702,83 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listInvoiceCreators: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                /** @description Search creator display names within current record scope. */
+                q?: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scoped creator choices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordCreatorOptionPage"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listInvoicePayerOptions: {
+        parameters: {
+            query: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                providerOrganizationId: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Payer references */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoicePayerOptionPage"];
+                };
+            };
+            /** @description CURSOR_INVALID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
         };
     };
     putLegalHold: {
@@ -21357,10 +32964,404 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
         };
     };
+    listMedicalReportDetailSchemas: {
+        parameters: {
+            query?: {
+                includeInactive?: boolean;
+                reportSubtype?: string;
+                reportType?: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tenant-scoped schemas */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["MedicalReportDetailSchema"][];
+                    };
+                };
+            };
+            /** @description Request refused */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createMedicalReportDetailSchema: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMedicalReportDetailSchema"];
+            };
+        };
+        responses: {
+            /** @description Created draft */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MedicalReportDetailSchema"];
+                };
+            };
+            /** @description Request refused */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    activateMedicalReportDetailSchema: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Activated schema */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MedicalReportDetailSchema"];
+                };
+            };
+            /** @description Request refused */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Request refused */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMedicalReportRequirements: {
+        parameters: {
+            query?: {
+                includeInactive?: boolean;
+                programId?: string;
+                serviceDefinitionId?: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MedicalReportRequirementPage"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createMedicalReportRequirement: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMedicalReportRequirement"];
+            };
+        };
+        responses: {
+            /** @description Successful result */
+            201: {
+                headers: {
+                    /** @description Current row version */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MedicalReportRequirement"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    activateMedicalReportRequirement: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result */
+            200: {
+                headers: {
+                    /** @description Current row version */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MedicalReportRequirement"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listMedicalReports: {
         parameters: {
             query?: {
                 caseId?: string;
+                /** @description Inclusive creation day in the tenant time zone. */
+                createdFrom?: string;
+                /** @description Inclusive creation day in the tenant time zone. */
+                createdTo?: string;
+                /** @description Creator selected from scoped report creator options. */
+                creatorId?: string;
                 /** @description Opaque cursor from the previous response. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
@@ -21368,9 +33369,12 @@ export interface operations {
                 personId?: string;
                 providerOrganizationId?: string;
                 /**
-                 * @description The report type code. It is a clinical value, so filtering by it is possible for
-                 *     a caller that already holds the clinical read and returns nothing new to one that
-                 *     does not: the rows it selects are still served in the financial projection.
+                 * @description When supplied, selects only matching reports that this request is authorized to
+                 *     receive in the clinical projection, before pagination. Reports that would receive
+                 *     only the financial projection are excluded; callers without matching clinical
+                 *     authority receive no matching rows. Sensitive reports additionally require the
+                 *     matching sensitive grant and a validated purpose. Omitting this filter preserves
+                 *     the ordinary list behavior and each row's earned projection.
                  */
                 reportType?: string;
                 /** @description Every version of one report chain. */
@@ -21717,6 +33721,66 @@ export interface operations {
             };
         };
     };
+    printMedicalReport: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description Ask for the financial projection only. A caller who holds the sensitive grant may
+                 *     decline to read clinical detail; the answer is the financial projection, no purpose
+                 *     is required, and nothing is written to the access log.
+                 */
+                "X-Access-Projection"?: components["parameters"]["AccessProjectionHeader"];
+                /**
+                 * @description Why the caller is opening clinical data, as a code from the clinical access purpose
+                 *     reference (TREATMENT, PRE_AUTHORIZATION, CLAIM_REVIEW, MEDICAL_REVIEW, AUDIT,
+                 *     MEMBER_REQUEST). It is required for the clinical projection of a SENSITIVE case; a
+                 *     read without it is answered 428 ACCESS_PURPOSE_REQUIRED. It travels onto the access
+                 *     event, because "who read this" without "why" is not an answer a data protection
+                 *     review can use.
+                 */
+                "X-Access-Purpose"?: components["parameters"]["AccessPurposeHeader"];
+                /**
+                 * @description Free text beside the purpose, at most 200 characters once decoded, kept on the access
+                 *     event. It never carries an identifier: the event already names the person and the
+                 *     actor.
+                 *
+                 *     The value is percent-encoded UTF-8 (`encodeURIComponent`). An HTTP header value is
+                 *     ISO-8859-1, so a browser refuses to send one containing ğ, ş or ı — which is most of
+                 *     the Turkish somebody would actually type. A value with no percent sequences decodes
+                 *     to itself, so a plain ASCII reason may be sent as it is.
+                 */
+                "X-Access-Reason"?: components["parameters"]["AccessReasonHeader"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                reportId: components["parameters"]["ReportId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Printable report version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     rejectMedicalReport: {
         parameters: {
             query?: never;
@@ -21982,6 +34046,103 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
+        };
+    };
+    listRequiredMedicalReportCandidates: {
+        parameters: {
+            query: {
+                caseId?: string;
+                personId: string;
+                programId: string;
+                providerOrganizationId?: string;
+                serviceDate: string;
+                serviceDefinitionId: string;
+            };
+            header: {
+                /**
+                 * @description Ask for the financial projection only. A caller who holds the sensitive grant may
+                 *     decline to read clinical detail; the answer is the financial projection, no purpose
+                 *     is required, and nothing is written to the access log.
+                 */
+                "X-Access-Projection"?: components["parameters"]["AccessProjectionHeader"];
+                /**
+                 * @description Why the caller is opening clinical data, as a code from the clinical access purpose
+                 *     reference (TREATMENT, PRE_AUTHORIZATION, CLAIM_REVIEW, MEDICAL_REVIEW, AUDIT,
+                 *     MEMBER_REQUEST). It is required for the clinical projection of a SENSITIVE case; a
+                 *     read without it is answered 428 ACCESS_PURPOSE_REQUIRED. It travels onto the access
+                 *     event, because "who read this" without "why" is not an answer a data protection
+                 *     review can use.
+                 */
+                "X-Access-Purpose"?: components["parameters"]["AccessPurposeHeader"];
+                /**
+                 * @description Free text beside the purpose, at most 200 characters once decoded, kept on the access
+                 *     event. It never carries an identifier: the event already names the person and the
+                 *     actor.
+                 *
+                 *     The value is percent-encoded UTF-8 (`encodeURIComponent`). An HTTP header value is
+                 *     ISO-8859-1, so a browser refuses to send one containing ğ, ş or ı — which is most of
+                 *     the Turkish somebody would actually type. A value with no percent sequences decodes
+                 *     to itself, so a plain ASCII reason may be sent as it is.
+                 */
+                "X-Access-Reason"?: components["parameters"]["AccessReasonHeader"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequiredMedicalReportCandidatePage"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMedicalReportCreators: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scoped creator options */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MedicalReportCreatorPage"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     listNotificationMessages: {
@@ -23901,6 +36062,82 @@ export interface operations {
             422: components["responses"]["ValidationError"];
         };
     };
+    listPriceProviderOptions: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+                q?: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Provider input options */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceProviderOptionPage"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
+    listPriceServiceOptions: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+                q?: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Service input options */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceServiceOptionPage"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["ValidationError"];
+        };
+    };
     createPriceQuote: {
         parameters: {
             query?: never;
@@ -24185,6 +36422,143 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationError"];
+        };
+    };
+    listProvisionTemplatePolicies: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                programId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisionTemplatePolicyPage"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createProvisionTemplatePolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                programId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProvisionTemplatePolicy"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    /** @description Current row version */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisionTemplatePolicy"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    activateProvisionTemplatePolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                programId: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    /** @description Current row version */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProvisionTemplatePolicy"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listProgramTypes: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Selectable program types */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramTypeList"];
+                };
+            };
         };
     };
     getProviderLocation: {
@@ -24630,6 +37004,116 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationError"];
+        };
+    };
+    listProviderEInvoiceCapabilities: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                providerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderEInvoiceCapabilityPage"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createProviderEInvoiceCapability: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                providerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProviderEInvoiceCapability"];
+            };
+        };
+        responses: {
+            /** @description Successful result */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderEInvoiceCapability"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    activateProviderEInvoiceCapability: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                capabilityId: string;
+                providerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderEInvoiceCapability"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     listProviderLocations: {
@@ -26577,10 +39061,16 @@ export interface operations {
             query?: {
                 /** @description Keep only the requests that arrived through this channel. */
                 channel?: components["schemas"]["ServiceRequestChannel"];
+                /** @description Inclusive creation day in the tenant time zone; distinct from service or invoice date. */
+                createdDateFrom?: string;
+                /** @description Inclusive creation day in the tenant time zone. */
+                createdDateTo?: string;
                 /** @description Keep only the requests created at or after this instant. */
                 createdFrom?: string;
                 /** @description Keep only the requests created at or before this instant. */
                 createdTo?: string;
+                /** @description Creator selected from scoped record creator choices. */
+                creatorId?: string;
                 /** @description Opaque cursor from the previous response. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
@@ -27209,6 +39699,44 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listServiceRequestCreators: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from the previous response. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                /** @description Search creator display names within current record scope. */
+                q?: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scoped creator choices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordCreatorOptionPage"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getSession: {
         parameters: {
             query?: never;
@@ -27256,7 +39784,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionInfo"];
                 };
             };
-            /** @description Malformed request body */
+            /** @description Malformed, invalid, or oversized login request body (INVALID_REQUEST_BODY) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -27266,7 +39794,24 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
+            /** @description Login origin rejected (LOGIN_ORIGIN_REJECTED), account locked (ACCOUNT_LOCKED), or actor suspended (ACTOR_SUSPENDED) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or unsupported request media type (UNSUPPORTED_MEDIA_TYPE) */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             429: components["responses"]["TooManyRequests"];
         };
     };
@@ -27713,6 +40258,152 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
         };
     };
+    listStayQuantityProfiles: {
+        parameters: {
+            query?: {
+                programId?: string;
+                serviceDefinitionId?: string;
+            };
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StayQuantityProfilePage"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createStayQuantityProfile: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateStayQuantityProfile"];
+            };
+        };
+        responses: {
+            /** @description Successful result */
+            201: {
+                headers: {
+                    /** @description Current row version */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StayQuantityProfile"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getStayQuantityProfile: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StayQuantityProfile"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    publishStayQuantityProfile: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "If-Match": string;
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful result */
+            200: {
+                headers: {
+                    /** @description Current row version */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StayQuantityProfile"];
+                };
+            };
+            /** @description Request refused */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listAccessibleTenants: {
         parameters: {
             query?: never;
@@ -27783,7 +40474,7 @@ export interface operations {
                 /** @description Opaque cursor from the previous response. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                /** @description Keep only the items past their due date, or only those still within it. */
+                /** @description Keep only unresolved past-due work when true; false is the exact complement, including completed and cancelled history. */
                 overdue?: boolean;
                 /** @description Keep only the items waiting in this queue. */
                 queueId?: string;
@@ -27847,6 +40538,63 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    acknowledgeReconciliationWorkItem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                workItemId: components["parameters"]["WorkItemId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcknowledgeReconciliationWorkItem"];
+            };
+        };
+        responses: {
+            /** @description Reconciliation investigation recorded */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItem"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description ETag mismatch */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            /** @description If-Match header missing */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
         };
     };
     claimWorkItem: {
@@ -28047,6 +40795,63 @@ export interface operations {
         };
         responses: {
             /** @description Work item reassigned */
+            200: {
+                headers: {
+                    ETag: components["headers"]["ETag"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItem"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            /** @description ETag mismatch */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            422: components["responses"]["ValidationError"];
+            /** @description If-Match header missing */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    recoverWorkItem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Client-generated unique key retained for at least 24 hours. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+                /** @description Optimistic concurrency token returned as ETag. */
+                "If-Match": components["parameters"]["IfMatch"];
+                /** @description Selected tenant UUID. It must be one of the actor's active memberships. */
+                "X-Tenant-ID": components["parameters"]["TenantHeader"];
+            };
+            path: {
+                workItemId: components["parameters"]["WorkItemId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoverWorkItem"];
+            };
+        };
+        responses: {
+            /** @description Escalated item recovered */
             200: {
                 headers: {
                     ETag: components["headers"]["ETag"];

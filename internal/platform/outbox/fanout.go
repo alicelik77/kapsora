@@ -80,7 +80,9 @@ func All(handlers ...HandlerFunc) HandlerFunc {
 func runOne(ctx context.Context, h HandlerFunc, d Delivery) (err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			err = Permanent(fmt.Errorf("handler panic: %v", rec))
+			// The panic may contain a rendered message or identifier. The caller
+			// retains the handler index and permanent outcome without its value.
+			err = Permanent(errors.New("outbox handler panicked"))
 		}
 	}()
 	return h(ctx, d)

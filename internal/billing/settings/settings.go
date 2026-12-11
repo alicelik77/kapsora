@@ -158,8 +158,34 @@ func Defaults() Values {
 // One round trip for both: they are read together on every submit, and two queries where one
 // will do is one more chance for the gate to be built from a half-changed configuration.
 func Load(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) (Values, error) {
+	return loadKeys(ctx, tx, tenantID, Keys)
+}
+
+// LoadWithoutBatchCounts keeps the five still-authoritative legacy settings in
+// the same grouped read. Activated count fields are deliberately excluded.
+func LoadWithoutBatchCounts(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) (Values, error) {
+	return LoadExcept(ctx, tx, tenantID, KeyBatchMinInvoices, KeyBatchMaxInvoices)
+}
+
+// LoadExcept keeps the remaining legacy keys in one grouped read. Activated fields are
+// absent from the query entirely, so a retired malformed row cannot break a command.
+func LoadExcept(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, excluded ...string) (Values, error) {
+	skip := make(map[string]bool, len(excluded))
+	for _, key := range excluded {
+		skip[key] = true
+	}
+	keys := make([]string, 0, len(Keys))
+	for _, key := range Keys {
+		if !skip[key] {
+			keys = append(keys, key)
+		}
+	}
+	return loadKeys(ctx, tx, tenantID, keys)
+}
+
+func loadKeys(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, keys []string) (Values, error) {
 	rows, err := sqlcgen.New(tx).ListTenantSettings(ctx, sqlcgen.ListTenantSettingsParams{
-		TenantID: tenantID, SettingKeys: Keys,
+		TenantID: tenantID, SettingKeys: keys,
 	})
 	if err != nil {
 		return Values{}, fmt.Errorf("billing: read tenant settings: %w", err)

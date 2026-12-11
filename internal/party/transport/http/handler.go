@@ -155,7 +155,12 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error, 
 	case errors.Is(err, httpx.ErrInvalidCursor):
 		problem(w, r, http.StatusBadRequest, "generic/cursor-invalid", "CURSOR_INVALID", "Sayfa imleci geçersiz", "")
 	default:
-		h.logger.Error("party request failed", "error", err)
+		// Driver errors can quote submitted identifier or import field values in
+		// Detail. Keep a stable diagnostic type, never the error text or SQL fields.
+		h.logger.Error("party request failed",
+			"request_id", httpx.RequestIDFrom(r.Context()),
+			"error_type", fmt.Sprintf("%T", err),
+		)
 		problem(w, r, http.StatusInternalServerError, "generic/internal-error", "INTERNAL_ERROR", "Beklenmeyen hata", "")
 	}
 }

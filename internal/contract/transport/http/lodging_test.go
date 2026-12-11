@@ -22,7 +22,7 @@ func TestLodgingTermsRoundTripOverHTTP(t *testing.T) {
 	path := "/api/v1/contract-versions/" + versionID + "/lodging-terms"
 
 	// Before anything is agreed: 404 with a code a screen can branch on.
-	res := s.do(t, http.MethodGet, path, readOnly, "", nil)
+	res := s.do(t, http.MethodGet, path, managePerms, "", nil)
 	if res.code != http.StatusNotFound || problemCode(t, res) != "LODGING_TERMS_NOT_FOUND" {
 		t.Fatalf("terms before they are written: %d %v", res.code, res.body)
 	}
@@ -41,7 +41,7 @@ func TestLodgingTermsRoundTripOverHTTP(t *testing.T) {
 		t.Fatalf("ETag after the write = %q, was %q; writing a child must move the version", res.etag, versionETag)
 	}
 
-	res = s.do(t, http.MethodGet, path, readOnly, "", nil)
+	res = s.do(t, http.MethodGet, path, managePerms, "", nil)
 	if res.code != http.StatusOK {
 		t.Fatalf("get lodging terms: %d %v", res.code, res.body)
 	}
@@ -61,7 +61,7 @@ func TestLodgingTermsRoundTripOverHTTP(t *testing.T) {
 
 	// The snapshot the booking module freezes: the same policy plus the version, the moment
 	// and the zone.
-	res = s.do(t, http.MethodGet, "/api/v1/contract-versions/"+versionID+"/lodging-policy", readOnly, "", nil)
+	res = s.do(t, http.MethodGet, "/api/v1/contract-versions/"+versionID+"/lodging-policy", managePerms, "", nil)
 	if res.code != http.StatusOK {
 		t.Fatalf("get lodging policy: %d %v", res.code, res.body)
 	}
@@ -93,14 +93,16 @@ func TestLodgingTermsNeedTheirOwnPermission(t *testing.T) {
 		t.Fatalf("the denial recorded %v", s.denied.permissions)
 	}
 
-	// Reading is contract.read, as the payment term is: what a cancellation costs is a term
-	// everybody downstream is bound by.
+	// A draft is still hidden from ordinary contract.read after its terms are written.
 	res = s.do(t, http.MethodPut, path, lodgingPerms, nightsBody, ifMatch(versionETag))
 	if res.code != http.StatusOK {
 		t.Fatalf("put with the lodging permission: %d %v", res.code, res.body)
 	}
-	if res := s.do(t, http.MethodGet, path, readOnly, "", nil); res.code != http.StatusOK {
-		t.Fatalf("get with contract.read: %d %v", res.code, res.body)
+	if res := s.do(t, http.MethodGet, path, readOnly, "", nil); res.code != http.StatusNotFound || problemCode(t, res) != "CONTRACT_VERSION_NOT_FOUND" {
+		t.Fatalf("draft terms visible to contract.read: %d %v", res.code, res.body)
+	}
+	if res := s.do(t, http.MethodGet, path, managePerms, "", nil); res.code != http.StatusOK {
+		t.Fatalf("draft terms hidden from manager: %d %v", res.code, res.body)
 	}
 	// And a caller with neither reads nothing.
 	if res := s.do(t, http.MethodGet, path, "", "", nil); res.code != http.StatusForbidden {

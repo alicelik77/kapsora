@@ -69,6 +69,9 @@ func (h *Handler) CreatePractitioner(w http.ResponseWriter, r *http.Request) {
 	if body.BranchCode != nil {
 		in.BranchCode = *body.BranchCode
 	}
+	if body.DiplomaNumber != nil {
+		in.DiplomaNumber = *body.DiplomaNumber
+	}
 	if body.PersonId != nil {
 		in.PersonID = body.PersonId.String()
 	}
@@ -149,6 +152,12 @@ func (h *Handler) PatchPractitioner(w http.ResponseWriter, r *http.Request) {
 				patch.ClearBranchCode = true
 			} else {
 				patch.BranchCode = decodeString(value, key, &fields)
+			}
+		case "diplomaNumber":
+			if isJSONNull(value) {
+				patch.ClearDiplomaNumber = true
+			} else {
+				patch.DiplomaNumber = decodeString(value, key, &fields)
 			}
 		case "personId":
 			if isJSONNull(value) {
@@ -260,7 +269,7 @@ func (h *Handler) SearchPractitionerByRegistration(w http.ResponseWriter, r *htt
 func practitionerView(p application.PractitionerView) kapsorav1.Practitioner {
 	out := kapsorav1.Practitioner{
 		Id: p.ID, ProviderId: p.ProviderID, PersonId: optionalUUID(p.PersonID),
-		FullName: p.FullName, Title: p.Title, BranchCode: p.BranchCode,
+		FullName: p.FullName, Title: p.Title, BranchCode: p.BranchCode, DiplomaNumber: p.DiplomaNumber,
 		RegistrationAuthority: kapsorav1.RegistrationAuthority(p.RegistrationAuthority),
 		// The masked value is the only representation of the number that leaves the server.
 		MaskedRegistrationNumber: p.MaskedRegistration,

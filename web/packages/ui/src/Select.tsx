@@ -27,7 +27,8 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
       ref={ref}
       aria-invalid={invalid || rest['aria-invalid'] || undefined}
       className={cn(
-        'h-10 w-full rounded-md border border-line-strong bg-surface-raised px-3 text-sm text-fg',
+        'h-10 w-full rounded-lg border border-line-strong bg-surface-raised px-3.5 text-sm text-fg shadow-[0_1px_1px_rgb(16_36_62_/_0.025)]',
+        'transition-[border-color,box-shadow] duration-150 focus-visible:border-primary',
         'disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-danger',
         className,
       )}

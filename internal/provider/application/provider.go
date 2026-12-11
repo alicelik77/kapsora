@@ -160,7 +160,8 @@ func (s *Service) UpdateProvider(ctx context.Context, rc identity.RequestContext
 		next := ProviderUpdateRow{
 			ProviderType: current.ProviderType, NetworkTier: current.NetworkTier,
 			ContractedFrom: current.ContractedFrom, ContractedTo: current.ContractedTo,
-			Notes: current.Notes,
+			Notes:                            current.Notes,
+			RequirePractitionerDiplomaNumber: current.RequirePractitionerDiplomaNumber,
 		}
 		var fields []string
 		if p.ProviderType != nil && *p.ProviderType != current.ProviderType {
@@ -218,6 +219,11 @@ func (s *Service) UpdateProvider(ctx context.Context, rc identity.RequestContext
 				fields = append(fields, "notes")
 			}
 			next.Notes = value
+		}
+		// The period is re-checked after the merge, so moving only one end can still be
+		if p.RequirePractitionerDiplomaNumber != nil && *p.RequirePractitionerDiplomaNumber != current.RequirePractitionerDiplomaNumber {
+			next.RequirePractitionerDiplomaNumber = *p.RequirePractitionerDiplomaNumber
+			fields = append(fields, "requirePractitionerDiplomaNumber")
 		}
 		// The period is re-checked after the merge, so moving only one end can still be
 		// refused when the result would be inverted.

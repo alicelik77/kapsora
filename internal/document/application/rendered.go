@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/celikbros/kapsora/internal/document/domain"
+	"github.com/celikbros/kapsora/internal/platform/objectstore"
 )
 
 // RenderEngine is what the scan history says produced the verdict on a file this platform wrote
@@ -25,12 +26,43 @@ type RenderedFile struct {
 	Body           []byte
 	// OwnerOrganizationID is the provider the file belongs to, when it belongs to one.
 	OwnerOrganizationID *uuid.UUID
+	// OwnerPersonID binds platform-rendered member receipts to their member.
+	OwnerPersonID *uuid.UUID
 	// Detail is the audit detail of the write. Keys must be snake_case, and the caller owns
 	// them because what is worth recording about a rendered file is what produced it.
 	Detail map[string]any
 	// Action is the audit action code of the write, so a rendered export and a rendered
 	// statement are two different rows in the log rather than one.
 	Action string
+}
+
+// RenderedExportSource is a process-local capability returned by the specific
+// store operation. Its fields are private so a general caller cannot pair a
+// different rendered document with an export when creating the link.
+type RenderedExportSource struct {
+	tenantID   uuid.UUID
+	exportID   uuid.UUID
+	documentID uuid.UUID
+	kind       string
+}
+
+func (source RenderedExportSource) DocumentID() uuid.UUID { return source.documentID }
+
+// StoreRenderedExport binds the report worker's source export to its newly
+// rendered document before the separate link transaction.
+func (s *Service) StoreRenderedExport(ctx context.Context, tenantID, exportID uuid.UUID,
+	kind string, in RenderedFile,
+) (RenderedExportSource, error) {
+	if tenantID == uuid.Nil || exportID == uuid.Nil || kind == "" {
+		return RenderedExportSource{}, ErrObjectNotFound
+	}
+	doc, err := s.StoreRendered(ctx, tenantID, in)
+	if err != nil {
+		return RenderedExportSource{}, err
+	}
+	return RenderedExportSource{
+		tenantID: tenantID, exportID: exportID, documentID: doc.Object.ID, kind: kind,
+	}, nil
 }
 
 // ErrEmptyRender refuses to store a file with no bytes. A zero-byte document is a mistake every
@@ -69,6 +101,12 @@ func (s *Service) StoreRendered(ctx context.Context, tenantID uuid.UUID, in Rend
 		return Document{}, err
 	}
 	key := objectKeyFor(tenantID, objectID, s.now())
+	if s.storage.Local {
+		key, err = objectstore.NewRandomID()
+		if err != nil {
+			return Document{}, err
+		}
+	}
 	// The bytes go in before the row says they are there. A key written and never recorded is an
 	// orphan the retention sweep will never find; a row that claims a key with no bytes behind it
 	// is a download that answers 500. The first is a wasted object, the second is a broken
@@ -83,6 +121,7 @@ func (s *Service) StoreRendered(ctx context.Context, tenantID uuid.UUID, in Rend
 			ID: objectID, ObjectKey: key, Classification: in.Classification,
 			OriginalFilename: domain.NormalizeFilename(in.Filename),
 			ContentType:      in.ContentType, OwnerOrganizationID: in.OwnerOrganizationID,
+			OwnerPersonID: in.OwnerPersonID, CreatedAt: timePtr(s.now().UTC()),
 		})
 		if err != nil {
 			return err

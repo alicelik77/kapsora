@@ -80,6 +80,47 @@ func (q *Queries) CreateEligibilityEvaluation(ctx context.Context, arg CreateEli
 	return i, err
 }
 
+const eligibilityEvaluationReadableThroughRequest = `-- name: EligibilityEvaluationReadableThroughRequest :one
+SELECT EXISTS (
+    SELECT 1
+      FROM service.service_request r
+     WHERE r.tenant_id = $1
+       AND r.eligibility_evaluation_id = $2
+       AND ($3::boolean
+            OR r.provider_tenant_organization_id = ANY($4::uuid[])
+            OR r.person_id = $5::uuid)
+       AND ($6::uuid IS NULL
+            OR r.person_id = $6::uuid)
+) AS readable
+`
+
+type EligibilityEvaluationReadableThroughRequestParams struct {
+	TenantID        uuid.UUID
+	EvaluationID    uuid.NullUUID
+	AllowTenant     bool
+	ScopeIds        []uuid.UUID
+	AllowedPersonID uuid.NullUUID
+	MemberPersonID  uuid.NullUUID
+}
+
+// Whether a service request the caller may read carries this evaluation. It is the read
+// a reviewer without eligibility.check is given: the evaluation is part of the request
+// it reviews, so the request's own read scope (tenant, provider organization, person and
+// the member's own person) decides, exactly as GetServiceRequest applies it.
+func (q *Queries) EligibilityEvaluationReadableThroughRequest(ctx context.Context, arg EligibilityEvaluationReadableThroughRequestParams) (bool, error) {
+	row := q.db.QueryRow(ctx, eligibilityEvaluationReadableThroughRequest,
+		arg.TenantID,
+		arg.EvaluationID,
+		arg.AllowTenant,
+		arg.ScopeIds,
+		arg.AllowedPersonID,
+		arg.MemberPersonID,
+	)
+	var readable bool
+	err := row.Scan(&readable)
+	return readable, err
+}
+
 const findEligibilityEvaluationByKey = `-- name: FindEligibilityEvaluationByKey :one
 SELECT id, person_id, program_id, enrollment_id, plan_version_id,
        provider_tenant_organization_id, service_date, outcome, request_hash,

@@ -108,6 +108,86 @@ async function openBatch(s: Session, providerOrganizationId: string, domainCode 
   ).data;
 }
 
+describe('batch payer creation references', () => {
+  it('serves provider-linked payer names under batch.create without directory permission', async () => {
+    const account = api.world.accounts.find((row) => row.username === 'billing.a')!;
+    account.memberships[0]!.permissions = ['batch.create'];
+    const billing = await signIn('billing.a');
+    const providerId = account.memberships[0]!.scopes!.find(
+      (scope) => scope.type === 'ORGANIZATION',
+    )!.id!;
+    const ops = createOperations(billing.c);
+    const options = await ops.billing.listBatchPayerOptions(billing.tenantId, providerId);
+    const payerId = api.world.contracts[0]!.payerOrganizationId;
+    expect(options.items.find((row) => row.id === payerId)?.displayName).toBeTruthy();
+    expect(
+      options.items.every((row) => Object.keys(row).sort().join(',') === 'displayName,id'),
+    ).toBe(true);
+    expect(
+      (
+        await refusal(
+          billing.c.GET('/api/v1/organizations', { params: { header: tenant(billing) } }),
+        )
+      ).status,
+    ).toBe(403);
+  });
+
+  it('rejects a different provider and unknown payer while accepting an unlisted same-tenant relationship', async () => {
+    const billing = await signIn('billing.a');
+    const providerId = api.world.accounts
+      .find((row) => row.username === 'billing.a')!
+      .memberships[0]!.scopes!.find((scope) => scope.type === 'ORGANIZATION')!.id!;
+    const otherProvider = api.world.relationships.find(
+      (row) =>
+        row.tenantId === billing.tenantId &&
+        row.id !== providerId &&
+        row.relationshipRole === 'PROVIDER',
+    )!;
+    const denied = await refusal(
+      billing.c.GET('/api/v1/batches/payer-options', {
+        params: { header: tenant(billing), query: { providerOrganizationId: otherProvider.id } },
+      }),
+    );
+    expect(denied.status).toBe(403);
+    const unlisted = api.world.relationships.find(
+      (row) =>
+        row.tenantId === billing.tenantId &&
+        row.id !== providerId &&
+        row.relationshipRole !== 'PAYER' &&
+        row.id !== api.world.contracts[0]!.payerOrganizationId,
+    )!;
+    const created = await unwrap(
+      billing.c.POST('/api/v1/batches', {
+        params: { header: command(billing) },
+        body: {
+          providerOrganizationId: providerId,
+          payerOrganizationId: unlisted.id,
+          domainCode: 'EDUCATION',
+          currencyCode: 'EUR',
+          periodFrom: '2026-03-01',
+          periodTo: '2026-03-31',
+        },
+      }),
+    );
+    expect(created.data.payerOrganizationId).toBe(unlisted.id);
+    expect(created.data.payerName).toBeTruthy();
+    const unknown = await refusal(
+      billing.c.POST('/api/v1/batches', {
+        params: { header: command(billing) },
+        body: {
+          providerOrganizationId: providerId,
+          payerOrganizationId: randomId(),
+          domainCode: 'EDUCATION',
+          currencyCode: 'EUR',
+          periodFrom: '2026-03-01',
+          periodTo: '2026-03-31',
+        },
+      }),
+    );
+    expect(unknown.status).toBe(422);
+  });
+});
+
 describe('the world WP-I7-03 seeds', () => {
   it('carries a draft, a submitted, an under-review with mixed decisions and a decided icmal', async () => {
     const finance = await signIn('financial.reviewer');

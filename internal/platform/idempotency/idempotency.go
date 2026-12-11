@@ -13,7 +13,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"path"
 	"strconv"
 	"strings"
@@ -54,6 +57,152 @@ type Options struct {
 	MaxRequestBytes int64         // largest request body hashed; default 1 MiB
 	StaleInProgress time.Duration // abandoned IN_PROGRESS records are replaced after this; default 5m
 	Logger          *slog.Logger
+	// HashHeaders are included in this command's request identity. Other commands
+	// retain their existing body/path hash when this is empty.
+	HashHeaders []string
+	// BeforeStoredResult is a command-specific gate after claim's possible lock wait.
+	// It may write a fresher durable receipt or current authorization denial. Return
+	// true only when the response has been written. Ordinary commands leave it nil.
+	BeforeStoredResult func(http.ResponseWriter, *http.Request) bool
+	// BeforeStoredResponse is an opt-in gate for commands whose cached body can
+	// contain clinical fields. It runs only for an exact replay, after any legacy
+	// BeforeStoredResult check, and never changes the stored bytes.
+	BeforeStoredResponse func(http.ResponseWriter, *http.Request, StoredResult) bool
+}
+
+// ClinicalAuthority is internal, server-derived context for a protected
+// command response. It lives only in the idempotency envelope, never the API.
+type ClinicalAuthority struct {
+	Version                int        `json:"version"`
+	Kind                   string     `json:"kind"`
+	ResourceID             uuid.UUID  `json:"resourceId"`
+	PersonID               uuid.UUID  `json:"personId,omitempty"`
+	ProviderOrganizationID *uuid.UUID `json:"providerOrganizationId,omitempty"`
+	Projection             string     `json:"projection"`
+	Sensitive              bool       `json:"sensitive,omitempty"`
+}
+
+// ClaimAuthority is server-derived provenance for the original claim command.
+// In particular, review stage is the pre-command stage, not the response stage.
+type ClaimAuthority struct {
+	Version                int       `json:"version"`
+	Command                string    `json:"command"`
+	ClaimID                uuid.UUID `json:"claimId"`
+	PersonID               uuid.UUID `json:"personId"`
+	ProviderOrganizationID uuid.UUID `json:"providerOrganizationId"`
+	OriginalStatus         string    `json:"originalStatus,omitempty"`
+	ReviewStage            string    `json:"reviewStage,omitempty"`
+	Permission             string    `json:"permission,omitempty"`
+	SourceCaseID           uuid.UUID `json:"sourceCaseId,omitempty"`
+	AdjustmentID           uuid.UUID `json:"adjustmentId,omitempty"`
+}
+
+// RequestAuthorizationAuthority is private provenance captured at the successful
+// command response. ProviderKnown distinguishes an intentionally nil provider.
+type RequestAuthorizationAuthority struct {
+	Version                int        `json:"version"`
+	Command                string     `json:"command"`
+	Kind                   string     `json:"kind"`
+	ResourceID             uuid.UUID  `json:"resourceId"`
+	SourceRequestID        uuid.UUID  `json:"sourceRequestId"`
+	PersonID               uuid.UUID  `json:"personId"`
+	ProviderKnown          bool       `json:"providerKnown"`
+	ProviderOrganizationID *uuid.UUID `json:"providerOrganizationId"`
+	AuthorizationID        uuid.UUID  `json:"authorizationId,omitempty"`
+	FulfilmentID           uuid.UUID  `json:"fulfilmentId,omitempty"`
+	VoucherID              uuid.UUID  `json:"voucherId,omitempty"`
+}
+
+// DocumentAuthority is server-recorded proof for the three ordinary document
+// command receipts. Link fields survive deletion of the link itself.
+type DocumentAuthority struct {
+	Version             int        `json:"version"`
+	Command             string     `json:"command"`
+	DocumentID          uuid.UUID  `json:"documentId"`
+	OwnerKnown          bool       `json:"ownerKnown"`
+	OwnerOrganizationID *uuid.UUID `json:"ownerOrganizationId"`
+	OwnerPersonKnown    bool       `json:"ownerPersonKnown,omitempty"`
+	OwnerPersonID       *uuid.UUID `json:"ownerPersonId,omitempty"`
+	Branch              string     `json:"branch,omitempty"`
+	LinkID              uuid.UUID  `json:"linkId,omitempty"`
+	AggregateType       string     `json:"aggregateType,omitempty"`
+	AggregateID         uuid.UUID  `json:"aggregateId,omitempty"`
+	DocumentTypeCode    string     `json:"documentTypeCode,omitempty"`
+	RequiredPermission  string     `json:"requiredPermission,omitempty"`
+}
+
+// StoredResult is the immutable view offered to a response-aware replay gate.
+type StoredResult struct {
+	Status int
+	Body   []byte
+	// ResourceType and ResourceID come from the idempotency row's separate
+	// Location-derived columns, rather than the stored response envelope.
+	ResourceType         string
+	ResourceID           uuid.UUID
+	Clinical             *ClinicalAuthority
+	Claim                *ClaimAuthority
+	RequestAuthorization *RequestAuthorizationAuthority
+	Document             *DocumentAuthority
+}
+
+type authorityKey struct{}
+type authoritySlot struct {
+	clinical             *ClinicalAuthority
+	claim                *ClaimAuthority
+	requestAuthorization *RequestAuthorizationAuthority
+	document             *DocumentAuthority
+}
+
+// RecordDocumentAuthority is inert outside an opted-in document receipt.
+func RecordDocumentAuthority(ctx context.Context, value DocumentAuthority) {
+	if slot, ok := ctx.Value(authorityKey{}).(*authoritySlot); ok {
+		value.Version = 1
+		if value.OwnerPersonKnown {
+			value.Version = 2
+		}
+		if value.OwnerOrganizationID != nil {
+			owner := *value.OwnerOrganizationID
+			value.OwnerOrganizationID = &owner
+		}
+		if value.OwnerPersonID != nil {
+			person := *value.OwnerPersonID
+			value.OwnerPersonID = &person
+		}
+		slot.document = &value
+	}
+}
+
+// RecordRequestAuthorizationAuthority is inert outside opted-in idempotency commands.
+func RecordRequestAuthorizationAuthority(ctx context.Context, value RequestAuthorizationAuthority) {
+	if slot, ok := ctx.Value(authorityKey{}).(*authoritySlot); ok {
+		value.Version = 1
+		if value.ProviderOrganizationID != nil {
+			provider := *value.ProviderOrganizationID
+			value.ProviderOrganizationID = &provider
+		}
+		slot.requestAuthorization = &value
+	}
+}
+
+// RecordClinicalAuthority records trusted resource identity before projection
+// clears sensitivity. It is inert outside an opted-in idempotency command.
+func RecordClinicalAuthority(ctx context.Context, value ClinicalAuthority) {
+	if slot, ok := ctx.Value(authorityKey{}).(*authoritySlot); ok {
+		value.Version = 1
+		if value.ProviderOrganizationID != nil {
+			provider := *value.ProviderOrganizationID
+			value.ProviderOrganizationID = &provider
+		}
+		slot.clinical = &value
+	}
+}
+
+// RecordClaimAuthority is inert outside an opted-in idempotency command.
+func RecordClaimAuthority(ctx context.Context, value ClaimAuthority) {
+	if slot, ok := ctx.Value(authorityKey{}).(*authoritySlot); ok {
+		value.Version = 1
+		slot.claim = &value
+	}
 }
 
 func (o Options) withDefaults() Options {
@@ -78,13 +227,19 @@ func (o Options) withDefaults() Options {
 // storedResponse is the envelope kept in response_body. The body is kept as raw bytes
 // (base64 in JSON) so a replay is byte-identical, whatever the content type.
 type storedResponse struct {
-	Status      int               `json:"status"`
-	Headers     map[string]string `json:"headers,omitempty"`
-	Body        []byte            `json:"body,omitempty"`
-	BodyOmitted bool              `json:"bodyOmitted,omitempty"`
+	Status               int                            `json:"status"`
+	Headers              map[string]string              `json:"headers,omitempty"`
+	Body                 []byte                         `json:"body,omitempty"`
+	BodyOmitted          bool                           `json:"bodyOmitted,omitempty"`
+	Clinical             *ClinicalAuthority             `json:"clinical,omitempty"`
+	Claim                *ClaimAuthority                `json:"claim,omitempty"`
+	RequestAuthorization *RequestAuthorizationAuthority `json:"requestAuthorization,omitempty"`
+	Document             *DocumentAuthority             `json:"document,omitempty"`
+	resourceType         string
+	resourceID           uuid.UUID
 }
 
-var replayedHeaders = []string{"Content-Type", "ETag", "Location", "Content-Language"}
+var replayedHeaders = []string{"Content-Type", "ETag", "Location", "Content-Language", "Cache-Control"}
 
 // Middleware wraps a command handler. Panics in the handler release the record and
 // propagate to the outer recoverer.
@@ -125,7 +280,13 @@ func Middleware(pool *pgxpool.Pool, opts Options) func(http.Handler) http.Handle
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
-			hash := requestHash(r, scope, body)
+			// A stored-result resource gate may consume Body before the response
+			// gate needs to bind saved bytes to the original request. Expose the
+			// already bounded copy through the standard replay accessor.
+			r.GetBody = func() (io.ReadCloser, error) {
+				return io.NopCloser(bytes.NewReader(body)), nil
+			}
+			hash := requestHashWithHeaders(r, scope, body, opts.HashHeaders)
 
 			ctx := r.Context()
 			tc := db.TenantContext{TenantID: scope.TenantID, ActorID: scope.ActorID}
@@ -145,6 +306,48 @@ func Middleware(pool *pgxpool.Pool, opts Options) func(http.Handler) http.Handle
 				opts.Logger.Error("idempotency claim failed", "command", opts.CommandCode, "error", err)
 				writeProblem(w, r, http.StatusInternalServerError, "INTERNAL_ERROR", "Beklenmeyen hata")
 				return
+			}
+			if outcome != outcomeExecute && opts.BeforeStoredResult != nil && opts.BeforeStoredResult(w, r) {
+				return
+			}
+			if outcome == outcomeReplay && opts.BeforeStoredResponse != nil {
+				view := StoredResult{Status: replay.Status, Body: append([]byte(nil), replay.Body...),
+					ResourceType: replay.resourceType, ResourceID: replay.resourceID}
+				if replay.Clinical != nil {
+					copy := *replay.Clinical
+					if copy.ProviderOrganizationID != nil {
+						provider := *copy.ProviderOrganizationID
+						copy.ProviderOrganizationID = &provider
+					}
+					view.Clinical = &copy
+				}
+				if replay.Claim != nil {
+					copy := *replay.Claim
+					view.Claim = &copy
+				}
+				if replay.RequestAuthorization != nil {
+					copy := *replay.RequestAuthorization
+					if copy.ProviderOrganizationID != nil {
+						provider := *copy.ProviderOrganizationID
+						copy.ProviderOrganizationID = &provider
+					}
+					view.RequestAuthorization = &copy
+				}
+				if replay.Document != nil {
+					copy := *replay.Document
+					if copy.OwnerOrganizationID != nil {
+						owner := *copy.OwnerOrganizationID
+						copy.OwnerOrganizationID = &owner
+					}
+					if copy.OwnerPersonID != nil {
+						person := *copy.OwnerPersonID
+						copy.OwnerPersonID = &person
+					}
+					view.Document = &copy
+				}
+				if opts.BeforeStoredResponse(w, r, view) {
+					return
+				}
 			}
 			switch outcome {
 			case outcomeReused:
@@ -168,12 +371,31 @@ func Middleware(pool *pgxpool.Pool, opts Options) func(http.Handler) http.Handle
 					releaseRecord(pool, tc, recordID, opts.Logger)
 				}
 			}()
+			var slot *authoritySlot
+			if opts.BeforeStoredResponse != nil {
+				slot = &authoritySlot{}
+				r = r.WithContext(context.WithValue(r.Context(), authorityKey{}, slot))
+			}
 			next.ServeHTTP(rec, r)
 			if !rec.wroteHeader {
 				rec.WriteHeader(http.StatusOK)
 			}
 			completed = true
-			complete(pool, tc, recordID, rec, opts)
+			var authority *ClinicalAuthority
+			var claimAuthority *ClaimAuthority
+			if slot != nil {
+				authority = slot.clinical
+				claimAuthority = slot.claim
+			}
+			var requestAuthorization *RequestAuthorizationAuthority
+			if slot != nil {
+				requestAuthorization = slot.requestAuthorization
+			}
+			var document *DocumentAuthority
+			if slot != nil {
+				document = slot.document
+			}
+			complete(pool, tc, recordID, rec, opts, authority, claimAuthority, requestAuthorization, document)
 		})
 	}
 }
@@ -231,11 +453,17 @@ func claim(ctx context.Context, tx pgx.Tx, scope Scope, opts Options, key string
 		if err := json.Unmarshal(existing.ResponseBody, &stored); err != nil {
 			return uuid.Nil, nil, "", fmt.Errorf("decode stored response: %w", err)
 		}
+		if existing.ResourceType != nil {
+			stored.resourceType = *existing.ResourceType
+		}
+		if existing.ResourceID.Valid {
+			stored.resourceID = existing.ResourceID.UUID
+		}
 		return uuid.Nil, &stored, outcomeReplay, nil
 	}
 }
 
-func complete(pool *pgxpool.Pool, tc db.TenantContext, recordID uuid.UUID, rec *recorder, opts Options) {
+func complete(pool *pgxpool.Pool, tc db.TenantContext, recordID uuid.UUID, rec *recorder, opts Options, authority *ClinicalAuthority, claimAuthority *ClaimAuthority, requestAuthorization *RequestAuthorizationAuthority, document *DocumentAuthority) {
 	ctx := context.Background()
 	if rec.status >= 500 {
 		// Server-side failure: do not pin it; the client may retry the same key.
@@ -243,6 +471,12 @@ func complete(pool *pgxpool.Pool, tc db.TenantContext, recordID uuid.UUID, rec *
 		return
 	}
 	stored := storedResponse{Status: rec.status, Headers: map[string]string{}}
+	if rec.status >= 200 && rec.status < 300 {
+		stored.Clinical = authority
+		stored.Claim = claimAuthority
+		stored.RequestAuthorization = requestAuthorization
+		stored.Document = document
+	}
 	for _, h := range replayedHeaders {
 		if v := rec.Header().Get(h); v != "" {
 			stored.Headers[h] = v
@@ -315,6 +549,10 @@ func PurgeExpired(ctx context.Context, pool *pgxpool.Pool, tenantID uuid.UUID, b
 }
 
 func requestHash(r *http.Request, scope Scope, body []byte) []byte {
+	return requestHashWithHeaders(r, scope, body, nil)
+}
+
+func requestHashWithHeaders(r *http.Request, scope Scope, body []byte, headers []string) []byte {
 	h := sha256.New()
 	h.Write([]byte(r.Method))
 	h.Write([]byte{0})
@@ -322,8 +560,57 @@ func requestHash(r *http.Request, scope Scope, body []byte) []byte {
 	h.Write([]byte{0})
 	h.Write([]byte(scope.TenantID.String()))
 	h.Write([]byte{0})
-	h.Write(canonicalBody(body))
+	h.Write(canonicalRequestBody(r, body))
+	for _, name := range headers {
+		h.Write([]byte{0})
+		h.Write([]byte(http.CanonicalHeaderKey(name)))
+		h.Write([]byte{0})
+		h.Write([]byte(strings.TrimSpace(r.Header.Get(name))))
+	}
 	return h.Sum(nil)
+}
+
+// Fingerprint exposes the exact middleware request identity to command handlers
+// that persist a receipt in their business transaction. The caller must validate
+// the complete bounded request before using it for an early durable replay.
+func Fingerprint(r *http.Request, scope Scope, body []byte, headers []string) []byte {
+	return requestHashWithHeaders(r, scope, body, headers)
+}
+
+// canonicalRequestBody ignores the transport boundary of multipart uploads while
+// preserving part order, headers, duplicate fields and every byte of file content.
+// The caller already bounded the body. Invalid forms retain their original bytes.
+func canonicalRequestBody(r *http.Request, body []byte) []byte {
+	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "multipart/form-data" {
+		return canonicalBody(body)
+	}
+	type partValue struct {
+		Headers textproto.MIMEHeader
+		Body    []byte
+	}
+	var parts []partValue
+	reader := multipart.NewReader(bytes.NewReader(body), params["boundary"])
+	for {
+		part, err := reader.NextRawPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return body
+		}
+		content, err := io.ReadAll(part)
+		if err != nil {
+			return body
+		}
+		parts = append(parts, partValue{Headers: part.Header, Body: content})
+	}
+	encoded, err := json.Marshal(parts)
+	if err != nil {
+		return body
+	}
+	// Separate multipart representations from JSON bodies in the same key scope.
+	return append([]byte("multipart/form-data\x00"), encoded...)
 }
 
 // canonicalBody re-encodes JSON with sorted object keys so key order never changes the hash.

@@ -287,7 +287,7 @@ describe('code systems', () => {
     const { user } = await mount(`/catalog/code-systems/${sutSystem().id}`);
     const asOf = await screen.findByLabelText(/^Şu tarihte geçerli/);
     expect(
-      screen.getByText(/Geçmiş bir claim, o gün geçerli olan kodlara göre çözümlenir/),
+      screen.getByText(/Geçmiş bir hasar, o gün geçerli olan kodlara göre çözümlenir/),
     ).toBeInTheDocument();
 
     await user.clear(asOf);

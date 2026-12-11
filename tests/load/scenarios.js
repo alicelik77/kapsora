@@ -11,6 +11,11 @@ import {
   sameSnapshot,
   balanceSnapshot,
   csvForRows,
+  validateSmokeTarget,
+  importRowsReconciled,
+  validateApplyRehearsal,
+  validateLoginSetupFeasibility,
+  LOGIN_DELAY_SECONDS,
 } from './model.mjs';
 import {
   request,
@@ -31,9 +36,14 @@ import {
 
 const mode = __ENV.KAPSORA_LOAD_MODE ?? 'smoke';
 const fixture = validateFixture(JSON.parse(open(__ENV.KAPSORA_LOAD_FIXTURE)), mode);
+const applyRehearsal = __ENV.KAPSORA_LOAD_IMPORT_APPLY_REHEARSAL === '1';
 if (!__ENV.KAPSORA_LOAD_PASSWORD || !__ENV.KAPSORA_LOAD_RUN_ID)
   throw new Error('Use the load runner with a password in the environment.');
 const workloads = selectedWorkloads(__ENV.KAPSORA_LOAD_WORKLOADS, mode);
+if (applyRehearsal)
+  validateApplyRehearsal(fixture, mode, workloads, __ENV.KAPSORA_LOAD_TARGET_NAME);
+if (mode === 'smoke') validateSmokeTarget(fixture, workloads);
+if (mode === 'load') validateLoginSetupFeasibility(fixture, workloads);
 export const options = optionsFor(mode, fixture.profile, workloads);
 if (mode === 'load') options.thresholds.successful_holds = ['rate>0.95'];
 
@@ -75,13 +85,26 @@ function snapshot(session, item) {
 }
 
 export function setup() {
-  const ready = http.get(fixture.baseUrl + '/health/ready', {
-    tags: { name: 'health.ready' },
-    responseType: 'none',
+  // The disposable demo has no ClamAV service. Its API initialization can be
+  // checked independently; this is not a production readiness assertion.
+  const disposable = fixture.environment.kind === 'disposable';
+  const ready = http.get(fixture.baseUrl + (disposable ? '/api/v1/demo' : '/health/ready'), {
+    tags: { name: disposable ? 'demo.initialized' : 'health.ready' },
+    responseType: 'text',
     redirects: 0,
     timeout: '5s',
   });
-  assert(ready.status === 200, 'API dependencies are ready');
+  assert(
+    ready.status === 200,
+    disposable ? 'Disposable demo API is initialized' : 'API dependencies are ready',
+  );
+  if (disposable) {
+    const state = ready.json();
+    assert(
+      state.enabled === true && state.loginMode === 'password',
+      'Disposable demo password mode is active',
+    );
+  }
   cleanupFailures.add(0);
   reconciliationFailures.add(0);
   measuredRequests.add(0);
@@ -95,7 +118,7 @@ export function setup() {
       );
       authenticatedContexts.add(1);
       // Authentication is control traffic, never benchmarked or exempted from server limits.
-      sleep(1);
+      sleep(LOGIN_DELAY_SECONDS);
     }
     const requiredPermissions = {
       read: ['organization.read'],
@@ -295,38 +318,89 @@ export function importFlow(data) {
       batch = json(response);
     }
     assert(['READY', 'REVIEW'].includes(batch.status), 'Import validation finishes');
-    assert(
-      batch.rowCount === item.rows && batch.counters.invalid === 0,
-      'Synthetic import rows are valid and accounted for',
-    );
-  } finally {
-    try {
-      // Refresh the ETag because asynchronous validation may have advanced the version.
+    const reconciled = importRowsReconciled(batch, item.rows);
+    if (!check(reconciled, { 'Synthetic import rows are valid and accounted for': Boolean })) {
+      // Numeric counters are safe diagnostic evidence; no row, person or file data.
+      const count = (value) => (Number.isSafeInteger(value) ? value : 'invalid');
+      throw new Error(
+        `Import counters: expected=${count(item.rows)} rowCount=${count(batch.rowCount)} valid=${count(batch.counters?.valid)} invalid=${count(batch.counters?.invalid)} conflict=${count(batch.counters?.conflict)}`,
+      );
+    }
+    if (applyRehearsal) {
+      // This intentionally leaves a small synthetic import in the disposable target.
+      // No individual row or person identifier enters the aggregate report.
       response = request(
         fixture.baseUrl,
         session,
         'GET',
         `/api/v1/imports/members/${batch.id}`,
         undefined,
-        settings('import', 'import.get-for-cancel'),
+        settings('import', 'import.get-for-apply'),
       );
-      const cancelled = json(
+      batch = json(
         request(
           fixture.baseUrl,
           session,
           'POST',
-          `/api/v1/imports/members/${batch.id}/cancel`,
-          { reasonCode: 'LOAD_TEST_COMPLETE' },
-          settings('import', 'import.cancel', {
+          `/api/v1/imports/members/${batch.id}/apply`,
+          undefined,
+          settings('import', 'import.apply', {
             headers: { 'If-Match': header(response, 'ETag') },
+            accepted: [202],
           }),
         ),
       );
-      assert(cancelled.status === 'CANCELLED', 'Import staging is cancelled without applying');
-    } catch {
-      cleanupFailures.add(1);
-      exec.test.abort('Cleanup failed; load generation stopped.');
+      const applyStop = Date.now() + 30000;
+      while (batch.status === 'APPLYING' && Date.now() < applyStop) {
+        sleep(0.25);
+        batch = json(
+          request(
+            fixture.baseUrl,
+            session,
+            'GET',
+            `/api/v1/imports/members/${batch.id}`,
+            undefined,
+            settings('import', 'import.apply-poll'),
+          ),
+        );
+      }
+      assert(batch.status === 'APPLIED', 'Small synthetic import apply finishes');
+      assert(
+        batch.counters?.created === item.rows &&
+          batch.counters?.updated === 0 &&
+          batch.counters?.skipped === 0,
+        'Small synthetic import apply reconciles exact created rows',
+      );
     }
+  } finally {
+    if (!applyRehearsal)
+      try {
+        // Refresh the ETag because asynchronous validation may have advanced the version.
+        response = request(
+          fixture.baseUrl,
+          session,
+          'GET',
+          `/api/v1/imports/members/${batch.id}`,
+          undefined,
+          settings('import', 'import.get-for-cancel'),
+        );
+        const cancelled = json(
+          request(
+            fixture.baseUrl,
+            session,
+            'POST',
+            `/api/v1/imports/members/${batch.id}/cancel`,
+            { reasonCode: 'LOAD_TEST_COMPLETE' },
+            settings('import', 'import.cancel', {
+              headers: { 'If-Match': header(response, 'ETag') },
+            }),
+          ),
+        );
+        assert(cancelled.status === 'CANCELLED', 'Import staging is cancelled without applying');
+      } catch {
+        cleanupFailures.add(1);
+        exec.test.abort('Cleanup failed; load generation stopped.');
+      }
   }
   completed.add(1, { workload: 'import' });
 }
@@ -363,6 +437,7 @@ export function handleSummary(data) {
     coveredWorkloads: workloads,
     omittedWorkloads: WORKLOADS.filter((name) => !workloads.includes(name)),
     environment: fixture.environment.name,
+    serverReadinessVerified: fixture.environment.kind !== 'disposable',
     revision: __ENV.KAPSORA_LOAD_REVISION,
     workloadSha256: __ENV.KAPSORA_LOAD_WORKLOAD_SHA256,
     workingTreeDirty: __ENV.KAPSORA_LOAD_TREE_DIRTY === 'true',
@@ -379,7 +454,10 @@ export function handleSummary(data) {
     measuredApiRps:
       mode === 'load' ? (data.metrics.measured_api_requests?.values?.count ?? 0) / 600 : null,
     metrics: data.metrics,
-    note: 'Import measures staging and validation, not apply. Notification/outbox SLOs and full dataset/session capacity need separate evidence.',
+    note: applyRehearsal
+      ? 'Bounded synthetic import apply was requested; use checks and process exit for completion. The applied rows remain in the disposable target. Notification/outbox SLOs and full capacity remain open.'
+      : 'Import measures staging and validation, not apply. Notification/outbox SLOs and full dataset/session capacity need separate evidence.',
+    importApplyRehearsalRequested: applyRehearsal,
   };
   return {
     [__ENV.KAPSORA_LOAD_OUTPUT]: JSON.stringify(report, null, 2) + '\n',

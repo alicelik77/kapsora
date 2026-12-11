@@ -19,17 +19,18 @@ import (
 // Explanation codes (WP-I2-04 section 2.1). They are stable, machine-readable and part
 // of the stored evaluation snapshot; the message beside them is for people.
 const (
-	CodePersonNotFound          = "PERSON_NOT_FOUND"
-	CodePersonInactive          = "PERSON_INACTIVE"
-	CodeMembershipNone          = "MEMBERSHIP_NONE"
-	CodeMembershipSuspended     = "MEMBERSHIP_SUSPENDED"
-	CodeEnrollmentNone          = "ENROLLMENT_NONE"
-	CodeEnrollmentSuspended     = "ENROLLMENT_SUSPENDED"
-	CodeEnrollmentMultiple      = "ENROLLMENT_MULTIPLE"
-	CodePlanVersionNone         = "PLAN_VERSION_NONE"
-	CodeBalanceInsufficient     = "BALANCE_INSUFFICIENT"
-	CodeBalanceOverdraftAllowed = "BALANCE_OVERDRAFT_ALLOWED"
-	CodeServiceMappingPending   = "SERVICE_MAPPING_PENDING"
+	CodePersonNotFound           = "PERSON_NOT_FOUND"
+	CodePersonInactive           = "PERSON_INACTIVE"
+	CodeMembershipNone           = "MEMBERSHIP_NONE"
+	CodeMembershipSuspended      = "MEMBERSHIP_SUSPENDED"
+	CodeEnrollmentNone           = "ENROLLMENT_NONE"
+	CodeEnrollmentSuspended      = "ENROLLMENT_SUSPENDED"
+	CodeEnrollmentMultiple       = "ENROLLMENT_MULTIPLE"
+	CodePlanVersionNone          = "PLAN_VERSION_NONE"
+	CodeBalanceInsufficient      = "BALANCE_INSUFFICIENT"
+	CodeBalanceOverdraftAllowed  = "BALANCE_OVERDRAFT_ALLOWED"
+	CodeServiceMappingPending    = "SERVICE_MAPPING_PENDING"
+	CodeHistoricalWindowExceeded = "HISTORICAL_WINDOW_EXCEEDED"
 )
 
 // Severities of the contract's explanation objects.
@@ -63,33 +64,35 @@ const (
 // severities fixes the severity of every code, so two evaluations of the same situation
 // never differ in wording or weight.
 var severities = map[string]string{
-	CodePersonNotFound:          SeverityError,
-	CodePersonInactive:          SeverityError,
-	CodeMembershipNone:          SeverityError,
-	CodeMembershipSuspended:     SeverityError,
-	CodeEnrollmentNone:          SeverityError,
-	CodeEnrollmentSuspended:     SeverityError,
-	CodeEnrollmentMultiple:      SeverityWarning,
-	CodePlanVersionNone:         SeverityError,
-	CodeBalanceInsufficient:     SeverityError,
-	CodeBalanceOverdraftAllowed: SeverityWarning,
-	CodeServiceMappingPending:   SeverityInfo,
+	CodePersonNotFound:           SeverityError,
+	CodePersonInactive:           SeverityError,
+	CodeMembershipNone:           SeverityError,
+	CodeMembershipSuspended:      SeverityError,
+	CodeEnrollmentNone:           SeverityError,
+	CodeEnrollmentSuspended:      SeverityError,
+	CodeEnrollmentMultiple:       SeverityWarning,
+	CodePlanVersionNone:          SeverityError,
+	CodeBalanceInsufficient:      SeverityError,
+	CodeBalanceOverdraftAllowed:  SeverityWarning,
+	CodeServiceMappingPending:    SeverityInfo,
+	CodeHistoricalWindowExceeded: SeverityError,
 }
 
 // messages are the user-facing texts (handbook section 3: Turkish for people, English
 // for code).
 var messages = map[string]string{
-	CodePersonNotFound:          "Hak sahibi bulunamadı",
-	CodePersonInactive:          "Hak sahibi kaydı aktif değil",
-	CodeMembershipNone:          "Hizmet tarihinde geçerli sponsor üyeliği yok",
-	CodeMembershipSuspended:     "Sponsor üyeliği askıya alınmış",
-	CodeEnrollmentNone:          "Hizmet tarihinde geçerli plan kaydı yok",
-	CodeEnrollmentSuspended:     "Plan kaydı askıya alınmış",
-	CodeEnrollmentMultiple:      "Hizmet tarihinde birden fazla geçerli plan kaydı var",
-	CodePlanVersionNone:         "Hizmet tarihinde yayınlanmış plan sürümü yok",
-	CodeBalanceInsufficient:     "Hak bakiyesi yetersiz",
-	CodeBalanceOverdraftAllowed: "Bakiye yetersiz, plan eksi bakiyeye izin veriyor",
-	CodeServiceMappingPending:   "Hizmet tanımı bir hak koduna eşlenemedi",
+	CodePersonNotFound:           "Hak sahibi bulunamadı",
+	CodePersonInactive:           "Hak sahibi kaydı aktif değil",
+	CodeMembershipNone:           "Hizmet tarihinde geçerli sponsor üyeliği yok",
+	CodeMembershipSuspended:      "Sponsor üyeliği askıya alınmış",
+	CodeEnrollmentNone:           "Hizmet tarihinde geçerli plan kaydı yok",
+	CodeEnrollmentSuspended:      "Plan kaydı askıya alınmış",
+	CodeEnrollmentMultiple:       "Hizmet tarihinde birden fazla geçerli plan kaydı var",
+	CodePlanVersionNone:          "Hizmet tarihinde yayınlanmış plan sürümü yok",
+	CodeBalanceInsufficient:      "Hak bakiyesi yetersiz",
+	CodeBalanceOverdraftAllowed:  "Bakiye yetersiz, plan eksi bakiyeye izin veriyor",
+	CodeServiceMappingPending:    "Hizmet tanımı bir hak koduna eşlenemedi",
+	CodeHistoricalWindowExceeded: "Geçmiş hizmet tarihi izin verilen sorgulama aralığının dışında",
 }
 
 // Explanation is one reason behind an outcome.
@@ -178,7 +181,8 @@ type Account struct {
 // AlreadyHeld is entitlement this line has *already* reserved on the account it draws from,
 // in the entitlement's own unit. It is added back before the balance is compared, so a
 // request that took its hold before it was raised is not refused for spending what it is
-// holding. It is the zero value everywhere except WP-I6-02's booking confirmation.
+// holding. It is the zero value everywhere except WP-I6-02's booking confirmation and the
+// pricing of a claim bound to an authorization (WP 2c).
 type Item struct {
 	Index               int
 	ServiceDefinitionID uuid.UUID
@@ -186,6 +190,11 @@ type Item struct {
 	Quantity            domain.Quantity
 	// AlreadyHeld is what this line has already reserved on the entitlement it draws from.
 	AlreadyHeld domain.Quantity
+	// HeldOn names the account AlreadyHeld is reserved on. When it is set, AlreadyHeld is
+	// added back only if the line resolves to that very account: a hold on another account
+	// is not money or sessions this line can spend. uuid.Nil adds it back whatever the account,
+	// which is what the booking confirmation has always done.
+	HeldOn uuid.UUID
 }
 
 // Mapping is one row of benefit.service_entitlement_mapping as the resolution reads it:
@@ -194,6 +203,8 @@ type Item struct {
 type Mapping struct {
 	EntitlementCode string
 	UnitFactor      domain.Quantity
+	DefinitionID    uuid.UUID
+	UnitType        string
 }
 
 // Input is everything Resolve reads. The caller loads it in one transaction.
@@ -222,6 +233,14 @@ type Input struct {
 
 // ItemResult is the verdict on one requested line.
 type ItemResult struct {
+	// Matched account metadata stays internal; pricing must distinguish money from
+	// service quantities and pool lines against the exact account the resolver chose.
+	AccountID         uuid.UUID
+	UnitType          string
+	DrawQuantity      domain.Quantity
+	UnitFactor        domain.Quantity
+	DefinitionID      uuid.UUID
+	AllowOverdraft    bool
 	Index             int
 	EntitlementCode   string
 	Outcome           string
@@ -241,13 +260,14 @@ type Balance struct {
 // Result is the deterministic answer: the outcome, the versions it was taken against and
 // every reason behind it.
 type Result struct {
-	Outcome       string
-	Eligible      bool
-	EnrollmentID  uuid.UUID
-	PlanVersionID uuid.UUID
-	Explanations  []Explanation
-	Items         []ItemResult
-	Balances      []Balance
+	HistoricalPolicy *HistoricalDecision
+	Outcome          string
+	Eligible         bool
+	EnrollmentID     uuid.UUID
+	PlanVersionID    uuid.UUID
+	Explanations     []Explanation
+	Items            []ItemResult
+	Balances         []Balance
 	// EnrollmentCandidates is filled only when ENROLLMENT_MULTIPLE was raised. It is
 	// empty otherwise, so the presence of the field is itself the answer to "was there a
 	// choice to make".
@@ -422,6 +442,14 @@ func resolveItem(item Item, accounts map[string]Account, mappings map[uuid.UUID]
 		out.Explanations = append(out.Explanations, explain(CodeServiceMappingPending))
 		return out
 	}
+	out.AccountID = account.ID
+	if mapping, mapped := mappings[item.ServiceDefinitionID]; mapped && mapping.EntitlementCode == code {
+		out.UnitFactor = mapping.UnitFactor
+		out.DefinitionID = mapping.DefinitionID
+	}
+	out.UnitType = account.UnitType
+	out.DrawQuantity = drawn
+	out.AllowOverdraft = account.AllowOverdraft
 	available := account.Available
 	// The balance reported is the one the account really carries; the balance *compared*
 	// adds back whatever this very line already holds.
@@ -431,8 +459,12 @@ func resolveItem(item Item, accounts map[string]Account, mappings map[uuid.UUID]
 	// what it is holding. WP-I6-02's booking is exactly that shape: the room and the nights
 	// are taken at the hold, minutes before the reservation request reaches this gate, and a
 	// member whose plan covers precisely the stay they held would be told they are
-	// ineligible for it. AlreadyHeld is zero for every other caller, so nothing else moves.
-	effective := available.Add(item.AlreadyHeld)
+	// ineligible for it. A claim priced on its authorization's hold is the same shape. Every
+	// other caller leaves AlreadyHeld zero, so nothing else moves.
+	effective := available
+	if item.HeldOn == uuid.Nil || item.HeldOn == account.ID {
+		effective = available.Add(item.AlreadyHeld)
+	}
 	out.AvailableQuantity = &available
 	switch {
 	case drawn.Cmp(effective) <= 0:

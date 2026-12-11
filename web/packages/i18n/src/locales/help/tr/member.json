@@ -4,15 +4,15 @@
     "purpose": "Planınızın size tanıdığı hakları görmeniz ve kullanmanız içindir. Konaklama arayıp rezervasyon yapabilir, kendi ödediğiniz hizmetler için geri ödeme isteyebilirsiniz.",
     "sections": [
       {
-        "label": "Ana sayfa",
-        "body": "Bu dönem kalan haklarınızı, yaklaşan konaklamanızı ve geri ödemelerinize giden bağlantıyı gösterir."
+        "label": "Haklarım",
+        "body": "Hak hesaplarınızın kullanılabilir, ayrılmış ve kullanılmış miktarlarını; geri ödemelere ve konaklamaya giden bağlantıları gösterir."
       },
       {
-        "label": "Ara",
+        "label": "Konaklama ara",
         "body": "Tarihlerinize ve kişi sayınıza uygun odaları listeler. Her oda için ödeyeceğiniz tutar listede yazar."
       },
       {
-        "label": "Rezervasyonlarım",
+        "label": "Konaklama rezervasyonlarım",
         "body": "Bütün rezervasyonlarınız ve bekleme listesi kayıtlarınız burada durur."
       },
       {
@@ -22,12 +22,25 @@
     ]
   },
   "home": {
-    "title": "Ana sayfa",
-    "purpose": "Elinizde ne kaldığını ilk bakışta gösterir: bu dönem kalan haklarınız, yaklaşan konaklamanız ve bir sonraki adım.",
+    "title": "Haklarım",
+    "purpose": "Hak hesaplarınızın bakiyelerini ve geri ödeme ile konaklama yollarını gösterir.",
+    "guideSteps": [
+      {
+        "label": "Haklarım",
+        "body": "Her hesapta hakkın adı, birimi, dönemi ve aile ile paylaşılıp paylaşılmadığı görünür. Kullanılabilir miktar, kullanılabilecek bakiyeyi; ayrılmış miktar, henüz kullanılmamış ayrımı; kullanılmış miktar, kayda geçmiş kullanımı gösterir. Bu miktarlar başvurunun onaylanacağını garanti etmez."
+      },
+      {
+        "label": "Konaklama ara",
+        "body": "Arama ekranını açar. Tarihlerinizi ve kişi sayısını girerek uygun oda ararsınız."
+      }
+    ],
+    "cautions": [
+      { "label": "Bakiye", "body": "Görünen miktarlar başvurunun onaylanacağını garanti etmez." }
+    ],
     "sections": [
       {
-        "label": "Kalan haklarınız",
-        "body": "Planınızın bu dönem için size ayırdığı, henüz kullanmadığınız haklar. Her satırda hakkın adı, kalan miktarı ve birimi yazar. Geceler en üstte durur. Alt satır dönemi ve hakkın aile ile paylaşımlı olup olmadığını söyler."
+        "label": "Haklarım",
+        "body": "Her hesapta hakkın adı, birimi, dönemi ve aile ile paylaşılıp paylaşılmadığı görünür. Kullanılabilir miktar, kullanılabilecek bakiyeyi; ayrılmış miktar, henüz kullanılmamış ayrımı; kullanılmış miktar, kayda geçmiş kullanımı gösterir. Bu miktarlar başvurunun onaylanacağını garanti etmez."
       },
       {
         "label": "Yaklaşan konaklama",
@@ -48,6 +61,20 @@
   "search": {
     "title": "Konaklama ara",
     "purpose": "Tarihlerinizi ve kişi sayınızı girip uygun odaları görürsünüz. Her oda için ödeyeceğiniz tutar hesaplanmış olarak listede yazar.",
+    "guideSteps": [
+      {
+        "label": "Nerede",
+        "body": "Tek bir tesiste ya da bir bölgedeki tüm tesislerde arayabilirsiniz."
+      },
+      { "label": "Ara", "body": "Girdiğiniz tarih ve kişi sayısı için uygun odaları listeler." },
+      { "label": "Seç", "body": "Odayı makbuza taşır. Bu adımda henüz hiçbir şey tutulmaz." }
+    ],
+    "cautions": [
+      {
+        "label": "Oda seçimi",
+        "body": "Seç, odayı makbuza taşır; bu adımda henüz hiçbir şey tutulmaz."
+      }
+    ],
     "sections": [
       {
         "label": "Nerede",
@@ -88,6 +115,16 @@
   "bookings": {
     "title": "Rezervasyonlarım",
     "purpose": "Bütün rezervasyonlarınız, en yeni tarihli üstte. Altında bekleme listesi kayıtlarınız durur.",
+    "guideSteps": [
+      {
+        "label": "Rezervasyonlarım",
+        "body": "Her satırda tesis, durum, tarihler, referans numarası ve ödeyeceğiniz tutar yazar. Satıra dokunduğunuzda rezervasyonun kendisi açılır."
+      },
+      {
+        "label": "Bekleme listesi",
+        "body": "Dolu tarihler için sıraya girdiğiniz kayıtlar. Oda boşalırsa size teklif edilir ve teklif burada görünür."
+      }
+    ],
     "sections": [
       {
         "label": "Rezervasyonlarım",
@@ -154,6 +191,21 @@
   "booking": {
     "title": "Rezervasyon",
     "purpose": "Tek bir rezervasyon: makbuzu, içinde bulunduğu durum ve o durumda yapabilecekleriniz.",
+    "guideSteps": [
+      {
+        "label": "Onay için kalan süre",
+        "body": "Tutma süresinin bitmesine kalan zaman. Sayaç sunucunun verdiği son onay zamanını gösterir; bu zaman tarih ve saat olarak hemen altında yazar. Süre dolduğunda oda serbest kalır."
+      },
+      {
+        "label": "Onayla",
+        "body": "Tutulan odayı kesinleştirir. Düğmenin üzerinde ödeyeceğiniz tutar yazar. Parolanız yeniden sorulabilir. Onaydan sonra iptal koşulları bu rezervasyon için kesinleşir."
+      },
+      {
+        "label": "Odayı bırak",
+        "body": "Tutmayı sonlandırır ve odayı serbest bırakır. Ücret alınmaz."
+      }
+    ],
+    "cautions": [{ "label": "Tutma süresi", "body": "Süre dolduğunda oda serbest kalır." }],
     "sections": [
       {
         "label": "Onay için kalan süre",
@@ -256,10 +308,24 @@
   "reimbursements": {
     "title": "Geri ödemelerim",
     "purpose": "Kendi ödediğiniz hizmetler için yaptığınız geri ödeme başvuruları, en yenisi üstte.",
+    "guideSteps": [
+      {
+        "label": "Geri ödemelerim",
+        "body": "Satırlar istenen tutarı, varsa onaylanan tutarı ayrı gösterir; sıfır onay da görünür. Satıra dokunarak durum ve sıradaki adımı açın."
+      },
+      {
+        "label": "Geri ödeme iste",
+        "body": "Yeni bir başvuru başlatır: talep, makbuz ve hesap adımları."
+      }
+    ],
     "sections": [
       {
         "label": "Geri ödemelerim",
-        "body": "Her satırda başvurunun referans numarası, durumu, hizmet tarihi ve tutarı yazar. Karar verilmişse tutar onaylanan tutardır, verilmemişse istediğiniz tutardır. Satıra dokunduğunuzda başvurunun kendisi açılır."
+        "body": "Satırlar istenen tutarı, varsa onaylanan tutarı ayrı gösterir; sıfır onay da görünür. Satıra dokunarak durum ve sıradaki adımı açın."
+      },
+      {
+        "label": "Daha eski başvurular",
+        "body": "Daha eski kayıtlar için Daha fazla göster'i seçin. Liste yüklenemezse Başvuruları yeniden yükle, sonraki kayıtlar yüklenemezse Sonraki başvuruları yeniden dene düğmesini kullanın; yüklenmiş kayıtlar görünmeye devam eder."
       }
     ],
     "actions": [
@@ -310,6 +376,26 @@
   "reimbursementNew": {
     "title": "Geri ödeme iste",
     "purpose": "Kendi ödediğiniz bir hizmeti üç adımda bildirirsiniz: talep, makbuz, hesap. Ekranın yanındaki ya da altındaki özet, o ana kadar girdiklerinizi geri okur.",
+    "guideSteps": [
+      {
+        "label": "1. Talep",
+        "body": "Hizmeti, hizmet tarihini, sağlayıcıyı ve ödediğiniz tutarı yazarsınız. Devam ettiğinizde bu bilgiler kaydedilir ve bu ekranda değiştirilemez."
+      },
+      {
+        "label": "2. Makbuz",
+        "body": "Makbuzun fotoğrafını ya da PDF dosyasını yüklersiniz. Yüklenen dosya zararlı yazılıma karşı taranır; tarama bitmeden sonraki adım açılmaz."
+      },
+      {
+        "label": "3. Hesap",
+        "body": "Paranın gönderileceği IBAN'ı bir kez yazarsınız. Sonrasında yalnızca son dört hanesi görünür."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Makbuz taraması",
+        "body": "Tarama bitmeden hesap adımı açılmaz; başvuruyu oluşturmak taslak yaratır, gönderim ayrı bir adımdır."
+      }
+    ],
     "sections": [
       {
         "label": "1. Talep",
@@ -360,6 +446,26 @@
   "reimbursement": {
     "title": "Geri ödeme başvurusu",
     "purpose": "Tek bir başvuru: ne istediğiniz, ne onaylandığı, paranın hangi hesaba ve ne zaman gittiği.",
+    "guideSteps": [
+      {
+        "label": "Sıradaki adım",
+        "body": "Sayfanın üstündeki kart mevcut durum için ne yapacağınızı söyler; başvuru değiştikçe bu kartı yeniden kontrol edin."
+      },
+      {
+        "label": "Makbuz kontrolü",
+        "body": "Taslak başvuruyu göndermek için makbuzun başarıyla okunmuş ve temiz taranmış olması gerekir. Okuma hata verirse yeniden deneyin; kontrol tamamlanana kadar Gönder kullanılamaz."
+      },
+      {
+        "label": "Gönder",
+        "body": "Taslak başvuruyu kuruma iletir. Yalnızca makbuz okuması başarılı ve tarama sonucu temiz olduğunda gönderilebilir. Gönderimden sonra durum ve sıradaki adım kartını kontrol edin."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Gönderim",
+        "body": "Makbuz okuması başarılı ve tarama sonucu temiz olmadan taslak gönderilemez."
+      }
+    ],
     "sections": [
       {
         "label": "Mükerrer uyarısı",
@@ -380,18 +486,26 @@
       {
         "label": "Ne oldu",
         "body": "Başvurunun sırası: oluşturma, gönderim, karar ve ödeme; her biri tarih ve saatiyle. Ödeme satırında ödemenin referansı da yazar."
+      },
+      {
+        "label": "Sıradaki adım",
+        "body": "Sayfanın üstündeki kart mevcut durum için ne yapacağınızı söyler; başvuru değiştikçe bu kartı yeniden kontrol edin."
+      },
+      {
+        "label": "Makbuz kontrolü",
+        "body": "Taslak başvuruyu göndermek için makbuzun başarıyla okunmuş ve temiz taranmış olması gerekir. Okuma hata verirse yeniden deneyin; kontrol tamamlanana kadar Gönder kullanılamaz."
       }
     ],
     "actions": [
       {
         "label": "Gönder",
-        "body": "Taslak başvuruyu kuruma iletir. Makbuz taraması temiz olmadan gönderilemez. Gönderdikten sonra başvuru incelemeye girer."
+        "body": "Taslak başvuruyu kuruma iletir. Yalnızca makbuz okuması başarılı ve tarama sonucu temiz olduğunda gönderilebilir. Gönderimden sonra durum ve sıradaki adım kartını kontrol edin."
       }
     ],
     "statuses": [
       {
         "label": "Taslak",
-        "body": "Başvuru oluşturuldu ama henüz gönderilmedi. Gönderene kadar hiçbir inceleme başlamaz."
+        "body": "Başvuru oluşturuldu ama henüz gönderilmedi. Makbuz okuması başarılı olup tarama temiz çıkınca Gönder'i kullanabilirsiniz; okuma hatasında yeniden deneyin."
       },
       {
         "label": "Gönderildi",

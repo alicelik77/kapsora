@@ -1,0 +1,41 @@
+﻿# Next automatic verification: live document scanner checkpoint
+
+Date: 2026-10-16. Planning: Astra (`gpt-6-astra`). The assessment itself performed no tests, service operations or database changes. Execution is now **COMPLETE LOCALLY**; see the [accepted report](I10-04-live-scanner-verification-report.md). Final acceptance passed 32 top-level / 51 including-subtest tests with no skips or failures; owned resources were cleaned and demo state preserved. The initial selected tests were expanded to the full document application package after the shared fixture correction.
+
+## Selection and evidence
+
+Run one finite **native ClamAV + MinIO document-pipeline verification** on disposable test databases. This closes a concrete repeated evidence gap: the invoice disclosure campaign, like the preceding document authority packages, explicitly skipped `TestEicarAgainstLiveClamAV`. The API-only customer-demo checkpoint is already complete (42 requests, five roles, 32 selected business tables unchanged); repeating it or inventing another authority slice is not the next deliverable.
+
+Inspected anchors:
+
+- `internal/document/application/pipeline_test.go`: `newLiveFixture` requires actual MinIO and clamd; `TestEicarAgainstLiveClamAV` uploads through a presigned URL and asserts INFECTED status, zero secure-store writes, quarantine deletion, download refusal, SECURITY audit and append-only scan history.
+- `internal/platform/antivirus/clamd_test.go`: `TestClamdFindsEicarAndClearsCleanBytes` checks real clean/infected verdicts, engine and signature metadata. Adjacent client tests cover complete chunk streaming and unreachable-daemon errors.
+- The pipeline fixture uses a disposable `dbtest` database and tracks its object keys for cleanup. `newFixture` can silently fall back to an in-memory store and uses a fake scanner; adjacent tests must not be reported as live-scanner tests.
+- `internal/platform/dbtest/dbtest.go` requires `KAPSORA_TEST_ADMIN_DATABASE_URL` and may skip when absent. It creates/drops databases; its endpoint must therefore be the owned private test instance, never the durable demo database service.
+- WP-I10-04 explicitly includes quarantine/scanning and refusal of unclean downloads. ROADMAP keeps M10 security ACTIVE and external inputs/manual gates separate. September H06 live evidence remains historical; this checkpoint supplies a fresh current-source receipt.
+
+No applicable on-disk AGENTS.md was found in the workspace, docs/delegation ancestry or inspected parent directories; the supplied standing model preference applies. README and HANDOVER section 6 were read. Preserve the dirty worktree, never print `.env`, use the established culture-safe `-cmatch` loader, and keep native services per ADR-021.
+
+## Execution package
+
+1. Root records current maintained-source hashes, relevant native-service PIDs/listener ownership, API/UI readiness and owned test-resource baseline. Reuse the established private PostgreSQL harness on 56432 only after ownership checks; load credentials without output. Verify MinIO and clamd are the intended local endpoints and record non-secret scanner version/signature metadata. No seed, durable migration, role/grant changes, demo mutation or blanket native-service restart is required.
+2. Before execution, inspect fixture storage keys and cleanup on current source. Record a metadata-only object baseline or exact created-key inventory sufficient to distinguish test objects from demo objects. Existing cleanup ignores storage errors, so a Go PASS alone is insufficient cleanup evidence. Delete only objects proved to belong to this run. Never empty shared buckets. If the existing fixture cannot establish ownership safely, a bounded test-harness adjustment is appropriate before running it.
+3. Serialize these commands with `-count=1`, JSON receipts, finite timeouts and the private DB environment:
+   - `go test -json -count=1 -timeout=5m ./internal/platform/antivirus`
+   - `go test -json -count=1 -timeout=10m ./internal/document/application -run '^(TestEicarAgainstLiveClamAV|TestEicarNeverReachesTheSecureBucket|TestCleanFileGoesQuarantineToSecure|TestFailedScanIsNotDownloadableAndARetryPromotesIt|TestSameBytesTwiceProduceOneCleanObject|TestMemberFullByteDedupKeepsSeparateLogicalOwners|TestRedeliveredScanIsIdempotent|TestScanRefusesWithoutAScanner)$'`
+   The two named live tests must actually execute and PASS; a skip is an unmet checkpoint. Confirm MinIO remained reachable for the adjacent pipeline cases, or qualify their storage evidence. Those cases intentionally use a fake scanner for deterministic outcomes.
+4. If a reproducible failure occurs, assign one explicit Sol (`gpt-6-sol`) a narrowly scoped diagnosis/repair and regression. Root owns credentials, runtime and all executions. Add independent Sol review only for a consequential production fix. If no defect appears, no production change or new test matrix is needed. A Luna (`gpt-6-luna`) documentation handoff is useful only if independent clerical work exists; do not delegate for ceremony.
+5. Root verifies no owned fixture databases/clients or created objects remain, compares relevant source hashes, and confirms durable PostgreSQL, API/UI and original native PIDs/listeners remain healthy. Stop only an instance actually started/owned for this package after proving no other clients or databases depend on it. No application reload is needed if runtime source is unchanged. If a repair changes runtime code, use the established focused validation/reload workflow before closeout.
+6. Write `docs/delegation/I10-04-live-scanner-verification-report.md` and ignored receipts under `tmp/i10-04-live-scanner-verification/`. Record UTC times, exact commands, top-level/subtest counts, skips/failures and dispositions, source fingerprint, actual scanner/store modes, cleanup and readiness evidence. Add only concise current-status pointers to WP-I10-04 and ROADMAP; preserve historical skips and dates.
+
+## Stop criterion and limits
+
+Finish when both real-scanner tests pass without skips, the listed pipeline regressions pass, evidence proves owned resource cleanup and preserved demo availability, and the report is reconciled. A concrete defect is complete only after its focused fix and retest. If a local prerequisite cannot be restored within the existing authorized native workflow, report the exact blocker and partial evidence; do not replace the live test with a fake and call it complete.
+
+This proves the existing infected-file native pipeline and adjacent state transitions on current source. It does **not** prove a single invoice-associated upload/scan/alias/disclosure end-to-end scenario, HTTP worker delivery, all external integrations, fresh dependency/secret scans, full CI, manual screens, penetration testing or institutional acceptance. WP-I10-04 stays ACTIVE. Do not open another package automatically inside this checkpoint. Fresh dependency/secret checks remain a separate useful next finite package after this result; prior scan findings and DB timestamps remain historical. October 30 health gates and deferred deployment/recovery/capacity work are unchanged.
+
+## Root preflight refinement
+
+Root's read-only preflight found durable PostgreSQL 5432, MinIO 9000, clamd 3310, Mailpit and API 8090 healthy; private PostgreSQL 56432 is stopped. Initialize `Set-DemoAppEndpoints` after `ImportDotEnv` before `Get-AppProbe`; probing its initial default 8080 is not evidence of an application failure.
+
+Treat fixture cleanup as a concrete review/fix task before execution: `cleanupObjects` currently queries `document.object` through the application pool without establishing tenant context and suppresses query/remove errors. RLS can therefore hide fixture rows and produce a false successful cleanup. Assign Sol to confirm this against the harness and implement exact run-owned key tracking or a correctly scoped isolated-fixture query, with surfaced cleanup failures and focused proof. Never broaden production RLS/grants or use a shared-bucket sweep. Root verifies deletion against the actual local store after the run. This bounded test-fixture correction belongs to this package and makes live verification safe and reviewable; it does not require a new product authority slice.

@@ -54,6 +54,9 @@ func (s *Service) List(ctx context.Context, rc identity.RequestContext, f ListFi
 	if err := domain.ValidateChannelFilter(f.Channel); err != nil {
 		return RequestPage{}, err
 	}
+	if f.CreatedDateFrom != nil && f.CreatedDateTo != nil && f.CreatedDateTo.Before(*f.CreatedDateFrom) {
+		return RequestPage{}, fieldError("createdDateTo", "RANGE", "bitiş tarihi başlangıçtan önce olamaz")
+	}
 	after, pageSize, err := s.paging(f.Cursor, f.Limit)
 	if err != nil {
 		return RequestPage{}, err
@@ -62,10 +65,11 @@ func (s *Service) List(ctx context.Context, rc identity.RequestContext, f ListFi
 	var out RequestPage
 	err = s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := s.repo.ListRequests(ctx, tx, rc.TenantID, RequestQuery{
-			Scope: scopeOf(rc), Status: f.Status, PersonID: f.PersonID, ProgramID: f.ProgramID,
+			Scope: scopeOf(rc, PermissionRead), Status: f.Status, PersonID: f.PersonID, ProgramID: f.ProgramID,
 			ProviderOrganizationID: f.ProviderOrganizationID, Channel: f.Channel,
 			ServiceDateFrom: dayPtr(f.ServiceDateFrom), ServiceDateTo: dayPtr(f.ServiceDateTo),
 			CreatedFrom: f.CreatedFrom, CreatedTo: f.CreatedTo,
+			CreatedDateFrom: dayPtr(f.CreatedDateFrom), CreatedDateTo: dayPtr(f.CreatedDateTo), CreatorID: f.CreatorID,
 			After: after, PageSize: pageSize + 1,
 		})
 		if err != nil {
@@ -96,7 +100,7 @@ func (s *Service) List(ctx context.Context, rc identity.RequestContext, f ListFi
 func (s *Service) Get(ctx context.Context, rc identity.RequestContext, id uuid.UUID) (RequestView, error) {
 	var out RequestView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		view, err := s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		view, err := s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc, PermissionRead))
 		out = view
 		return err
 	})
@@ -124,8 +128,13 @@ func (s *Service) Create(ctx context.Context, rc identity.RequestContext, in New
 // the provider scope, the catalogue check and the status event are one body, so a caller
 // coming in this way cannot skip half of them.
 func (s *Service) CreateInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	in NewRequestInput,
+	in NewRequestInput, delegatedPermission ...string,
 ) (RequestView, error) {
+	permissions := delegatedPermission
+	if len(permissions) == 0 {
+		permissions = []string{PermissionCreate}
+	}
+	scope := scopeOf(rc, permissions...)
 	day := domain.DateOnly(in.ServiceDate)
 	if err := domain.ValidateNewRequest(domain.NewRequest{
 		RequestType: in.RequestType, ServiceDate: in.ServiceDate,
@@ -138,10 +147,10 @@ func (s *Service) CreateInTx(ctx context.Context, tx pgx.Tx, rc identity.Request
 		return RequestView{}, fieldError("enrollmentId", "REQUIRED",
 			"hak sahibi ve plan kaydı zorunlu")
 	}
-	if err := s.checkProviderScope(rc, in.ProviderOrganizationID); err != nil {
+	if err := checkProviderScope(scope, in.PersonID, in.ProviderOrganizationID); err != nil {
 		return RequestView{}, err
 	}
-	programID, err := s.checkTargets(ctx, tx, rc.TenantID, in, day)
+	programID, err := s.checkTargets(ctx, tx, rc.TenantID, in, day, scope)
 	if err != nil {
 		return RequestView{}, err
 	}
@@ -158,8 +167,10 @@ func (s *Service) CreateInTx(ctx context.Context, tx pgx.Tx, rc identity.Request
 	if err != nil {
 		return RequestView{}, err
 	}
+	versionCreatedAt := s.now().UTC()
 	version, err := s.repo.CreateVersion(ctx, tx, rc.TenantID, NewVersionRow{
 		ServiceRequestID: record.ID, VersionNo: 1, ActorID: actorPtr(rc.Principal.ActorID),
+		CreatedAt: &versionCreatedAt,
 	})
 	if err != nil {
 		return RequestView{}, err
@@ -171,7 +182,7 @@ func (s *Service) CreateInTx(ctx context.Context, tx pgx.Tx, rc identity.Request
 		map[string]any{"version_no": 1, "item_count": len(items)}); err != nil {
 		return RequestView{}, err
 	}
-	return s.reload(ctx, tx, rc.TenantID, record.ID, scopeOf(rc))
+	return s.reload(ctx, tx, rc.TenantID, record.ID, scope)
 }
 
 // createWithReference retries a reference collision rather than reporting it. The tail is
@@ -187,6 +198,8 @@ func (s *Service) createWithReference(ctx context.Context, tx pgx.Tx, rc identit
 		Channel: in.Channel, SupersedesRequestID: in.SupersedesRequestID,
 		ActorID: actorPtr(rc.Principal.ActorID),
 	}
+	createdAt := s.now().UTC()
+	row.CreatedAt = &createdAt
 	for attempt := 0; attempt < referenceAttempts; attempt++ {
 		reference, err := newReference(s.now())
 		if err != nil {
@@ -211,7 +224,7 @@ func (s *Service) createWithReference(ctx context.Context, tx pgx.Tx, rc identit
 // the enrollment belongs to: the one fact a request needs that its caller may be unable
 // to read.
 func (s *Service) checkTargets(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
-	in NewRequestInput, day time.Time,
+	in NewRequestInput, day time.Time, scope Scope,
 ) (uuid.UUID, error) {
 	enrollment, err := s.repo.GetEnrollment(ctx, tx, tenantID, in.EnrollmentID)
 	if err != nil {
@@ -236,12 +249,15 @@ func (s *Service) checkTargets(ctx context.Context, tx pgx.Tx, tenantID uuid.UUI
 		}
 	}
 	if in.SupersedesRequestID != nil {
-		previous, err := s.repo.GetRequest(ctx, tx, tenantID, *in.SupersedesRequestID, Scope{})
+		previous, err := s.repo.GetRequest(ctx, tx, tenantID, *in.SupersedesRequestID, scope)
 		if err != nil {
 			if errors.Is(err, ErrRequestNotFound) {
 				return uuid.Nil, fieldError("supersedesRequestId", "NOT_FOUND", "önceki talep bulunamadı")
 			}
 			return uuid.Nil, err
+		}
+		if previous.PersonID != in.PersonID || previous.ProgramID != enrollment.ProgramID {
+			return uuid.Nil, ErrRequestNotFound
 		}
 		// Only a refusal is superseded. Naming a live request here would let a second
 		// request quietly claim to replace one that is still being worked on.
@@ -371,7 +387,7 @@ func (s *Service) Patch(ctx context.Context, rc identity.RequestContext, id uuid
 		if err := domain.ValidatePatch(next.RequestedStartAt, next.RequestedEndAt); err != nil {
 			return err
 		}
-		if err := s.checkProviderScope(rc, next.ProviderOrganizationID); err != nil {
+		if err := checkProviderScope(scopeOf(rc, PermissionCreate), current.PersonID, next.ProviderOrganizationID); err != nil {
 			return err
 		}
 		if next.ProviderOrganizationID != nil {
@@ -391,7 +407,7 @@ func (s *Service) Patch(ctx context.Context, rc identity.RequestContext, id uuid
 		}); err != nil {
 			return err
 		}
-		out, err = s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		out, err = s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc, PermissionCreate))
 		return err
 	})
 	return out, err
@@ -429,7 +445,7 @@ func (s *Service) ReplaceItems(ctx context.Context, rc identity.RequestContext, 
 		}); err != nil {
 			return err
 		}
-		out, err = s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		out, err = s.reload(ctx, tx, rc.TenantID, id, scopeOf(rc, PermissionCreate))
 		return err
 	})
 	return out, err
@@ -440,7 +456,7 @@ func (s *Service) ReplaceItems(ctx context.Context, rc identity.RequestContext, 
 func (s *Service) lockDraft(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
 	id uuid.UUID, expected int64,
 ) (RequestRecord, error) {
-	current, err := s.repo.LockRequest(ctx, tx, rc.TenantID, id, scopeOf(rc))
+	current, err := s.repo.LockRequest(ctx, tx, rc.TenantID, id, scopeOf(rc, PermissionCreate))
 	if err != nil {
 		return RequestRecord{}, err
 	}
@@ -455,23 +471,12 @@ func (s *Service) lockDraft(ctx context.Context, tx pgx.Tx, rc identity.RequestC
 	return current, nil
 }
 
-// checkProviderScope enforces the provider boundary on a write. A provider-scoped actor
-// may only raise and edit requests naming one of its own organizations; a tenant-wide
-// actor has no such grant and is unaffected.
-func (s *Service) checkProviderScope(rc identity.RequestContext, providerID *uuid.UUID) error {
-	scope := scopeOf(rc)
-	if !scope.Restricted() {
-		return nil
-	}
-	if providerID == nil {
+// checkProviderScope uses the same OR predicate as SQL before inserting or transferring.
+func checkProviderScope(scope Scope, personID uuid.UUID, providerID *uuid.UUID) error {
+	if !scope.Allows(personID, providerID) {
 		return ErrProviderScope
 	}
-	for _, id := range scope.OrganizationIDs {
-		if id == *providerID {
-			return nil
-		}
-	}
-	return ErrProviderScope
+	return nil
 }
 
 // GetVersion returns one version of a request with the lines it carried.
@@ -480,7 +485,7 @@ func (s *Service) GetVersion(ctx context.Context, rc identity.RequestContext, id
 ) (VersionView, error) {
 	var out VersionView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := s.repo.GetRequest(ctx, tx, rc.TenantID, id, scopeOf(rc)); err != nil {
+		if _, err := s.repo.GetRequest(ctx, tx, rc.TenantID, id, scopeOf(rc, PermissionRead)); err != nil {
 			return err
 		}
 		version, err := s.repo.GetVersionByNo(ctx, tx, rc.TenantID, id, versionNo)
@@ -503,7 +508,7 @@ func (s *Service) ListVersions(ctx context.Context, rc identity.RequestContext,
 ) ([]VersionRecord, error) {
 	var out []VersionRecord
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := s.repo.GetRequest(ctx, tx, rc.TenantID, id, scopeOf(rc)); err != nil {
+		if _, err := s.repo.GetRequest(ctx, tx, rc.TenantID, id, scopeOf(rc, PermissionRead)); err != nil {
 			return err
 		}
 		versions, err := s.repo.ListVersions(ctx, tx, rc.TenantID, id)

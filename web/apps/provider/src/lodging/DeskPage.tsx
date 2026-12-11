@@ -29,9 +29,12 @@ import { useBookings, useCheckIn, useCheckOut, useProperties, useReportNoShow } 
  */
 export function DeskPage() {
   const { t } = useTranslation();
+  const [checkedIn, setCheckedIn] = useState(false);
   const properties = useProperties();
   const arrivals = useBookings('CONFIRMED');
   const departures = useBookings('CHECKED_IN');
+  const arrivalRows = loadedBookings(arrivals.data?.pages);
+  const departureRows = loadedBookings(departures.data?.pages);
   const names = new Map((properties.data?.items ?? []).map((p) => [p.id, p.name] as const));
 
   const sortByArrival = (items: Booking[]) =>
@@ -40,44 +43,99 @@ export function DeskPage() {
   return (
     <div className="grid gap-4">
       <PageHeader title={t('provider.lodging.desk.title')} />
-      <section aria-labelledby="arrivals" className="grid gap-2">
+      <section aria-labelledby="arrivals" className="grid gap-2" data-tour="desk-arrivals">
+        {checkedIn ? (
+          <p role="status" data-tour="desk-checked-in">
+            {t('provider.lodging.desk.checkedIn')}
+          </p>
+        ) : null}
         <h2 id="arrivals" className="text-base font-semibold">
           {t('provider.lodging.desk.arrivals')}
         </h2>
         {arrivals.isPending ? (
           <Spinner />
-        ) : arrivals.isError ? (
+        ) : arrivals.isError && !arrivals.data ? (
           <ProblemAlert problem={problemOf(arrivals.error)} />
-        ) : arrivals.data.items.length === 0 ? (
+        ) : arrivalRows.length === 0 ? (
           <p className="text-fg-muted text-sm">{t('provider.lodging.desk.noArrivals')}</p>
         ) : (
           <ul className="grid gap-2" data-testid="arrival-list">
-            {sortByArrival(arrivals.data.items).map((b) => (
-              <ArrivalRow key={b.id} booking={b} propertyName={names.get(b.propertyId) ?? '…'} />
+            {sortByArrival(arrivalRows).map((b) => (
+              <ArrivalRow
+                key={b.id}
+                booking={b}
+                propertyName={names.get(b.propertyId) ?? '…'}
+                onCheckedIn={() => setCheckedIn(true)}
+              />
             ))}
           </ul>
         )}
+        {arrivals.isFetchNextPageError ? (
+          <>
+            <ProblemAlert problem={problemOf(arrivals.error)} />
+            <Button variant="secondary" size="sm" onClick={() => void arrivals.fetchNextPage()}>
+              {t('common.retry')}
+            </Button>
+          </>
+        ) : arrivals.hasNextPage ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={arrivals.isFetchingNextPage}
+            onClick={() => void arrivals.fetchNextPage()}
+          >
+            {t('common.loadMore')}
+          </Button>
+        ) : null}
       </section>
 
-      <section aria-labelledby="departures" className="grid gap-2">
+      <section aria-labelledby="departures" className="grid gap-2" data-tour="desk-departures">
         <h2 id="departures" className="text-base font-semibold">
           {t('provider.lodging.desk.departures')}
         </h2>
         {departures.isPending ? (
           <Spinner />
-        ) : departures.isError ? (
+        ) : departures.isError && !departures.data ? (
           <ProblemAlert problem={problemOf(departures.error)} />
-        ) : departures.data.items.length === 0 ? (
+        ) : departureRows.length === 0 ? (
           <p className="text-fg-muted text-sm">{t('provider.lodging.desk.noDepartures')}</p>
         ) : (
           <ul className="grid gap-2" data-testid="departure-list">
-            {sortByArrival(departures.data.items).map((b) => (
+            {sortByArrival(departureRows).map((b) => (
               <DepartureRow key={b.id} booking={b} propertyName={names.get(b.propertyId) ?? '…'} />
             ))}
           </ul>
         )}
+        {departures.isFetchNextPageError ? (
+          <>
+            <ProblemAlert problem={problemOf(departures.error)} />
+            <Button variant="secondary" size="sm" onClick={() => void departures.fetchNextPage()}>
+              {t('common.retry')}
+            </Button>
+          </>
+        ) : departures.hasNextPage ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={departures.isFetchingNextPage}
+            onClick={() => void departures.fetchNextPage()}
+          >
+            {t('common.loadMore')}
+          </Button>
+        ) : null}
       </section>
     </div>
+  );
+}
+
+function loadedBookings(pages: { items: Booking[] }[] | undefined): Booking[] {
+  const seen = new Set<string>();
+  return (pages ?? []).flatMap((page) =>
+    page.items.filter((booking) => {
+      if (seen.has(booking.id)) return false;
+      seen.add(booking.id);
+      return true;
+    }),
   );
 }
 
@@ -104,7 +162,15 @@ function BookingHead({ booking, propertyName }: { booking: Booking; propertyName
   );
 }
 
-function ArrivalRow({ booking, propertyName }: { booking: Booking; propertyName: string }) {
+function ArrivalRow({
+  booking,
+  propertyName,
+  onCheckedIn,
+}: {
+  booking: Booking;
+  propertyName: string;
+  onCheckedIn: () => void;
+}) {
   const { t } = useTranslation();
   const toast = useToast();
   const checkIn = useCheckIn();
@@ -118,6 +184,7 @@ function ArrivalRow({ booking, propertyName }: { booking: Booking; propertyName:
       {
         onSuccess: () => {
           setToken('');
+          onCheckedIn();
           toast.notify({ tone: 'success', title: t('provider.lodging.desk.checkedIn') });
         },
       },
@@ -135,6 +202,7 @@ function ArrivalRow({ booking, propertyName }: { booking: Booking; propertyName:
         >
           <Input
             name={`token-${booking.id}`}
+            data-tour="desk-token"
             value={token}
             onChange={(e) => setToken(e.target.value)}
             autoComplete="off"
@@ -142,7 +210,13 @@ function ArrivalRow({ booking, propertyName }: { booking: Booking; propertyName:
             className="font-mono"
           />
         </FormField>
-        <Button type="submit" size="sm" loading={checkIn.isPending} disabled={token.trim() === ''}>
+        <Button
+          type="submit"
+          size="sm"
+          loading={checkIn.isPending}
+          disabled={token.trim() === ''}
+          data-tour="desk-check-in"
+        >
           {t('provider.lodging.desk.checkIn')}
         </Button>
         <Button type="button" size="sm" variant="secondary" onClick={() => setReporting((v) => !v)}>
@@ -202,7 +276,16 @@ function NoShowForm({ booking, onDone }: { booking: Booking; onDone: () => void 
   const report = useReportNoShow();
   const documents = useLinkedDocuments('BOOKING', booking.id);
   const [result, setResult] = useState<NoShowResult | null>(null);
-  const evidence = (documents.data?.items ?? []).find((d) => d.scanStatus === 'CLEAN');
+  const evidence = (documents.data?.items ?? []).find(
+    (d) =>
+      d.downloadable &&
+      d.links.some(
+        (link) =>
+          link.aggregateType === 'BOOKING' &&
+          link.aggregateId === booking.id &&
+          link.documentTypeCode === 'NO_SHOW_EVIDENCE',
+      ),
+  );
 
   if (result) {
     return (

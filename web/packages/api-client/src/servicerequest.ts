@@ -5,6 +5,7 @@ import { randomId } from './client';
 import { versioned, type Versioned } from './versioned';
 
 export type ServiceRequest = components['schemas']['ServiceRequest'];
+export type RecordCreatorOptionPage = components['schemas']['RecordCreatorOptionPage'];
 export type ServiceRequestItem = components['schemas']['ServiceRequestItem'];
 export type ServiceRequestPage = components['schemas']['ServiceRequestPage'];
 export type ServiceRequestVersion = components['schemas']['ServiceRequestVersion'];
@@ -28,6 +29,9 @@ export interface ServiceRequestListQuery {
   channel?: ServiceRequestChannel;
   serviceDateFrom?: string;
   serviceDateTo?: string;
+  createdDateFrom?: string;
+  createdDateTo?: string;
+  creatorId?: string;
 }
 
 /**
@@ -72,10 +76,26 @@ export function serviceRequestOperations(client: KapsoraClient) {
       if (query.channel) q.channel = query.channel;
       if (query.serviceDateFrom) q.serviceDateFrom = query.serviceDateFrom;
       if (query.serviceDateTo) q.serviceDateTo = query.serviceDateTo;
+      if (query.createdDateFrom) q.createdDateFrom = query.createdDateFrom;
+      if (query.createdDateTo) q.createdDateTo = query.createdDateTo;
+      if (query.creatorId) q.creatorId = query.creatorId;
       return (
         await unwrap(
           client.GET('/api/v1/service-requests', {
             params: { header: header(tenantId), query: q },
+          }),
+        )
+      ).data;
+    },
+
+    async listCreators(
+      tenantId: string,
+      query: { q?: string; cursor?: string; limit?: number } = {},
+    ): Promise<RecordCreatorOptionPage> {
+      return (
+        await unwrap(
+          client.GET('/api/v1/service-requests/creators', {
+            params: { header: header(tenantId), query },
           }),
         )
       ).data;

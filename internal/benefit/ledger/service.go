@@ -140,11 +140,18 @@ func (s *Service) Ledger() *Ledger { return s.ledger }
 // family-shared accounts of their principal.
 func (s *Service) ListPersonEntitlements(ctx context.Context, rc identity.RequestContext,
 	personID uuid.UUID, asOf time.Time) ([]Account, error) {
+	bound, err := entitlementReadPerson(rc, ErrNotFound)
+	if err != nil {
+		return nil, err
+	}
+	if bound.Valid && bound.UUID != personID {
+		return nil, ErrNotFound
+	}
 	if asOf.IsZero() {
 		asOf = s.now()
 	}
 	var out []Account
-	err := db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
+	err = db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
 		exists, err := sqlcgen.New(tx).PersonExists(ctx, sqlcgen.PersonExistsParams{TenantID: rc.TenantID, ID: personID})
 		if err != nil {
 			return fmt.Errorf("benefit: person exists: %w", err)
@@ -160,8 +167,15 @@ func (s *Service) ListPersonEntitlements(ctx context.Context, rc identity.Reques
 
 // GetAccount returns one account with its open reservations.
 func (s *Service) GetAccount(ctx context.Context, rc identity.RequestContext, accountID uuid.UUID) (Account, error) {
+	bound, err := entitlementReadPerson(rc, ErrAccountNotFound)
+	if err != nil {
+		return Account{}, err
+	}
 	var out Account
-	err := db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
+	err = db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
+		if err := canReadAccount(ctx, tx, rc.TenantID, accountID, bound); err != nil {
+			return err
+		}
 		var err error
 		out, err = loadAccount(ctx, tx, rc.TenantID, accountID)
 		return err
@@ -173,6 +187,10 @@ func (s *Service) GetAccount(ctx context.Context, rc identity.RequestContext, ac
 // append-only, so a page never changes underneath the reader.
 func (s *Service) ListLedger(ctx context.Context, rc identity.RequestContext,
 	accountID uuid.UUID, cursor string, limit int) (LedgerPage, error) {
+	bound, err := entitlementReadPerson(rc, ErrAccountNotFound)
+	if err != nil {
+		return LedgerPage{}, err
+	}
 	if s.cursors == nil {
 		return LedgerPage{}, errPagingUnavailable
 	}
@@ -184,6 +202,9 @@ func (s *Service) ListLedger(ctx context.Context, rc identity.RequestContext,
 
 	var rows []Entry
 	err = db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
+		if err := canReadAccount(ctx, tx, rc.TenantID, accountID, bound); err != nil {
+			return err
+		}
 		if err := accountExists(ctx, tx, rc.TenantID, accountID); err != nil {
 			return err
 		}
@@ -273,6 +294,10 @@ func (s *Service) CreateAdjustment(ctx context.Context, rc identity.RequestConte
 
 // ListAdjustments returns one keyset page of adjustments, newest first.
 func (s *Service) ListAdjustments(ctx context.Context, rc identity.RequestContext, f AdjustmentFilter) (AdjustmentPage, error) {
+	bound, err := entitlementReadPerson(rc, ErrNotFound)
+	if err != nil {
+		return AdjustmentPage{}, err
+	}
 	ve := &domain.ValidationError{}
 	if f.Status != "" && !domain.Contains(AdjustmentStatuses, f.Status) {
 		ve.Add("status", "ENUM", "geçersiz durum")
@@ -293,7 +318,8 @@ func (s *Service) ListAdjustments(ctx context.Context, rc identity.RequestContex
 	err = db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
 		params := sqlcgen.ListEntitlementAdjustmentsParams{
 			TenantID: rc.TenantID, Status: optString(f.Status),
-			PageSize: int32(pageSize + 1), //nolint:gosec // clamped by httpx.ClampLimit
+			BoundPersonID: bound,
+			PageSize:      int32(pageSize + 1), //nolint:gosec // clamped by httpx.ClampLimit
 		}
 		if hasCursor {
 			params.CursorCreatedAt = &position.CreatedAt
@@ -676,6 +702,32 @@ func unmarshalPayload(raw []byte, dst any) error {
 
 func tenantCtx(rc identity.RequestContext) db.TenantContext {
 	return db.TenantContext{TenantID: rc.TenantID, ActorID: rc.Principal.ActorID}
+}
+
+func entitlementReadPerson(rc identity.RequestContext, notFound error) (uuid.NullUUID, error) {
+	if rc.App != identity.AppMember && rc.EntitlementReadUnrestricted {
+		return uuid.NullUUID{}, nil
+	}
+	if personID, ok := rc.PersonScope(); ok {
+		return uuid.NullUUID{UUID: personID, Valid: true}, nil
+	}
+	return uuid.NullUUID{}, notFound
+}
+
+func canReadAccount(ctx context.Context, tx pgx.Tx, tenantID, accountID uuid.UUID, bound uuid.NullUUID) error {
+	if !bound.Valid {
+		return nil
+	}
+	ok, err := sqlcgen.New(tx).CanPersonReadEntitlementAccount(ctx, sqlcgen.CanPersonReadEntitlementAccountParams{
+		TenantID: tenantID, AccountID: accountID, PersonID: bound.UUID,
+	})
+	if err != nil {
+		return fmt.Errorf("benefit: check entitlement account read: %w", err)
+	}
+	if !ok {
+		return ErrAccountNotFound
+	}
+	return nil
 }
 
 // accountExists answers 404 for an unknown or foreign account without reading balances.

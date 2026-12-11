@@ -5,17 +5,106 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/celikbros/kapsora/internal/billing/application"
 	"github.com/celikbros/kapsora/internal/billing/domain"
+	workflowapp "github.com/celikbros/kapsora/internal/workflow/application"
+	workflowpg "github.com/celikbros/kapsora/internal/workflow/infrastructure/postgres"
 )
 
 // WP-I7-04 section 3, the reimbursement's half: a duplicate receipt is refused naming the
 // earlier one, approval consumes exactly the approved amount with the ledger's conservation
 // intact, rejection consumes nothing, the member reads only their own, and the IBAN exists in
 // no column but `bank_account_ref_enc`.
+
+// A reimbursement may enter financial review while its submitted service request still
+// awaits review, but it must never wrap a draft or a gate refusal.
+func TestReimbursementRequiresSubmittedUsableRequest(t *testing.T) {
+	for _, status := range []string{"DRAFT", "ELIGIBILITY_FAILED", "PENDING_DOCUMENT", "REJECTED", "CANCELLED", "EXPIRED", "CLOSED"} {
+		t.Run(status, func(t *testing.T) {
+			f := newFixture(t)
+			request := f.reimbursementRequest(t, "2026-03-05")
+			switch status {
+			case "DRAFT":
+				f.h.AdminExec(`UPDATE service.service_request SET status='DRAFT', submitted_at=NULL WHERE tenant_id=$1 AND id=$2`, f.tenant, request)
+			case "PENDING_DOCUMENT":
+				f.h.AdminExec(`UPDATE service.service_request SET status=$3, required_document_types=ARRAY['RECEIPT']::text[] WHERE tenant_id=$1 AND id=$2`, f.tenant, request, status)
+			case "REJECTED":
+				f.h.AdminExec(`UPDATE service.service_request SET status=$3, closed_at=clock_timestamp(), reject_reason_code='NOT_COVERED' WHERE tenant_id=$1 AND id=$2`, f.tenant, request, status)
+			case "CANCELLED", "EXPIRED", "CLOSED":
+				f.h.AdminExec(`UPDATE service.service_request SET status=$3, closed_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2`, f.tenant, request, status)
+			default:
+				f.h.AdminExec(`UPDATE service.service_request SET status=$3 WHERE tenant_id=$1 AND id=$2`, f.tenant, request, status)
+			}
+			_, err := f.invoices.CreateReimbursement(context.Background(), f.memberRC(), application.CreateReimbursementInput{
+				PersonID: f.person, ServiceRequestID: request, ReceiptDocumentID: f.receipt(t),
+				RequestedAmount: "125.50", CurrencyCode: "TRY", BankAccount: testIBAN,
+			})
+			if !errors.Is(err, application.ErrRequestUnusable) {
+				t.Fatalf("request in %s allowed reimbursement: %v", status, err)
+			}
+		})
+	}
+}
+
+// The service-request gate may legitimately leave a request waiting for review. That
+// review does not have to finish before finance opens the separate reimbursement case.
+func TestReimbursementAcceptsGatedPendingReviewRequest(t *testing.T) {
+	f := newFixture(t)
+	request := f.reimbursementRequest(t, "2026-03-05")
+	f.h.AdminExec(`UPDATE service.service_request SET status='PENDING_REVIEW' WHERE tenant_id=$1 AND id=$2`, f.tenant, request)
+	record, err := f.invoices.CreateReimbursement(context.Background(), f.memberRC(), application.CreateReimbursementInput{
+		PersonID: f.person, ServiceRequestID: request, ReceiptDocumentID: f.receipt(t),
+		RequestedAmount: "125.50", CurrencyCode: "TRY", BankAccount: testIBAN,
+	})
+	if err != nil {
+		t.Fatalf("gated request awaiting review: %v", err)
+	}
+	if record.Status != domain.ReimbursementDraft {
+		t.Fatalf("reimbursement status = %s, want DRAFT", record.Status)
+	}
+}
+
+func TestReimbursementAppAnyPersonGrantCannotAttachForeignOrLegacyReceipt(t *testing.T) {
+	f := newFixture(t)
+	request := f.reimbursementRequest(t, "2026-03-05")
+	foreignPerson := uuid.New()
+	f.h.AdminExec(`INSERT INTO party.person (tenant_id, id, first_name, last_name, normalized_name)
+		VALUES ($1, $2, 'Other', 'Member', 'other member')`, f.tenant, foreignPerson)
+	var foreignReceipt uuid.UUID
+	ctx, cancel := f.h.Ctx()
+	defer cancel()
+	if err := f.h.Admin.QueryRow(ctx, `INSERT INTO document.object
+		(tenant_id, owner_person_id, object_key, original_filename, content_type,
+		 byte_size, sha256, bucket, scan_status)
+		VALUES ($1, $2, $3, 'other.pdf', 'application/pdf', 1,
+		 sha256($3::text::bytea), 'secure', 'CLEAN') RETURNING id`,
+		f.tenant, foreignPerson, "foreign-receipt/"+uuid.NewString()).Scan(&foreignReceipt); err != nil {
+		t.Fatal(err)
+	}
+	for name, receipt := range map[string]uuid.UUID{"foreign": foreignReceipt, "legacy": f.document} {
+		t.Run(name, func(t *testing.T) {
+			_, err := f.invoices.CreateReimbursement(context.Background(), f.memberRC(),
+				application.CreateReimbursementInput{
+					PersonID: f.person, ServiceRequestID: request, ReceiptDocumentID: receipt,
+					RequestedAmount: "125.50", CurrencyCode: "TRY", BankAccount: testIBAN,
+				})
+			if !errors.Is(err, application.ErrReceiptUnusable) {
+				t.Fatalf("AppAny person grant attached %s receipt: %v", name, err)
+			}
+		})
+	}
+	var count int
+	if err := f.h.Admin.QueryRow(ctx, `SELECT count(*) FROM billing.reimbursement WHERE tenant_id=$1`, f.tenant).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("refused receipt created %d reimbursement rows", count)
+	}
+}
 
 // TestCreatingAReimbursementStoresOnlyTheCiphertextAndTheMask is the fourth bullet of section 3,
 // and the whole privacy claim of this package.
@@ -240,6 +329,51 @@ func TestApprovalConsumesExactlyTheApprovedAmount(t *testing.T) {
 	}
 	if got := f.claimApprovedTotal(t, *decided.ClaimID); got != "250.5" {
 		t.Errorf("the claim's approved total is %s, want 250.5", got)
+	}
+}
+
+func TestEscalatedReimbursementWorkClosesOnAuthoritativeDecision(t *testing.T) {
+	f := newFixture(t)
+	f.h.AdminExec(`INSERT INTO workflow.work_queue (tenant_id,code,name,domain_code,sla_minutes)
+		VALUES ($1,'REIMBURSEMENT_REVIEW','Reimbursement review','GENERIC',60)`, f.tenant)
+	f.moneyEntitlement(t, "1000")
+	record := f.submittedReimbursement(t, "400")
+	workflow, err := workflowapp.New(workflowapp.Deps{Pool: f.h.App, Repo: workflowpg.New()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := workflow.EscalateOverdue(context.Background(), time.Now().UTC().Add(2*time.Hour)); err != nil || n != 1 {
+		t.Fatalf("escalate = %d, %v", n, err)
+	}
+	var status string
+	if err := f.h.Admin.QueryRow(context.Background(), `SELECT status FROM workflow.work_item
+		WHERE tenant_id=$1 AND aggregate_type='REIMBURSEMENT' AND aggregate_id=$2`, f.tenant, record.ID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "ESCALATED" {
+		t.Fatalf("escalated item = %s", status)
+	}
+	if _, err := f.invoices.DecideReimbursement(context.Background(), f.financeRC(f.actor), record.ID,
+		application.DecideReimbursementInput{Decision: domain.DecisionApproveReimbursement, ApprovedAmount: "250", ReasonCode: "PARTIAL_COVER"}, record.RowVersion); err != nil {
+		t.Fatal(err)
+	}
+	var outcome string
+	if err := f.h.Admin.QueryRow(context.Background(), `SELECT status,outcome_code FROM workflow.work_item
+		WHERE tenant_id=$1 AND aggregate_type='REIMBURSEMENT' AND aggregate_id=$2`, f.tenant, record.ID).Scan(&status, &outcome); err != nil {
+		t.Fatal(err)
+	}
+	if status != "COMPLETED" || outcome == "" {
+		t.Fatalf("decided item = %s/%s", status, outcome)
+	}
+	var terminalEvents int
+	if err := f.h.Admin.QueryRow(context.Background(), `SELECT count(*) FROM workflow.status_event e
+		JOIN workflow.work_item i ON i.tenant_id=e.tenant_id AND i.id=e.aggregate_id
+		WHERE i.tenant_id=$1 AND i.aggregate_type='REIMBURSEMENT' AND i.aggregate_id=$2 AND e.transition_code='SOURCE_DECISION'`,
+		f.tenant, record.ID).Scan(&terminalEvents); err != nil {
+		t.Fatal(err)
+	}
+	if terminalEvents != 1 {
+		t.Fatalf("terminal events = %d", terminalEvents)
 	}
 }
 
@@ -472,7 +606,7 @@ func TestAMemberReadsOnlyTheirOwnReimbursements(t *testing.T) {
 	theirs := f.otherMembersReimbursement(t)
 
 	page, err := f.invoices.ListReimbursements(context.Background(), f.memberRC(),
-		application.ReimbursementFilter{PersonID: &f.person, Limit: 50})
+		application.ReimbursementFilter{PersonID: &f.person, OwnOnly: true, Limit: 50})
 	if err != nil {
 		t.Fatalf("list mine: %v", err)
 	}
@@ -495,6 +629,48 @@ func TestAMemberReadsOnlyTheirOwnReimbursements(t *testing.T) {
 	if len(all.Items) != 2 {
 		t.Errorf("the reviewer sees %d rows, want both", len(all.Items))
 	}
+}
+
+// TestAReimbursementNamesItsServiceAndProvider: the review screen says what the member paid
+// for and where, read from the reimbursement's own tenant's catalogue and directory, on the
+// single read and on the list, for the member and for the reviewer alike.
+func TestAReimbursementNamesItsServiceAndProvider(t *testing.T) {
+	f := newFixture(t)
+	record := f.submittedReimbursement(t, "120")
+
+	person := f.person
+	check := func(label string, got application.ReimbursementRecord) {
+		t.Helper()
+		if got.ServiceName != "Muayene" || got.ProviderName != "Provider" {
+			t.Fatalf("%s: service %q provider %q, want Muayene and Provider",
+				label, got.ServiceName, got.ProviderName)
+		}
+	}
+	mine, err := f.invoices.GetReimbursement(context.Background(), f.memberRC(), &person, record.ID)
+	if err != nil {
+		t.Fatalf("member read: %v", err)
+	}
+	check("member read", mine)
+	reviewed, err := f.invoices.GetReimbursement(context.Background(), f.financeRC(f.actor), nil, record.ID)
+	if err != nil {
+		t.Fatalf("reviewer read: %v", err)
+	}
+	check("reviewer read", reviewed)
+	page, err := f.invoices.ListReimbursements(context.Background(), f.financeRC(f.actor),
+		application.ReimbursementFilter{Limit: 50})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("reviewer list: %d rows, %v", len(page.Items), err)
+	}
+	check("reviewer list", page.Items[0])
+
+	// Another tenant naming a service and an organization the same way changes nothing here.
+	other := f.h.CreateTenant("REIMB_NAMES_OTHER")
+	f.h.CreateTenantOrganization(other, "Başka sağlayıcı", "PROVIDER")
+	again, err := f.invoices.GetReimbursement(context.Background(), f.financeRC(f.actor), nil, record.ID)
+	if err != nil {
+		t.Fatalf("reviewer read again: %v", err)
+	}
+	check("read after another tenant", again)
 }
 
 // TestRecordingTheReimbursementPaymentMarksItPaid is the last step of section 2.4, and the one

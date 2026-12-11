@@ -44,17 +44,18 @@ func (s Scope) Restricted() bool { return s.OrganizationIDs != nil }
 
 // ProviderRecord is one provider.provider_profile row joined with its organization.
 type ProviderRecord struct {
-	ID                   uuid.UUID
-	TenantOrganizationID uuid.UUID
-	OrganizationName     string
-	ProviderType         string
-	Status               string
-	NetworkTier          *string
-	ContractedFrom       *time.Time
-	ContractedTo         *time.Time
-	Notes                *string
-	CreatedAt            time.Time
-	RowVersion           int64
+	ID                               uuid.UUID
+	TenantOrganizationID             uuid.UUID
+	OrganizationName                 string
+	ProviderType                     string
+	Status                           string
+	NetworkTier                      *string
+	ContractedFrom                   *time.Time
+	ContractedTo                     *time.Time
+	Notes                            *string
+	RequirePractitionerDiplomaNumber bool
+	CreatedAt                        time.Time
+	RowVersion                       int64
 }
 
 // NewProviderRow is the insert payload for a provider profile.
@@ -70,11 +71,12 @@ type NewProviderRow struct {
 // ProviderUpdateRow is the update payload for a provider profile; the status is absent
 // because only the status commands write it.
 type ProviderUpdateRow struct {
-	ProviderType   string
-	NetworkTier    *string
-	ContractedFrom *time.Time
-	ContractedTo   *time.Time
-	Notes          *string
+	ProviderType                     string
+	NetworkTier                      *string
+	ContractedFrom                   *time.Time
+	ContractedTo                     *time.Time
+	Notes                            *string
+	RequirePractitionerDiplomaNumber bool
 }
 
 // OrganizationRecord is the relationship a provider profile hangs off.
@@ -169,6 +171,7 @@ type PractitionerRecord struct {
 	FullName              string
 	Title                 *string
 	BranchCode            *string
+	DiplomaNumber         *string
 	RegistrationAuthority string
 	MaskedRegistration    string
 	ValidFrom             *time.Time
@@ -186,6 +189,7 @@ type NewPractitionerRow struct {
 	FullName              string
 	Title                 *string
 	BranchCode            *string
+	DiplomaNumber         *string
 	RegistrationAuthority string
 	Cipher                []byte
 	Hash                  []byte
@@ -197,13 +201,14 @@ type NewPractitionerRow struct {
 // PractitionerUpdateRow is the update payload; the registration columns are absent because
 // a registration is ended and re-registered rather than rewritten.
 type PractitionerUpdateRow struct {
-	PersonID   *uuid.UUID
-	FullName   string
-	Title      *string
-	BranchCode *string
-	ValidFrom  *time.Time
-	ValidTo    *time.Time
-	Status     string
+	PersonID      *uuid.UUID
+	FullName      string
+	Title         *string
+	BranchCode    *string
+	DiplomaNumber *string
+	ValidFrom     *time.Time
+	ValidTo       *time.Time
+	Status        string
 }
 
 // AssignmentRecord is one provider.practitioner_location row joined with its location.
@@ -316,6 +321,7 @@ type Repository interface {
 	ReplaceCapabilities(ctx context.Context, tx pgx.Tx, tenantID, locationID uuid.UUID, rows []CapabilityRow) error
 
 	CreatePractitioner(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewPractitionerRow) (uuid.UUID, error)
+	PractitionerDiplomaRequired(ctx context.Context, tx pgx.Tx, tenantID, providerID uuid.UUID) (bool, error)
 	GetPractitioner(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, scope Scope, id uuid.UUID) (PractitionerRecord, error)
 	ListPractitioners(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, scope Scope, q PractitionerQuery) ([]PractitionerRecord, error)
 	UpdatePractitioner(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, scope Scope, id uuid.UUID, in PractitionerUpdateRow, expected int64) error

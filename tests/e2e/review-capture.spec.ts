@@ -114,7 +114,7 @@ test('provider portal: the case as a story, a treatment report, the stay, a retu
   await expect(page.getByTestId('stay-figures')).toBeVisible();
   await capture(page, 'provider-stay');
 
-  await rail.getByRole('link', { name: "Claim'ler" }).click();
+  await rail.getByRole('link', { name: 'Hasarlar' }).click();
   await expect(page.getByTestId('claim-table')).toBeVisible();
   await page.getByLabel('Durum').selectOption('RETURNED');
   await expect(page.getByTestId('claim-table').locator('tbody tr').first()).toContainText(
@@ -124,7 +124,7 @@ test('provider portal: the case as a story, a treatment report, the stay, a retu
   await expect(page.getByTestId('correction')).toBeVisible();
   await capture(page, 'provider-claim-returned');
 
-  await rail.getByRole('link', { name: "Claim'ler" }).click();
+  await rail.getByRole('link', { name: 'Hasarlar' }).click();
   await page.getByLabel('Durum').selectOption('APPROVED');
   await page.getByTestId('claim-table').getByRole('link').first().click();
   await expect(page.getByTestId('readiness')).toBeVisible();

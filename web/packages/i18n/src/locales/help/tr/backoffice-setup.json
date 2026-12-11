@@ -101,7 +101,7 @@
       },
       {
         "label": "Sağlık",
-        "body": "Kişinin sağlık vakaları ve claim'leri: referans, tarih, tutar ve durum. Bu görünümde tanı yer almaz."
+        "body": "Kişinin sağlık vakaları ve hasarları: referans, tarih, tutar ve durum. Bu görünümde tanı yer almaz."
       },
       { "label": "Konaklama", "body": "Kişinin rezervasyonları ve bekleme listesi kayıtları." },
       { "label": "Geri ödemeler", "body": "Kişinin geri ödeme başvuruları ve bunların durumu." },
@@ -423,7 +423,7 @@
   },
   "import": {
     "title": "İçe aktarma",
-    "purpose": "Bir dosyanın içe aktarma kaydı: dosyada ne geldiği, doğrulama ve eşleştirmenin ne bulduğu, hangi satırların karar beklediği ve işi bitiren iki komut.",
+    "purpose": "Yüklenen üye dosyasındaki kayıtları, doğrulama ve eşleştirme sonuçlarını, karar bekleyen satırları ve işi tamamlama seçeneklerini gösterir.",
     "sections": [
       {
         "label": "Özet",
@@ -503,7 +503,7 @@
   },
   "catalogDefinitions": {
     "title": "Hizmet tanımları",
-    "purpose": "Kurumun hizmet sözlüğüdür. Talep, fiyat, claim ve kural hep bir hizmet tanımını gösterir, bu yüzden liste tek bir tanımı hızlı bulmak için kurulmuştur.",
+    "purpose": "Kurumun hizmet sözlüğüdür. Talep, fiyat, hasar ve kural hep bir hizmet tanımını gösterir, bu yüzden liste tek bir tanımı hızlı bulmak için kurulmuştur.",
     "sections": [
       { "label": "Ad veya kod ara", "body": "Listeyi hizmetin adına ya da koduna göre süzer." },
       {
@@ -514,7 +514,7 @@
       { "label": "Durum", "body": "Yalnız aktif ya da yalnız pasif tanımları listeler." },
       {
         "label": "Kod",
-        "body": "Hizmetin değişmeyen kodu. Sözleşmeler ve claim kayıtları bu kodu gösterir."
+        "body": "Hizmetin değişmeyen kodu. Sözleşmeler ve hasar kayıtları bu kodu gösterir."
       },
       {
         "label": "Karşılama biçimi",
@@ -530,7 +530,7 @@
   },
   "catalogDefinitionNew": {
     "title": "Yeni hizmet tanımı",
-    "purpose": "Kataloğa yeni bir hizmet ekler. Kod bir kez yazılır ve bir daha değiştirilemez; sözleşmeler, fiyat satırları ve claim'ler bu kodu gösterir.",
+    "purpose": "Kataloğa yeni bir hizmet ekler. Kod bir kez yazılır ve bir daha değiştirilemez; sözleşmeler, fiyat satırları ve hasarlar bu kodu gösterir.",
     "sections": [
       {
         "label": "Kod",
@@ -602,7 +602,7 @@
       },
       {
         "label": "Sürüm",
-        "body": "Yayınlayanın baskısı. Aynı kod sistemi her yıl yeniden yayımlanabilir ve geçmiş bir claim kendi yılının baskısına göre okunur."
+        "body": "Yayınlayanın baskısı. Aynı kod sistemi her yıl yeniden yayımlanabilir ve geçmiş bir hasar kendi yılının baskısına göre okunur."
       },
       { "label": "Başlangıç", "body": "Sistemin geçerlilik dönemi." }
     ],
@@ -622,7 +622,7 @@
   },
   "codeSystem": {
     "title": "Kod sistemi",
-    "purpose": "Bir kod sisteminin bilgileri ve verdiğiniz tarihte geçerli olan kodları. Tarih bu sayfanın aslıdır: yayınlayan bir kodu yıl sonunda kaldırıp yerine yenisini verir, geçmiş bir claim de o günün listesine göre okunur.",
+    "purpose": "Bir kod sisteminin bilgileri ve verdiğiniz tarihte geçerli olan kodları. Tarih bu sayfanın aslıdır: yayınlayan bir kodu yıl sonunda kaldırıp yerine yenisini verir, geçmiş bir hasar da o günün listesine göre okunur.",
     "sections": [
       {
         "label": "Lisanslı içerik",
@@ -631,7 +631,7 @@
       { "label": "Kodlar", "body": "Sistemin kodları: kod, açıklama ve geçerlilik dönemi." },
       {
         "label": "Şu tarihte geçerli",
-        "body": "Listeyi verdiğiniz tarihte geçerli olan kodlara daraltır. Bugünün listesi geçmiş bir claim için doğru liste olmayabilir."
+        "body": "Listeyi verdiğiniz tarihte geçerli olan kodlara daraltır. Bugünün listesi geçmiş bir hasar için doğru liste olmayabilir."
       }
     ],
     "actions": [
@@ -735,7 +735,33 @@
   },
   "contractVersion": {
     "title": "Sözleşme sürümü",
-    "purpose": "Bir teklifin, bir ön onayın ve bir claim'in fiyatlandığı cetveldir. Taslak düzenlenir, incelemeye gönderilir ve başka bir yetkili yayınlar; yayınlanan sürüm bir daha değişmez.",
+    "purpose": "Bir teklifin, bir ön onayın ve bir hasarın fiyatlandığı cetveldir. Taslak düzenlenir, incelemeye gönderilir ve başka bir yetkili yayınlar; yayınlanan sürüm bir daha değişmez.",
+    "guideSteps": [
+      {
+        "label": "Durumu kontrol edin",
+        "body": "Taslakta fiyatları düzenleyin; incelemedeki sürümde tarih, para birimi ve fiyat satırlarını okuyun."
+      },
+      {
+        "label": "Yayımlama kararını verin",
+        "body": "Yayımla düğmesi yalnızca incelemedeki sürümün farklı bir yetkili yayımlayıcısına görünür. Onay penceresini okuyup işlemi tamamlayın."
+      },
+      {
+        "label": "Sonucu doğrulayın",
+        "body": "Sürüm rozetinin Yayında olduğunu ve yayın tarihini kontrol edin."
+      }
+    ],
+    "tips": [
+      {
+        "label": "Fiyat cetvelleri",
+        "body": "Birden çok cetvel varsa seçim alanından her birini açıp fiyat satırlarını karşılaştırın."
+      }
+    ],
+    "cautions": [
+      {
+        "label": "Yayımın etkisi",
+        "body": "Yayımlanan sürüm değiştirilemez ve sonraki fiyatlamada kullanılır; kendi gönderdiğiniz sürümü yayımlayamazsınız."
+      }
+    ],
     "sections": [
       {
         "label": "Sözleşme sürümü",
@@ -1066,7 +1092,7 @@
   },
   "organizationNew": {
     "title": "Yeni kurum",
-    "purpose": "Yeni bir tüzel kişiyi ve onunla kurulan ilişkiyi kaydeder. Aynı tanımlayıcıyı taşıyan kurum, sunucuda tek kayıtta birleştirilir.",
+    "purpose": "Yeni bir tüzel kişiyi ve kurumunuzla ilişkisini kaydeder. Aynı tanımlayıcıya sahip kurumlar tek kayıt olarak tutulur.",
     "sections": [
       {
         "label": "Ticari unvan",

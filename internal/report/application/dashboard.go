@@ -24,7 +24,7 @@ import (
 // number two screens round differently, and a total assembled from six queries is a total that is
 // wrong for the moment between the first and the sixth.
 func (s *Service) Dashboard(ctx context.Context, rc identity.RequestContext) (Dashboard, error) {
-	scope := scopeOf(rc)
+	scope := readScope(rc)
 	asOf := s.now().UTC()
 	out := Dashboard{AsOf: asOf}
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
@@ -42,11 +42,15 @@ func (s *Service) Dashboard(ctx context.Context, rc identity.RequestContext) (Da
 		if out.Settlements, err = s.repo.SettlementsDue(ctx, tx, rc.TenantID, scope, asOf); err != nil {
 			return err
 		}
-		if out.Reimbursements, err = s.repo.ReimbursementsAwaitingDecision(ctx, tx, rc.TenantID); err != nil {
+		if !scope.Restricted() {
+			if out.Reimbursements, err = s.repo.ReimbursementsAwaitingDecision(ctx, tx, rc.TenantID); err != nil {
+				return err
+			}
+			out.WorkItemsPastSLA, err = s.repo.WorkItemsPastSLA(ctx, tx, rc.TenantID, asOf)
 			return err
 		}
-		out.WorkItemsPastSLA, err = s.repo.WorkItemsPastSLA(ctx, tx, rc.TenantID, asOf)
-		return err
+		out.Reimbursements = ReimbursementFigure{RequestedTotal: "0"}
+		return nil
 	})
 	if err != nil {
 		return Dashboard{}, err

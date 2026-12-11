@@ -1,4 +1,5 @@
 import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
+import { ApiError } from '@kapsora/api-client';
 
 import { createMockServer } from '@kapsora/api-client/mocks/node';
 import { SessionProvider } from '@kapsora/auth';
@@ -15,7 +16,7 @@ import {
 } from '@tanstack/react-router';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ServicesProvider, createServices } from '../api';
 import { ImportDetailPage } from './ImportDetailPage';
@@ -224,6 +225,91 @@ describe('member import review', () => {
 });
 
 describe('member import commands', () => {
+  it('refreshes a stale apply summary without automatically replaying the command', async () => {
+    const { user, services } = await uploadFixtureFile();
+    const table = await screen.findByTestId('import-row-table');
+    await user.click(within(table).getByRole('button', { name: 'Atla' }));
+    await screen.findByText('Karar kaydedildi.');
+    const get = vi.spyOn(services.ops.imports, 'get');
+    const apply = vi.spyOn(services.ops.imports, 'apply').mockRejectedValueOnce(
+      new ApiError({
+        type: 'about:blank',
+        status: 412,
+        code: 'ETAG_MISMATCH',
+        title: 'Stale batch',
+        traceId: '',
+      }),
+    );
+    try {
+      await user.click(screen.getByRole('button', { name: /^Uygula$/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'İçe aktarmayı uygula' });
+      await user.click(within(dialog).getByRole('button', { name: /^Uygula$/ }));
+      await waitFor(() => expect(get).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(within(dialog).getByRole('button', { name: /^Uygula$/ })).toBeEnabled(),
+      );
+      expect(apply).toHaveBeenCalledTimes(1);
+      expect(within(dialog).getByRole('alert')).toHaveAttribute(
+        'data-problem-code',
+        'ETAG_MISMATCH',
+      );
+      await user.click(within(dialog).getByRole('button', { name: /^Uygula$/ }));
+      await waitFor(() =>
+        expect(screen.getByTestId('import-counters')).toHaveTextContent('Oluşturulan'),
+      );
+      expect(apply).toHaveBeenCalledTimes(2);
+    } finally {
+      get.mockRestore();
+      apply.mockRestore();
+    }
+  });
+
+  it('waits for a row decision and refreshed batch before allowing apply', async () => {
+    const { user, services } = await uploadFixtureFile();
+    const table = await screen.findByTestId('import-row-table');
+    let releaseDecision!: () => void;
+    const decisionGate = new Promise<void>((resolve) => {
+      releaseDecision = resolve;
+    });
+    let releaseRefresh!: () => void;
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    const originalReview = services.ops.imports.reviewRow;
+    const originalGet = services.ops.imports.get;
+    const refresh = vi.spyOn(services.ops.imports, 'get').mockImplementation(async (...args) => {
+      await refreshGate;
+      return originalGet(...args);
+    });
+    const review = vi
+      .spyOn(services.ops.imports, 'reviewRow')
+      .mockImplementation(async (...args) => {
+        await decisionGate;
+        return originalReview(...args);
+      });
+    try {
+      await user.click(within(table).getByRole('button', { name: 'Atla' }));
+      await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
+      expect(screen.getByRole('button', { name: /^Uygula$/ })).toBeDisabled();
+      releaseDecision();
+      await waitFor(() => expect(refresh).toHaveBeenCalled());
+      expect(screen.getByRole('button', { name: /^Uygula$/ })).toBeDisabled();
+      releaseRefresh();
+      await waitFor(() => expect(screen.getByRole('button', { name: /^Uygula$/ })).toBeEnabled());
+      await user.click(screen.getByRole('button', { name: /^Uygula$/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'İçe aktarmayı uygula' });
+      await user.click(within(dialog).getByRole('button', { name: /^Uygula$/ }));
+      await waitFor(() =>
+        expect(screen.getByTestId('import-counters')).toHaveTextContent('Oluşturulan'),
+      );
+    } finally {
+      releaseDecision();
+      releaseRefresh();
+      review.mockRestore();
+      refresh.mockRestore();
+    }
+  });
+
   it('applies the batch after confirming what it will act on', async () => {
     const { user } = await uploadFixtureFile();
     const table = await screen.findByTestId('import-row-table');

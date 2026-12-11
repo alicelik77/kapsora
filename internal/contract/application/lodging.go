@@ -29,14 +29,14 @@ type LodgingTermsResult struct {
 	RowVersion int64
 }
 
-// GetLodgingTerms returns the single lodging terms row of a version. A version with none
-// answers ErrLodgingTermsNotFound, which the transport turns into a 404: "not agreed yet"
-// and "agreed as zero" are different answers and a screen has to be able to tell them
-// apart. It is also the answer WP-I6-02 refuses a confirmation on.
+// GetLodgingTerms returns the single lodging terms row of a visible version. A version
+// with none answers ErrLodgingTermsNotFound, which the transport turns into a 404:
+// "not agreed yet" and "agreed as zero" are different answers. Hidden drafts and
+// unsubmitted proposals return ErrVersionNotFound first.
 func (s *Service) GetLodgingTerms(ctx context.Context, rc identity.RequestContext, versionID uuid.UUID) (LodgingTermsResult, error) {
 	var out LodgingTermsResult
 	err := db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
-		version, err := s.repo.GetVersion(ctx, tx, rc.TenantID, versionID)
+		version, err := s.readableVersion(ctx, tx, rc, versionID)
 		if err != nil {
 			return err
 		}

@@ -1,6 +1,9 @@
 # Go
 /bin/
 /dist/
+/internal/app/server/assets/backoffice/
+/internal/app/server/assets/provider/
+/internal/app/server/assets/member/
 *.exe
 *.test
 *.out
@@ -43,3 +46,11 @@ Thumbs.db
 # per-session; only config.json (the team default) is committed.
 .impeccable/*
 !.impeccable/config.json
+
+# Local run output: Playwright result folders per campaign, captured Vitest logs,
+# Python bytecode and scratch sqlc configs are evidence on one machine, not source.
+/test-results-*/
+*-vitest.log
+__pycache__/
+*.pyc
+/sqlc.*.tmp.yaml

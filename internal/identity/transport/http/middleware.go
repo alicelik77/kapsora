@@ -1,6 +1,7 @@
 package identityhttp
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,10 @@ import (
 
 // CSRFHeader carries the token returned by GET /api/v1/session.
 const CSRFHeader = "X-CSRF-Token"
+
+// suspendedSessionKey records why LoadSession omitted a cookie-backed session. Public
+// routes can continue, while protected routes map their unauthenticated result to 403.
+type suspendedSessionKey struct{}
 
 // Middleware loads the session and enforces CSRF on cookie-authenticated writes.
 type Middleware struct {
@@ -43,10 +48,14 @@ func (m *Middleware) LoadSession(next http.Handler) http.Handler {
 		}
 		session, err := m.svc.LoadSession(r.Context(), id)
 		if err != nil {
+			m.cookies.clear(w)
+			if errors.Is(err, application.ErrActorSuspended) {
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), suspendedSessionKey{}, true)))
+				return
+			}
 			if !errors.Is(err, identity.ErrSessionNotFound) {
 				m.logger.Error("session lookup failed", "error", err)
 			}
-			m.cookies.clear(w)
 			next.ServeHTTP(w, r)
 			return
 		}

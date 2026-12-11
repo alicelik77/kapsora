@@ -11,6 +11,7 @@ import (
 	"github.com/celikbros/kapsora/internal/audit"
 	"github.com/celikbros/kapsora/internal/health/domain"
 	"github.com/celikbros/kapsora/internal/identity"
+	"github.com/celikbros/kapsora/internal/platform/idempotency"
 )
 
 // ListDiagnoses returns the encounter's diagnoses, primary first.
@@ -32,16 +33,18 @@ func (s *Service) ListDiagnoses(ctx context.Context, rc identity.RequestContext,
 		if err := s.validateAccess(ctx, tx, req); err != nil {
 			return err
 		}
-		encounter, err := s.repo.GetEncounter(ctx, tx, rc.TenantID, encounterID, scopeOf(rc))
+		encounter, err := s.repo.GetEncounter(ctx, tx, rc.TenantID, encounterID, caseScopeFor(rc, PermissionCaseRead))
 		if err != nil {
 			return err
 		}
-		record, err := s.repo.GetCase(ctx, tx, rc.TenantID, encounter.CaseID, scopeOf(rc))
+		record, err := s.repo.GetCase(ctx, tx, rc.TenantID, encounter.CaseID, caseScopeFor(rc, PermissionCaseRead))
 		if err != nil {
 			return err
 		}
 		person = record.PersonID
-		d, decideErr := decide(rc, record.Sensitivity, req)
+		d, decideErr := decide(rc, record.Sensitivity, req, ClinicalResource{
+			PersonID: record.PersonID, ProviderOrganizationID: record.ProviderOrganizationID,
+		})
 		if decideErr != nil {
 			return decideErr
 		}
@@ -94,14 +97,23 @@ func (s *Service) PutDiagnoses(ctx context.Context, rc identity.RequestContext,
 
 	var out []DiagnosisRecord
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		encounter, err := s.repo.GetEncounter(ctx, tx, rc.TenantID, encounterID, scopeOf(rc))
+		encounter, err := s.repo.GetEncounter(ctx, tx, rc.TenantID, encounterID, caseScopeFor(rc, PermissionCaseManage))
 		if err != nil {
 			return err
 		}
-		record, err := s.repo.LockCase(ctx, tx, rc.TenantID, encounter.CaseID, scopeOf(rc))
+		record, err := s.repo.LockCase(ctx, tx, rc.TenantID, encounter.CaseID, caseScopeFor(rc, PermissionCaseManage))
 		if err != nil {
 			return err
 		}
+		if !ClinicalGrantFor(rc, PermissionClinicalRead, ClinicalResource{
+			PersonID: record.PersonID, ProviderOrganizationID: record.ProviderOrganizationID,
+		}) {
+			return ErrClinicalReadRequired
+		}
+		idempotency.RecordClinicalAuthority(ctx, idempotency.ClinicalAuthority{
+			Kind: "DIAGNOSES", ResourceID: encounterID, PersonID: record.PersonID,
+			ProviderOrganizationID: record.ProviderOrganizationID, Projection: "AUTHORING",
+		})
 		if record.Status == domain.StatusClosed {
 			return ErrCaseClosed
 		}
@@ -184,6 +196,9 @@ func (s *Service) PutDiagnoses(ctx context.Context, rc identity.RequestContext,
 func (s *Service) ListAccessLog(ctx context.Context, rc identity.RequestContext,
 	personID *uuid.UUID, cursor string, limit int,
 ) (AccessLogPage, error) {
+	if !CanReadTenantAccessLog(rc) {
+		return AccessLogPage{}, identity.ErrPermissionDenied
+	}
 	after, pageSize, err := s.paging(cursor, limit)
 	if err != nil {
 		return AccessLogPage{}, err

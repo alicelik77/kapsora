@@ -1,6 +1,40 @@
 export const WORKLOADS = ['read', 'write', 'eligibility', 'hold', 'import'];
 export const LATENCY_LIMITS = { read: 300, write: 700, eligibility: 1500, hold: 1000 };
 
+// These are the runner's own settings, not a copy of the target's auth policy.
+// Passing this optimistic pacing bound does not prove authentication feasibility.
+export const LOGIN_SETUP_BUDGET_SECONDS = 30 * 60;
+export const LOGIN_DELAY_SECONDS = 1;
+
+export function validateLoginSetupFeasibility(fixture, workloads) {
+  const contexts = uniqueAccounts(fixture, workloads).length;
+  const minimumSeconds = contexts * LOGIN_DELAY_SECONDS;
+  if (minimumSeconds >= LOGIN_SETUP_BUDGET_SECONDS) {
+    throw new Error(
+      `Setup needs ${contexts} distinct logins; its pacing alone needs ${minimumSeconds} seconds against a ${LOGIN_SETUP_BUDGET_SECONDS}-second budget. Use a real distributed setup design; this run was rejected before login.`,
+    );
+  }
+  return { contexts, minimumSeconds };
+}
+
+const SECRET_FIELDS = new Set([
+  'password',
+  'cookie',
+  'csrftoken',
+  'authorization',
+  'accesstoken',
+  'refreshtoken',
+  'sessiontoken',
+  'secret',
+]);
+
+function containsSecretField(value) {
+  if (!value || typeof value !== 'object') return false;
+  return Object.entries(value).some(
+    ([name, child]) => SECRET_FIELDS.has(name.toLowerCase()) || containsSecretField(child),
+  );
+}
+
 export function validateFixture(fixture, mode) {
   if (!['smoke', 'load'].includes(mode)) throw new Error('Mode must be smoke or load.');
   if (fixture.version !== 1 || fixture.synthetic !== true) {
@@ -13,6 +47,9 @@ export function validateFixture(fixture, mode) {
   if (mode === 'load' && fixture.environment.kind !== 'dedicated-load') {
     throw new Error('Load mode requires a designated dedicated-load environment.');
   }
+  if (containsSecretField(fixture)) {
+    throw new Error('Credentials and sessions must not be stored in fixtures.');
+  }
   for (const workload of WORKLOADS) {
     const cases = fixture.cases?.[workload];
     if (!Array.isArray(cases) || cases.length === 0) throw new Error(`Missing ${workload} cases.`);
@@ -23,9 +60,6 @@ export function validateFixture(fixture, mode) {
         !item.tenantId
       ) {
         throw new Error(`Invalid ${workload} account context.`);
-      }
-      if ('password' in item || 'cookie' in item || 'csrfToken' in item) {
-        throw new Error('Credentials and sessions must not be stored in fixtures.');
       }
       if (workload === 'read' && !/^\/api\/v1\/[a-z-]+(?:\?limit=\d+)?$/.test(item.path ?? '')) {
         throw new Error('Read cases must use a fixed collection path.');
@@ -115,6 +149,57 @@ export function selectedWorkloads(raw, mode) {
   return selected;
 }
 
+export function validateSmokeTarget(fixture, workloads) {
+  if (
+    workloads.some((name) => name !== 'read') &&
+    !['disposable', 'dedicated-load'].includes(fixture.environment.kind)
+  ) {
+    throw new Error('Mutating smoke workflows require a designated disposable target.');
+  }
+}
+
+export function validateApplyRehearsal(fixture, mode, workloads, targetName) {
+  if (
+    mode !== 'smoke' ||
+    workloads.length !== WORKLOADS.length ||
+    !['disposable', 'dedicated-load'].includes(fixture.environment.kind) ||
+    targetName !== fixture.environment.name ||
+    fixture.cases.import.some((item) => item.rows > 5)
+  ) {
+    throw new Error(
+      'Import apply rehearsal requires the exact designated target and a five-flow, at-most-five-row smoke.',
+    );
+  }
+}
+
+export function importRowsReconciled(batch, expectedRows) {
+  return (
+    batch.rowCount === expectedRows &&
+    batch.counters?.valid === expectedRows &&
+    batch.counters.invalid === 0 &&
+    batch.counters.conflict === 0
+  );
+}
+
+export function boundedRetryAfterSeconds(raw) {
+  if (!/^[1-9]\d*$/.test(raw ?? '')) throw new Error('Invalid login Retry-After.');
+  const seconds = Number(raw);
+  if (!Number.isSafeInteger(seconds) || seconds > 30)
+    throw new Error('Login Retry-After exceeds the preflight bound.');
+  return seconds;
+}
+
+export function rethrowAfterAuthCleanup(error, hasCookie, logout, recordCleanupFailure) {
+  if (hasCookie) {
+    try {
+      logout();
+    } catch {
+      recordCleanupFailure();
+    }
+  }
+  throw error;
+}
+
 export function sameSnapshot(before, after) {
   const canonical = (value) =>
     Array.isArray(value)
@@ -188,7 +273,7 @@ export function optionsFor(mode, profile = {}, workloads = WORKLOADS) {
   return {
     scenarios,
     thresholds,
-    setupTimeout: '30m',
+    setupTimeout: `${LOGIN_SETUP_BUDGET_SECONDS}s`,
     teardownTimeout: '2m',
     discardResponseBodies: true,
     summaryTrendStats: ['min', 'avg', 'med', 'p(95)', 'p(99)', 'max'],
@@ -210,7 +295,7 @@ export function csvForRows(count, prefix, from, planCode) {
     digits.push((((odd * 7 - even) % 10) + 10) % 10);
     digits.push(digits.reduce((sum, digit) => sum + digit, 0) % 10);
     rows.push(
-      `${prefix}-${i},Load,,Synthetic,1990-01-01,FEMALE,${digits.join('')},${prefix}-${i},${prefix}-${i},EMPLOYEE,,,${from},,${planCode}`,
+      `${prefix}-${i},Load,,Synthetic,1990-01-01,FEMALE,${digits.join('')},${prefix}-${i},,PRINCIPAL,,,${from},,${planCode}`,
     );
   }
   return rows.join('\n') + '\n';

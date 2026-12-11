@@ -29,7 +29,10 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 
 import { parseIssueMessage, problemOf } from '../problems';
-import { useCreatePlan, usePlans, useProgram, useUpdateProgram } from './queries';
+import { ProgramAdmissionService } from './ProgramAdmissionService';
+import { ProvisionTemplatePolicyPanel } from './ProvisionTemplatePolicyPanel';
+import { StayQuantityProfilePanel } from './StayQuantityProfilePanel';
+import { useCreatePlan, usePlans, useProgram, useProgramTypes, useUpdateProgram } from './queries';
 import { PROGRAM_TRANSITIONS, planFormSchema, type PlanFormValues } from './schema';
 
 /** One program with the plans underneath it. */
@@ -40,6 +43,7 @@ export function ProgramDetailPage() {
   const canManage = usePermission('program.manage');
   const canManagePlan = usePermission('plan.manage');
   const program = useProgram(programId);
+  const programTypes = useProgramTypes();
   const plans = usePlans(programId);
   const update = useUpdateProgram(programId);
   const createPlan = useCreatePlan(programId);
@@ -132,7 +136,13 @@ export function ProgramDetailPage() {
           <h2 className="text-base font-semibold">{t('programs.detailTitle')}</h2>
           <dl className="mt-3 grid grid-cols-[max-content_minmax(0,1fr)] [&>dd]:min-w-0 [&>dd]:break-words gap-x-6 gap-y-2 text-sm">
             <dt className="text-fg-muted">{t('programs.fields.programType')}</dt>
-            <dd>{t(`programs.types.${row.programType}`, { defaultValue: row.programType })}</dd>
+            <dd>
+              {t(`programs.types.${row.programType}`, {
+                defaultValue:
+                  programTypes.data?.find((type) => type.code === row.programType)?.displayName ??
+                  row.programType,
+              })}
+            </dd>
             <dt className="text-fg-muted">{t('programs.fields.sponsorOrganization')}</dt>
             <dd>{row.sponsorDisplayName ?? t('common.none')}</dd>
             <dt className="text-fg-muted">{t('programs.fields.payerOrganization')}</dt>
@@ -184,8 +194,8 @@ export function ProgramDetailPage() {
               <Table data-testid="plan-table">
                 <THead>
                   <TR>
-                    <TH>{t('plans.columns.code')}</TH>
                     <TH>{t('plans.columns.name')}</TH>
+                    <TH>{t('plans.columns.code')}</TH>
                     <TH>{t('plans.columns.versions')}</TH>
                     <TH>{t('plans.columns.status')}</TH>
                   </TR>
@@ -194,9 +204,6 @@ export function ProgramDetailPage() {
                   {planRows.map((plan) => (
                     <TR key={plan.id}>
                       <TD>
-                        <code className="font-mono text-xs">{plan.code}</code>
-                      </TD>
-                      <TD>
                         <Link
                           to="/plans/$planId"
                           params={{ planId: plan.id }}
@@ -204,6 +211,9 @@ export function ProgramDetailPage() {
                         >
                           {plan.name}
                         </Link>
+                      </TD>
+                      <TD>
+                        <code className="font-mono text-xs">{plan.code}</code>
                       </TD>
                       <TD>{plan.versions.length}</TD>
                       <TD>
@@ -219,6 +229,10 @@ export function ProgramDetailPage() {
           )}
         </Card>
       </div>
+
+      {row.status === 'ACTIVE' ? <ProgramAdmissionService programId={programId} /> : null}
+      <ProvisionTemplatePolicyPanel programId={programId} />
+      <StayQuantityProfilePanel programId={programId} />
 
       <Dialog
         open={adding}

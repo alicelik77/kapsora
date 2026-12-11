@@ -107,15 +107,16 @@ BEGIN
 END
 $$;
 
--- Application role privileges are granted only when the role exists. Creating the
--- role is an environment concern (deploy/compose init script, ops runbook), never a
--- migration. The role must NOT have BYPASSRLS and must not own tables.
+-- Legacy two-role deployments grant to kapsora_app only when that role exists.
+-- The one-owner panel startup sets kapsora.skip_legacy_grants locally for each
+-- migration transaction, so a similarly named global role cannot affect it.
 CREATE OR REPLACE FUNCTION platform.grant_app_schema_usage(
     schema_name text,
     privileges text DEFAULT 'SELECT, INSERT, UPDATE, DELETE')
 RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kapsora_app') THEN
+    IF current_setting('kapsora.skip_legacy_grants', true) IS DISTINCT FROM 'on'
+       AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kapsora_app') THEN
         EXECUTE format('GRANT USAGE ON SCHEMA %I TO kapsora_app', schema_name);
         EXECUTE format('GRANT %s ON ALL TABLES IN SCHEMA %I TO kapsora_app', privileges, schema_name);
     END IF;

@@ -1,8 +1,13 @@
 export { Badge, statusTone } from './Badge';
 export type { BadgeTone } from './Badge';
+export { AppIcon } from './AppIcon';
+export type { AppIconProps } from './AppIcon';
 export { Button } from './Button';
 export type { ButtonProps, ButtonSize, ButtonVariant } from './Button';
 export { cn } from './cn';
+export { CodeLabel } from './CodeLabel';
+export { ServiceLabel } from './ServiceLabel';
+export type { CodeVocabulary } from './CodeLabel';
 export { Dialog, DialogClose } from './Dialog';
 export type { DialogProps } from './Dialog';
 export { DropdownMenu } from './DropdownMenu';
@@ -15,14 +20,26 @@ export {
   HelpButton,
   HelpDrawer,
   HelpHint,
+  HelpTaskLauncher,
   PageHelpContent,
   matchHelpKey,
   pageHelpFor,
+  taskForPath,
+  tasksForPath,
+  useHelpTask,
 } from './Help';
-export type { HelpButtonProps, HelpDrawerProps, HelpHintProps } from './Help';
+export type { HelpButtonProps, HelpDrawerProps, HelpHintProps, HelpTask } from './Help';
+export { GuidedTour, useOnboardingTour } from './OnboardingTour';
+export type {
+  GuidedTourProps,
+  TourScope,
+  TourStep,
+  UseOnboardingTourOptions,
+} from './OnboardingTour';
 export { Input, Textarea } from './Input';
 export type { InputProps, TextareaProps } from './Input';
 export { PasswordInput } from './PasswordInput';
+export { PasswordChangeForm } from './PasswordChangeForm';
 export type { PasswordInputProps } from './PasswordInput';
 export { DEMO_ACCOUNTS, DEMO_PASSWORD, DemoAccounts } from './DemoAccounts';
 export type { DemoAccount } from './DemoAccounts';
@@ -46,3 +63,6 @@ export type { TabDefinition, TabsProps } from './Tabs';
 export { ToastProvider, useToast } from './Toast';
 export type { ToastMessage, ToastTone } from './Toast';
 export { useMinWidth } from './useMinWidth';
+export { useDemoAvailability } from './useDemoAvailability';
+export type { DemoAvailability, DemoLoginMode } from './useDemoAvailability';
+export { selectDemoAccount } from './demoSelection';

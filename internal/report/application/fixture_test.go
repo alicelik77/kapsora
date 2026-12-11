@@ -186,12 +186,17 @@ func newFixture(t *testing.T) *fixture { //nolint:funlen // one linear fixture r
 // one.
 func (f *fixture) readerRC() identity.RequestContext {
 	return identity.RequestContext{
-		TenantID: f.tenant, MembershipID: uuid.New(),
+		TenantID: f.tenant, MembershipID: uuid.New(), App: identity.AppBackoffice,
 		Principal: identity.Principal{ActorID: f.actor},
 		Permissions: map[string]struct{}{
 			application.PermissionRead:            {},
 			application.PermissionExport:          {},
 			application.PermissionExportSensitive: {},
+		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:            {{Type: "TENANT"}},
+			application.PermissionExport:          {{Type: "TENANT"}},
+			application.PermissionExportSensitive: {{Type: "TENANT"}},
 		},
 	}
 }
@@ -200,11 +205,15 @@ func (f *fixture) readerRC() identity.RequestContext {
 // refusal is about.
 func (f *fixture) plainExporterRC() identity.RequestContext {
 	return identity.RequestContext{
-		TenantID: f.tenant, MembershipID: uuid.New(),
+		TenantID: f.tenant, MembershipID: uuid.New(), App: identity.AppBackoffice,
 		Principal: identity.Principal{ActorID: f.actor},
 		Permissions: map[string]struct{}{
 			application.PermissionRead:   {},
 			application.PermissionExport: {},
+		},
+		PermissionScopes: map[string][]identity.Scope{
+			application.PermissionRead:   {{Type: "TENANT"}},
+			application.PermissionExport: {{Type: "TENANT"}},
 		},
 	}
 }
@@ -213,10 +222,14 @@ func (f *fixture) plainExporterRC() identity.RequestContext {
 // ORGANIZATION grant, exactly as PROVIDER_BILLING is issued.
 func (f *fixture) providerRC(org uuid.UUID) identity.RequestContext {
 	rc := f.readerRC()
+	rc.App = identity.AppProvider
 	rc.Principal = identity.Principal{ActorID: f.other}
 	rc.Scopes = []identity.Scope{{
 		Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: org, Valid: true},
 	}}
+	for permission := range rc.PermissionScopes {
+		rc.PermissionScopes[permission] = append([]identity.Scope(nil), rc.Scopes...)
+	}
 	return rc
 }
 

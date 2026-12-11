@@ -2,6 +2,7 @@ import { ApiError, type PersonStatus, type PersonSummary } from '@kapsora/api-cl
 import { usePermission } from '@kapsora/auth';
 import { useTranslation } from '@kapsora/i18n';
 import {
+  AppIcon,
   Badge,
   Button,
   EmptyState,
@@ -39,8 +40,10 @@ export function PersonListPage() {
   const navigate = useNavigate();
   const search = useSearch({ from: '/app/people' });
   const canManage = usePermission('member.manage');
+  const canReadEntitlements = usePermission('entitlement.read');
   const canSearchIdentifier = usePermission('member.identifier.search');
   const [q, setQ] = useState(search.q ?? '');
+  const [submitted, setSubmitted] = useState(false);
   const [identifierOpen, setIdentifierOpen] = useState(false);
   const [trail, setTrail] = useState<string[]>([]);
 
@@ -53,6 +56,7 @@ export function PersonListPage() {
 
   function applyFilters(event: FormEvent) {
     event.preventDefault();
+    setSubmitted(true);
     setTrail([]);
     void navigate({
       to: '/people',
@@ -118,21 +122,37 @@ export function PersonListPage() {
         }
       />
 
-      <form onSubmit={applyFilters} className="mb-4 flex flex-wrap items-end gap-2" role="search">
-        <label className="grid gap-1 text-sm">
+      <form
+        onSubmit={applyFilters}
+        className="border-line bg-surface-raised mb-5 flex flex-wrap items-end gap-3 rounded-xl border p-4 sm:p-5"
+        role="search"
+        data-tour={
+          submitted && q.trim() === (search.q ?? '') && !query.isFetching && !query.isPending
+            ? 'person-results-loaded'
+            : undefined
+        }
+      >
+        <label className="grid min-w-0 flex-[1_1_16rem] gap-2 text-sm">
           <span className="font-medium">{t('people.search')}</span>
-          <Input
-            name="q"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            className="w-64"
-            aria-describedby="people-search-hint"
-          />
-          <span id="people-search-hint" className="text-fg-muted text-xs">
-            {t('people.searchHint')}
+          <span className="relative block">
+            <AppIcon
+              name="search"
+              className="text-fg-muted pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
+            />
+            <Input
+              name="q"
+              data-tour="person-search"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value);
+                setSubmitted(false);
+              }}
+              className="w-full pl-10"
+              aria-describedby="people-search-hint"
+            />
           </span>
         </label>
-        <label className="grid gap-1 text-sm">
+        <label className="grid min-w-0 flex-[0_1_12rem] gap-2 text-sm">
           <span className="font-medium">{t('people.statusFilter')}</span>
           <Select
             name="status"
@@ -143,10 +163,10 @@ export function PersonListPage() {
               value: status,
               label: t(`people.statuses.${status}`),
             }))}
-            className="w-48"
+            className="w-full"
           />
         </label>
-        <Button type="submit" variant="secondary">
+        <Button type="submit" data-tour="person-search-submit">
           {t('common.search')}
         </Button>
         {search.q || search.status ? (
@@ -161,6 +181,9 @@ export function PersonListPage() {
             {t('common.clear')}
           </Button>
         ) : null}
+        <p id="people-search-hint" className="text-fg-muted basis-full text-xs">
+          {t('people.searchHint')}
+        </p>
       </form>
 
       <ProblemAlert
@@ -179,7 +202,9 @@ export function PersonListPage() {
           <Spinner /> {t('common.loading')}
         </div>
       ) : rows.length === 0 ? (
-        <EmptyState title={t('people.empty')} description={t('people.emptyHint')} />
+        <div data-tour="person-empty">
+          <EmptyState title={t('people.empty')} description={t('people.emptyHint')} />
+        </div>
       ) : (
         <>
           <Table aria-busy={query.isFetching || undefined} data-testid="person-table">
@@ -188,6 +213,7 @@ export function PersonListPage() {
                 <TH>{t('people.columns.displayName')}</TH>
                 <TH>{t('people.columns.identifier')}</TH>
                 <TH>{t('people.columns.status')}</TH>
+                {canReadEntitlements ? <TH>{t('people.columns.wallet')}</TH> : null}
               </TR>
             </THead>
             <TBody>
@@ -196,8 +222,9 @@ export function PersonListPage() {
                   <TD>
                     <Link
                       to="/people/$personId"
+                      data-tour="person-result"
                       params={{ personId: person.id }}
-                      className="font-medium underline-offset-2 hover:underline"
+                      className="text-fg hover:text-primary font-semibold underline-offset-4 hover:underline"
                     >
                       {person.displayName}
                     </Link>
@@ -212,6 +239,20 @@ export function PersonListPage() {
                       {t(`people.statuses.${person.status}`)}
                     </Badge>
                   </TD>
+                  {canReadEntitlements ? (
+                    <TD>
+                      <Link
+                        to="/people/$personId"
+                        params={{ personId: person.id }}
+                        search={{ tab: 'entitlements' }}
+                        data-testid="person-wallet-link"
+                        className="text-primary inline-flex items-center gap-2 font-medium underline-offset-4 hover:underline"
+                      >
+                        {t('people.columns.wallet')}
+                        <AppIcon name="arrow-right" className="size-4" />
+                      </Link>
+                    </TD>
+                  ) : null}
                 </TR>
               ))}
             </TBody>

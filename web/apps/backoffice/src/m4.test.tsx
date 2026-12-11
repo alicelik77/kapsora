@@ -297,17 +297,23 @@ describe('worklist', () => {
     await login('admin.a');
     await history.push('/worklist?view=overdue');
     const table = await screen.findByTestId('worklist-table');
-    const lateRows = within(table)
-      .getAllByRole('row')
-      .filter((r) => r.getAttribute('data-late') === 'true');
+    const lateRows = await waitFor(() => {
+      const rows = within(table)
+        .getAllByRole('row')
+        .filter((r) => r.getAttribute('data-late') === 'true');
+      expect(rows.length).toBeGreaterThan(0);
+      return rows;
+    });
     expect(lateRows.length).toBeGreaterThan(0);
     for (const r of lateRows) expect(r).toHaveTextContent('Gecikti');
 
     await history.push('/worklist?view=mine');
     const mine = await screen.findByTestId('worklist-table');
-    for (const r of within(mine).getAllByRole('row').slice(1)) {
-      expect(r).toHaveTextContent('siz');
-    }
+    await waitFor(() => {
+      const rows = within(mine).getAllByRole('row').slice(1);
+      expect(rows.length).toBeGreaterThan(0);
+      for (const r of rows) expect(r).toHaveTextContent('siz');
+    });
   });
 });
 
@@ -327,4 +333,45 @@ describe('notifications', () => {
     // The reason is on the row, not behind a click: a silent nothing is what this forbids.
     expect(row.textContent).toMatch(/istemiyor|sessiz saat|şablon yok|adres yok|sağlayıcı yok/);
   });
+});
+
+describe('required document readiness', () => {
+  it.each(['PENDING', 'SCANNING', 'INFECTED', 'FAILED', 'PURGED', 'CLEAN'] as const)(
+    'keeps required evidence outstanding unless downloadable: %s',
+    async (state) => {
+      const record = api.world.serviceRequests.find((r) => {
+        const types = r.requiredDocumentTypes ?? [];
+        const linked = api.world.documentLinks.filter((l) => l.aggregateId === r.id);
+        return (
+          r.tenantId === tenantA().id &&
+          types.length > 0 &&
+          types.every((code) => linked.some((l) => l.documentTypeCode === code))
+        );
+      });
+      expect(record).toBeDefined();
+      const ids = new Set(
+        api.world.documentLinks
+          .filter((l) => l.aggregateId === record!.id)
+          .map((l) => l.documentId),
+      );
+      const documents = api.world.documents.filter((d) => ids.has(d.id));
+      expect(documents.length).toBeGreaterThan(0);
+      for (const doc of documents) {
+        doc.scanStatus = state === 'PURGED' ? 'CLEAN' : state;
+        doc.bucket = doc.scanStatus === 'CLEAN' ? 'secure' : 'quarantine';
+        doc.purgedAt = state === 'PURGED' ? new Date().toISOString() : null;
+      }
+      mount(`/requests/${record!.id}`);
+      await login('admin.a');
+      await screen.findByTestId('documents-table');
+      const missing = screen.queryByRole('heading', { name: 'Eksik belgeler' });
+      if (state === 'CLEAN') expect(missing).toBeNull();
+      else {
+        expect(missing).toBeInTheDocument();
+        for (const code of record!.requiredDocumentTypes!) {
+          expect(within(missing!.closest('section')!).getByText(code)).toBeInTheDocument();
+        }
+      }
+    },
+  );
 });

@@ -368,6 +368,36 @@ func TestResolveIsDeterministic(t *testing.T) {
 	}
 }
 
+// TestResolveAddsBackAHoldOnlyOnItsOwnAccount: a line asking for 10 against an account with 4
+// unreserved and 6 held for it is eligible when the hold is on the account the line resolves
+// to, or names no account (the booking confirmation's shape), and is not when the hold is on
+// another account. The balance reported stays the account's own 4 in every case.
+func TestResolveAddsBackAHoldOnlyOnItsOwnAccount(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		heldOn uuid.UUID
+		want   string
+	}{
+		{"own account", accountDental, eligibility.ItemEligible},
+		{"no account named", uuid.Nil, eligibility.ItemEligible},
+		{"another account", accountShared, eligibility.ItemIneligible},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := base()
+			in.Accounts[0].Available = domain.MustQuantity("4")
+			in.Items[0].AlreadyHeld = domain.MustQuantity("6")
+			in.Items[0].HeldOn = tc.heldOn
+			got := eligibility.Resolve(in).Items[0]
+			if got.Outcome != tc.want {
+				t.Fatalf("outcome = %s, want %s", got.Outcome, tc.want)
+			}
+			if got.AvailableQuantity == nil || got.AvailableQuantity.String() != "4" {
+				t.Fatalf("reported balance = %v, want the account's own 4", got.AvailableQuantity)
+			}
+		})
+	}
+}
+
 // TestSelectEnrollmentsBoundaries pins the half-open period rule the whole module uses.
 func TestSelectEnrollmentsBoundaries(t *testing.T) {
 	enrollments := []eligibility.Enrollment{{

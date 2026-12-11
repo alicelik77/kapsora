@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/celikbros/kapsora/internal/audit"
 	"github.com/celikbros/kapsora/internal/identity"
@@ -25,8 +26,9 @@ type TenantSummary struct {
 
 // Membership is an actor's active membership in a tenant.
 type Membership struct {
-	ID     uuid.UUID
-	Tenant TenantSummary
+	ID        uuid.UUID
+	Tenant    TenantSummary
+	ActorType identity.ActorType
 }
 
 // Grant is one access grant valid now: the scope it carries and the permissions of its role.
@@ -40,6 +42,84 @@ type Grant struct {
 // because which of them apply depends on the app a request comes from (identity.App).
 type Grants struct {
 	Items []Grant
+}
+
+// CanReadTenantUsers requires the permission and TENANT scope on the same current grant.
+// Flattened permissions and scopes cannot prove that relationship.
+func (g Grants) CanReadTenantUsers() bool {
+	return g.hasTenantPermission("identity.user.read")
+}
+
+func (g Grants) CanManageTenantUsers() bool {
+	return g.hasTenantPermission("identity.user.manage")
+}
+
+func (g Grants) CanManageTenantRoles() bool {
+	return g.hasTenantPermission("identity.user.read") && g.hasTenantPermission("identity.role.manage")
+}
+
+func (g Grants) CanReadTenantSettings() bool {
+	return g.hasTenantPermission("platform.tenant_settings.read")
+}
+
+func (g Grants) CanManageTenantSettings() bool {
+	return g.CanReadTenantSettings() && g.hasTenantPermission("platform.tenant_settings.manage")
+}
+
+func (g Grants) CanReadHealthFinancePolicy() bool {
+	return g.hasTenantPermission(PermissionHealthFinancePolicyRead)
+}
+func (g Grants) CanDraftHealthFinancePolicy() bool {
+	return g.CanReadHealthFinancePolicy() && g.hasTenantPermission(PermissionHealthFinancePolicyDraft)
+}
+func (g Grants) CanPublishHealthFinancePolicy() bool {
+	return g.CanReadHealthFinancePolicy() && g.hasTenantPermission(PermissionHealthFinancePolicyPublish)
+}
+
+func (g Grants) hasTenantPermission(code string) bool {
+	for _, grant := range g.Items {
+		if grant.Scope.Type != ScopeTenant {
+			continue
+		}
+		for _, permission := range grant.Permissions {
+			if permission == code {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// canReadEntitlementsUnrestricted preserves the permission and scope of the
+// same eligible grant before For merges grants into the request context.
+func (g Grants) canReadEntitlementsUnrestricted(app identity.App) bool {
+	for _, grant := range g.Items {
+		if grant.Scope.Type == identity.ScopePerson ||
+			(app != identity.AppAny && identity.AppOfScope(grant.Scope.Type) != app) {
+			continue
+		}
+		for _, permission := range grant.Permissions {
+			if permission == "entitlement.read" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nonPersonPermissions preserves same-grant authority before For merges grants.
+func (g Grants) nonPersonPermissions(app identity.App) map[string]struct{} {
+	permissions := make(map[string]struct{})
+	for _, grant := range g.Items {
+		if grant.Scope.Type == identity.ScopePerson ||
+			(app != identity.AppAny && identity.AppOfScope(grant.Scope.Type) != app) {
+			continue
+		}
+		for _, permission := range grant.Permissions {
+			permissions[permission] = struct{}{}
+		}
+	}
+	return permissions
 }
 
 // For is what the grants give a request from app: the union of the permissions of the grants
@@ -111,9 +191,17 @@ func (g Grants) SelfPerson() uuid.NullUUID {
 
 // TenantContext is what the frontend needs to render one tenant for the user.
 type TenantContext struct {
-	Membership  Membership
-	Permissions []string
-	Scopes      []identity.Scope
+	Membership                    Membership
+	Permissions                   []string
+	Scopes                        []identity.Scope
+	CanReadTenantUsers            bool
+	CanManageTenantUsers          bool
+	CanManageTenantRoles          bool
+	CanReadTenantSettings         bool
+	CanManageTenantSettings       bool
+	CanReadHealthFinancePolicy    bool
+	CanDraftHealthFinancePolicy   bool
+	CanPublishHealthFinancePolicy bool
 	// PersonID is the person this account acts for in this tenant, resolved from its
 	// PERSON scope (migration 000039). It is null for every actor that is not a member, and
 	// for a member account asked about by any app but the member app. The frontend reads it
@@ -131,12 +219,20 @@ type TenantContext struct {
 func tenantContext(m Membership, g Grants, app identity.App) TenantContext {
 	perms, scopes := g.For(app)
 	return TenantContext{
-		Membership:   m,
-		Permissions:  perms,
-		Scopes:       scopes,
-		PersonID:     identity.PersonFromScopes(scopes),
-		Apps:         g.Apps(),
-		SelfPersonID: g.SelfPerson(),
+		Membership:                    m,
+		Permissions:                   perms,
+		Scopes:                        scopes,
+		CanReadTenantUsers:            g.CanReadTenantUsers() && (app == identity.AppAny || app == identity.AppBackoffice),
+		CanManageTenantUsers:          g.CanManageTenantUsers() && (app == identity.AppAny || app == identity.AppBackoffice),
+		CanManageTenantRoles:          g.CanManageTenantRoles() && (app == identity.AppAny || app == identity.AppBackoffice),
+		CanReadTenantSettings:         m.ActorType == identity.ActorHuman && g.CanReadTenantSettings() && (app == identity.AppAny || app == identity.AppBackoffice),
+		CanManageTenantSettings:       m.ActorType == identity.ActorHuman && g.CanManageTenantSettings() && (app == identity.AppAny || app == identity.AppBackoffice),
+		CanReadHealthFinancePolicy:    m.ActorType == identity.ActorHuman && g.CanReadHealthFinancePolicy() && (app == identity.AppAny || app == identity.AppBackoffice),
+		CanDraftHealthFinancePolicy:   m.ActorType == identity.ActorHuman && g.CanDraftHealthFinancePolicy() && (app == identity.AppAny || app == identity.AppBackoffice),
+		CanPublishHealthFinancePolicy: m.ActorType == identity.ActorHuman && g.CanPublishHealthFinancePolicy() && (app == identity.AppAny || app == identity.AppBackoffice),
+		PersonID:                      identity.PersonFromScopes(scopes),
+		Apps:                          g.Apps(),
+		SelfPersonID:                  g.SelfPerson(),
 	}
 }
 
@@ -147,6 +243,13 @@ type AuthorizationRepository interface {
 	FindActiveMembership(ctx context.Context, actorID, tenantID uuid.UUID) (Membership, error)
 	ListMemberships(ctx context.Context, actorID uuid.UUID) ([]Membership, error)
 	ResolveGrants(ctx context.Context, tenantID, membershipID uuid.UUID) (Grants, error)
+}
+
+// TransactionAuthorizationRepository reloads membership and grant provenance on
+// the caller's connection after a transaction lock wait.
+type TransactionAuthorizationRepository interface {
+	FindActiveMembershipTx(context.Context, pgx.Tx, uuid.UUID, uuid.UUID) (Membership, error)
+	ResolveGrantsTx(context.Context, pgx.Tx, uuid.UUID, uuid.UUID) (Grants, error)
 }
 
 // Errors raised while resolving a tenant context. They are deliberately silent about
@@ -194,27 +297,60 @@ func (a *Authorizer) ResolveTenantContext(ctx context.Context, session identity.
 	return a.requestContext(session, membership, grants, app, requestID), nil
 }
 
+// ResolveTenantContextTx uses the transaction's connection, so graph-lock
+// commands can recheck authority without waiting for another pooled connection.
+func (a *Authorizer) ResolveTenantContextTx(ctx context.Context, tx pgx.Tx, session identity.Session, requested uuid.UUID, app identity.App, requestID string) (identity.RequestContext, error) {
+	if requested == uuid.Nil || !session.ActiveTenantID.Valid || session.ActiveTenantID.UUID != requested {
+		return identity.RequestContext{}, ErrTenantMismatch
+	}
+	repo, ok := a.repo.(TransactionAuthorizationRepository)
+	if !ok {
+		return identity.RequestContext{}, errors.New("identity: transaction authorization repository unavailable")
+	}
+	membership, err := repo.FindActiveMembershipTx(ctx, tx, session.ActorID, requested)
+	if err != nil {
+		return identity.RequestContext{}, err
+	}
+	grants, err := repo.ResolveGrantsTx(ctx, tx, membership.Tenant.ID, membership.ID)
+	if err != nil {
+		return identity.RequestContext{}, err
+	}
+	return a.requestContext(session, membership, grants, app, requestID), nil
+}
+
 func (a *Authorizer) requestContext(session identity.Session, m Membership, g Grants, app identity.App, requestID string) identity.RequestContext {
 	permissions, scopes := g.For(app)
+	permissionScopes := make(map[string][]identity.Scope)
+	for _, grant := range g.Items {
+		if app != identity.AppAny && identity.AppOfScope(grant.Scope.Type) != app {
+			continue
+		}
+		for _, permission := range grant.Permissions {
+			permissionScopes[permission] = append(permissionScopes[permission], grant.Scope)
+		}
+	}
 	perms := make(map[string]struct{}, len(permissions))
 	for _, p := range permissions {
 		perms[p] = struct{}{}
 	}
 	return identity.RequestContext{
-		RequestID:    requestID,
-		Principal:    identity.Principal{ActorID: session.ActorID, ActorType: identity.ActorHuman},
-		SessionID:    session.ID,
-		ClientType:   identity.ClientBrowser,
-		TenantID:     m.Tenant.ID,
-		MembershipID: m.ID,
-		App:          app,
-		PersonID:     identity.PersonFromScopes(scopes),
-		SelfPersonID: g.SelfPerson(),
-		Permissions:  perms,
-		Scopes:       scopes,
-		Locale:       m.Tenant.DefaultLocale,
-		TimeZone:     m.Tenant.DefaultTimeZone,
-		StepUpValid:  !session.StepUpUntil.IsZero() && a.now().Before(session.StepUpUntil),
+		RequestID:                   requestID,
+		Principal:                   identity.Principal{ActorID: session.ActorID, ActorType: identity.ActorHuman},
+		SessionID:                   session.ID,
+		ClientType:                  identity.ClientBrowser,
+		TenantID:                    m.Tenant.ID,
+		MembershipID:                m.ID,
+		App:                         app,
+		PersonID:                    identity.PersonFromScopes(scopes),
+		SelfPersonID:                g.SelfPerson(),
+		EntitlementReadUnrestricted: g.canReadEntitlementsUnrestricted(app),
+		NonPersonPermissions:        g.nonPersonPermissions(app),
+		Permissions:                 perms,
+		Scopes:                      scopes,
+		PermissionScopes:            permissionScopes,
+		Locale:                      m.Tenant.DefaultLocale,
+		TimeZone:                    m.Tenant.DefaultTimeZone,
+		StepUpValid:                 !session.StepUpUntil.IsZero() && a.now().Before(session.StepUpUntil),
 	}
 }
 

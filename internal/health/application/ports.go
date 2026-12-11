@@ -53,7 +53,10 @@ const ScopeOrganization = "ORGANIZATION"
 // Errors mapped by the transport layer to problem codes.
 var (
 	ErrCaseNotFound      = errors.New("health: health case not found")
+	ErrEncounterEnded    = errors.New("health: encounter already ended")
 	ErrEncounterNotFound = errors.New("health: encounter not found")
+	// ErrDiagnosisInUse keeps clinical history referenced by an inpatient stay or claim line intact.
+	ErrDiagnosisInUse = errors.New("health: diagnosis is referenced by another clinical record")
 	// ErrCaseClosed refuses a second close and any write into a finished case.
 	ErrCaseClosed = errors.New("health: the case is already closed")
 	// ErrEncounterOpen refuses a close over an encounter nobody ended.
@@ -88,18 +91,34 @@ type Scope struct {
 // Restricted reports whether the caller is bound to a set of organizations.
 func (s Scope) Restricted() bool { return s.OrganizationIDs != nil }
 
-// scopeOf reads the caller's organization grants. A tenant-wide actor has none.
-func scopeOf(rc identity.RequestContext) Scope {
-	var ids []uuid.UUID
-	for _, s := range rc.Scopes {
-		if s.Type != ScopeOrganization {
-			continue
-		}
-		if ids == nil {
-			ids = []uuid.UUID{}
-		}
-		if s.ID.Valid {
-			ids = append(ids, s.ID.UUID)
+// caseScopeFor preserves the case-family spelling while sharing the exact
+// permission provenance rule with report and stay operations.
+func caseScopeFor(rc identity.RequestContext, permission string) Scope {
+	return healthPermissionScopeFor(rc, permission)
+}
+
+// healthPermissionScopeFor interprets only the selected operation's grants.
+// Nil means a valid tenant grant; an empty non-nil slice denies all rows in
+// the health repository's IS NULL predicates.
+func healthPermissionScopeFor(rc identity.RequestContext, permission string) Scope {
+	ids := []uuid.UUID{}
+	if !rc.Has(permission) {
+		return Scope{OrganizationIDs: ids}
+	}
+	seen := make(map[uuid.UUID]struct{})
+	for _, grant := range rc.PermissionScopes[permission] {
+		switch grant.Type {
+		case "TENANT":
+			if !grant.ID.Valid && grant.ID.UUID == uuid.Nil {
+				return Scope{}
+			}
+		case ScopeOrganization:
+			if grant.ID.Valid && grant.ID.UUID != uuid.Nil {
+				if _, ok := seen[grant.ID.UUID]; !ok {
+					seen[grant.ID.UUID] = struct{}{}
+					ids = append(ids, grant.ID.UUID)
+				}
+			}
 		}
 	}
 	return Scope{OrganizationIDs: ids}
@@ -283,6 +302,7 @@ type Repository interface {
 	CountOpenEncounters(ctx context.Context, tx pgx.Tx, tenantID, caseID uuid.UUID) (int, error)
 
 	CreateEncounter(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewEncounterRow) (EncounterRecord, error)
+	EndEncounter(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, endedAt time.Time, actorID *uuid.UUID, expected int64) error
 	GetEncounter(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (EncounterRecord, error)
 	ListCaseEncounters(ctx context.Context, tx pgx.Tx, tenantID, caseID uuid.UUID) ([]EncounterRecord, error)
 

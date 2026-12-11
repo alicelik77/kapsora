@@ -32,9 +32,21 @@ type NewAuthorizationInput struct {
 	// the authorization must have exactly one line — one hold cannot be split across two
 	// lines drawing on two accounts — and no RESERVE movement is posted at all.
 	AdoptReservationID *uuid.UUID
+	AdoptedNight       *AdoptedNightEvidence
 	// AdoptReservationExpiresAt is how far the adopted hold's deadline is moved out. It
 	// is only ever moved later, by the ledger.
 	AdoptReservationExpiresAt *time.Time
+}
+
+// AdoptedNightEvidence is the booking's private, frozen conversion, verified against
+// the existing reservation before an authorization item is written.
+type AdoptedNightEvidence struct {
+	BookingID           uuid.UUID
+	ServiceDefinitionID uuid.UUID
+	DefinitionID        uuid.UUID
+	AccountID           uuid.UUID
+	UnitFactor          benefitdomain.Quantity
+	ReservedUnits       benefitdomain.Quantity
 }
 
 // ExtendInput is the extend command.
@@ -66,7 +78,7 @@ func (s *Service) List(ctx context.Context, rc identity.RequestContext, f Author
 	var out AuthorizationPage
 	err = s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := s.repo.ListAuthorizations(ctx, tx, rc.TenantID, AuthorizationQuery{
-			Scope: scopeOf(rc), Status: f.Status, RequestID: f.RequestID, PersonID: f.PersonID,
+			Scope: scopeOf(rc, PermissionManage, PermissionRecord, PermissionRequestRead), Status: f.Status, RequestID: f.RequestID, PersonID: f.PersonID,
 			ProviderOrganizationID: f.ProviderOrganizationID,
 			ValidFrom:              f.ValidFrom, ValidTo: f.ValidTo,
 			After: after, PageSize: pageSize + 1,
@@ -98,7 +110,7 @@ func (s *Service) List(ctx context.Context, rc identity.RequestContext, f Author
 func (s *Service) Get(ctx context.Context, rc identity.RequestContext, id uuid.UUID) (AuthorizationView, error) {
 	var out AuthorizationView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		view, err := s.reloadAuthorization(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		view, err := s.reloadAuthorization(ctx, tx, rc.TenantID, id, scopeOf(rc, PermissionManage, PermissionRecord, PermissionRequestRead))
 		out = view
 		return err
 	})
@@ -115,6 +127,21 @@ func (s *Service) Get(ctx context.Context, rc identity.RequestContext, id uuid.U
 // answers the ordinary replay, and once by the unique index, which answers the two
 // requests that arrived at the same moment and both found nothing.
 func (s *Service) Create(ctx context.Context, rc identity.RequestContext, in NewAuthorizationInput) (AuthorizationView, error) {
+	return s.createCommand(ctx, rc, in, scopeOf(rc, PermissionManage))
+}
+
+// CreateDelegated is for a health or accommodation workflow that already checked its
+// own operation permission and owns the parent request. The gateway supplies that
+// permission explicitly; the public authorization route always calls Create instead.
+func (s *Service) CreateDelegated(ctx context.Context, rc identity.RequestContext,
+	in NewAuthorizationInput, outerPermissions ...string,
+) (AuthorizationView, error) {
+	return s.createCommand(ctx, rc, in, delegatedScope(rc, PermissionManage, outerPermissions))
+}
+
+func (s *Service) createCommand(ctx context.Context, rc identity.RequestContext,
+	in NewAuthorizationInput, scope Scope,
+) (AuthorizationView, error) {
 	if in.IdempotencyKey == "" {
 		return AuthorizationView{}, ErrIdempotencyKeyRequired
 	}
@@ -130,25 +157,27 @@ func (s *Service) Create(ctx context.Context, rc identity.RequestContext, in New
 
 	var out AuthorizationView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		view, err := s.create(ctx, tx, rc, in, validFrom)
+		view, err := s.create(ctx, tx, rc, in, validFrom, scope)
 		out = view
 		return err
 	})
 	// A key that was used a moment ago aborted the transaction above with a unique
 	// violation, so the replay is answered from a fresh one.
 	if errors.Is(err, ErrKeyReplay) {
-		return s.replay(ctx, rc, in.IdempotencyKey)
+		return s.replay(ctx, rc, in.IdempotencyKey, in.RequestID, scope)
 	}
 	return out, err
 }
 
 // create is the body of Create inside the caller's transaction.
 func (s *Service) create(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	in NewAuthorizationInput, validFrom time.Time,
+	in NewAuthorizationInput, validFrom time.Time, scope Scope,
 ) (AuthorizationView, error) {
-	scope := scopeOf(rc)
 	if existing, err := s.repo.GetAuthorizationByKey(ctx, tx, rc.TenantID, in.IdempotencyKey); err == nil {
-		return s.loadAuthorization(ctx, tx, rc.TenantID, existing)
+		if existing.RequestID != in.RequestID {
+			return AuthorizationView{}, ErrRequestNotFound
+		}
+		return s.reloadAuthorization(ctx, tx, rc.TenantID, existing.ID, scope)
 	} else if !errors.Is(err, ErrAuthorizationNotFound) {
 		return AuthorizationView{}, err
 	}
@@ -197,12 +226,23 @@ func (s *Service) create(ctx context.Context, tx pgx.Tx, rc identity.RequestCont
 		// The caller that adopts is the one that placed the hold, and it placed one.
 		return AuthorizationView{}, ErrAdoptionNotSingleLine
 	}
+	if in.AdoptedNight != nil {
+		e := in.AdoptedNight
+		if in.AdoptReservationID == nil || len(lines) != 1 || e.BookingID == uuid.Nil ||
+			e.ServiceDefinitionID != lines[0].item.ServiceDefinitionID || e.DefinitionID == uuid.Nil ||
+			e.AccountID == uuid.Nil || !e.UnitFactor.IsPositive() || !e.ReservedUnits.IsPositive() ||
+			lines[0].quantity.Mul(e.UnitFactor).Cmp(e.ReservedUnits) > 0 {
+			return AuthorizationView{}, ErrAdoptedReservationTooSmall
+		}
+		lines[0].factor = e.UnitFactor
+	}
 	for _, line := range lines {
 		itemID, err := s.repo.CreateAuthorizationItem(ctx, tx, rc.TenantID, NewAuthorizationItemRow{
 			AuthorizationID: record.ID, RequestItemID: line.item.ID,
 			ServiceDefinitionID: line.item.ServiceDefinitionID,
 			ApprovedQuantity:    line.quantity, ApprovedAmount: line.amount,
-			MemberAmount: memberAmountOf(in.MemberAmounts, line.item.LineNo),
+			EntitlementUnitFactor: line.factor,
+			MemberAmount:          memberAmountOf(in.MemberAmounts, line.item.LineNo),
 		})
 		if err != nil {
 			return AuthorizationView{}, err
@@ -251,13 +291,34 @@ func (s *Service) holdFor(ctx context.Context, tx pgx.Tx, rc identity.RequestCon
 		if err != nil {
 			return uuid.Nil, err
 		}
+		if e := in.AdoptedNight; e != nil {
+			if existing.AccountID != e.AccountID || existing.ReferenceType != ledger.ReferenceBooking ||
+				existing.ReferenceID != e.BookingID || existing.Quantity.Cmp(e.ReservedUnits) != 0 {
+				return uuid.Nil, ErrAdoptedReservationTooSmall
+			}
+		}
 		// The adopted hold has to cover what this line promises. A reviewer who approved
 		// fewer nights than were held leaves the surplus on the hold, which the booking
 		// gives back at check-out; one who approved more than was ever held would be
 		// promising entitlement nobody reserved, and that is refused here rather than
 		// discovered at consumption.
-		if existing.Remaining().Cmp(line.quantity) < 0 {
+		if existing.Remaining().Cmp(line.quantity.Mul(line.factor)) < 0 {
 			return uuid.Nil, ErrAdoptedReservationTooSmall
+		}
+		if e := in.AdoptedNight; e != nil {
+			// A reviewer can approve fewer nights than the booking held. Return the
+			// unapproved entitlement units now; later lifecycle releases are bounded
+			// by the approved service quantity and cannot account for this surplus.
+			surplus := existing.Remaining().Sub(line.quantity.Mul(line.factor))
+			if surplus.IsPositive() {
+				if _, err := s.ledger.Release(ctx, tx, ledger.MovementInput{
+					TenantID: rc.TenantID, ReservationID: existing.ID, Quantity: surplus,
+					Key:        "booking-unapproved:" + e.BookingID.String(),
+					ReasonCode: "BOOKING_UNAPPROVED", ActorID: rc.Principal.ActorID,
+				}); err != nil {
+					return uuid.Nil, err
+				}
+			}
 		}
 		return existing.ID, nil
 	}
@@ -265,7 +326,7 @@ func (s *Service) holdFor(ctx context.Context, tx pgx.Tx, rc identity.RequestCon
 	// authorization may draw on the same account, and the ledger's uniqueness on
 	// (reference type, reference id, account) would fold them into a single hold.
 	reservation, err := s.ledger.Reserve(ctx, tx, ledger.ReserveInput{
-		TenantID: rc.TenantID, AccountID: accountID, Quantity: line.quantity,
+		TenantID: rc.TenantID, AccountID: accountID, Quantity: line.quantity.Mul(line.factor),
 		ReferenceType: ledger.ReferenceAuthorization, ReferenceID: itemID,
 		Key: reserveKey(itemID), ReasonCode: "AUTHORIZATION",
 		ActorID: rc.Principal.ActorID,
@@ -277,14 +338,19 @@ func (s *Service) holdFor(ctx context.Context, tx pgx.Tx, rc identity.RequestCon
 }
 
 // replay answers a key that was already used, in its own transaction.
-func (s *Service) replay(ctx context.Context, rc identity.RequestContext, key string) (AuthorizationView, error) {
+func (s *Service) replay(ctx context.Context, rc identity.RequestContext, key string,
+	expectedRequestID uuid.UUID, scope Scope,
+) (AuthorizationView, error) {
 	var out AuthorizationView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		record, err := s.repo.GetAuthorizationByKey(ctx, tx, rc.TenantID, key)
 		if err != nil {
 			return err
 		}
-		view, err := s.loadAuthorization(ctx, tx, rc.TenantID, record)
+		if record.RequestID != expectedRequestID {
+			return ErrRequestNotFound
+		}
+		view, err := s.reloadAuthorization(ctx, tx, rc.TenantID, record.ID, scope)
 		out = view
 		return err
 	})
@@ -320,6 +386,7 @@ func (s *Service) createWithReference(ctx context.Context, tx pgx.Tx, rc identit
 type approvedLine struct {
 	item     RequestItemRecord
 	quantity benefitdomain.Quantity
+	factor   benefitdomain.Quantity
 	amount   *benefitdomain.Quantity
 }
 
@@ -342,7 +409,7 @@ func (s *Service) approvedLines(ctx context.Context, tx pgx.Tx, tenantID uuid.UU
 		if err != nil || !quantity.IsPositive() {
 			continue
 		}
-		line := approvedLine{item: item, quantity: quantity}
+		line := approvedLine{item: item, quantity: quantity, factor: benefitdomain.MustQuantity("1")}
 		if item.ApprovedAmount != "" {
 			amount, err := benefitdomain.ParseQuantity(item.ApprovedAmount)
 			if err != nil {
@@ -358,11 +425,9 @@ func (s *Service) approvedLines(ctx context.Context, tx pgx.Tx, tenantID uuid.UU
 	return out, nil
 }
 
-// accountsFor maps every line onto the entitlement account it will be held against. The
-// convention is the one WP-I4-01's submit gate already uses: the service definition's own
-// code names the entitlement, because there is no catalogue-to-entitlement table yet. A
-// line that maps onto nothing fails the whole authorization rather than being promised
-// against a balance nobody chose.
+// accountsFor selects the exact definition in the request's plan, then a spendable
+// account for that enrollment (or its principal's shared account). Service codes are
+// only a legacy fallback when the plan has no explicit mapping for the service.
 func (s *Service) accountsFor(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	request RequestRecord, lines []approvedLine,
 ) (map[uuid.UUID]uuid.UUID, error) {
@@ -370,7 +435,7 @@ func (s *Service) accountsFor(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID
 	for _, line := range lines {
 		ids = append(ids, line.item.ServiceDefinitionID)
 	}
-	codes, err := s.repo.ServiceDefinitionCodes(ctx, tx, tenantID, ids)
+	targets, err := s.repo.ResolveEntitlements(ctx, tx, tenantID, request.EnrollmentID, request.ServiceDate, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -378,19 +443,29 @@ func (s *Service) accountsFor(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID
 	if err != nil {
 		return nil, err
 	}
-	byCode := make(map[string]uuid.UUID, len(accounts))
+	byDefinition := make(map[uuid.UUID]ledger.Account)
 	for _, account := range accounts {
-		if _, seen := byCode[account.Definition.Code]; !seen {
-			byCode[account.Definition.Code] = account.ID
+		if account.Status != ledger.AccountOpen || (account.EnrollmentID != request.EnrollmentID && !account.Shared) {
+			continue
+		}
+		best, ok := byDefinition[account.Definition.ID]
+		cmp := account.Balances.Available.Cmp(best.Balances.Available)
+		if !ok || cmp > 0 || (cmp == 0 && (best.Shared && !account.Shared || best.Shared == account.Shared && account.ID.String() < best.ID.String())) {
+			byDefinition[account.Definition.ID] = account
 		}
 	}
 	out := make(map[uuid.UUID]uuid.UUID, len(lines))
-	for _, line := range lines {
-		accountID, ok := byCode[codes[line.item.ServiceDefinitionID]]
+	for i := range lines {
+		target, ok := targets[lines[i].item.ServiceDefinitionID]
 		if !ok {
 			return nil, ErrAccountNotFound
 		}
-		out[line.item.ID] = accountID
+		account, ok := byDefinition[target.DefinitionID]
+		if !ok {
+			return nil, ErrAccountNotFound
+		}
+		lines[i].factor = target.Factor
+		out[lines[i].item.ID] = account.ID
 	}
 	return out, nil
 }
@@ -403,7 +478,7 @@ func (s *Service) Extend(ctx context.Context, rc identity.RequestContext, id uui
 ) (AuthorizationView, error) {
 	var out AuthorizationView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		scope := scopeOf(rc)
+		scope := scopeOf(rc, PermissionManage)
 		current, err := s.repo.LockAuthorization(ctx, tx, rc.TenantID, id, scope)
 		if err != nil {
 			return err
@@ -449,7 +524,7 @@ func (s *Service) Cancel(ctx context.Context, rc identity.RequestContext, id uui
 
 	var out AuthorizationView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		scope := scopeOf(rc)
+		scope := scopeOf(rc, PermissionManage)
 		current, err := s.repo.LockAuthorization(ctx, tx, rc.TenantID, id, scope)
 		if err != nil {
 			return err
@@ -502,11 +577,30 @@ func (s *Service) releaseHolds(ctx context.Context, tx pgx.Tx, tenantID, actorID
 		if err != nil {
 			return benefitdomain.Quantity{}, err
 		}
-		if !remaining.IsPositive() {
+		if !remaining.IsPositive() && !item.MoneyHold() {
+			continue
+		}
+		// A discharge may already have returned part of this hold. Cancellation and
+		// expiry release only what the ledger still holds, in entitlement units.
+		held, err := s.repo.ReservationRemaining(ctx, tx, tenantID, *item.ReservationID)
+		if err != nil {
+			return benefitdomain.Quantity{}, err
+		}
+		// A money hold drawn by amounts carries whatever the amounts left, which is not
+		// remaining × factor: everything it still carries goes back.
+		draw := held
+		if !item.MoneyHold() {
+			estimate, err := entitlementConsumption(item, remaining)
+			if err != nil {
+				return benefitdomain.Quantity{}, err
+			}
+			draw = estimate.Min(held)
+		}
+		if !draw.IsPositive() {
 			continue
 		}
 		_, err = s.ledger.Release(ctx, tx, ledger.MovementInput{
-			TenantID: tenantID, ReservationID: *item.ReservationID, Quantity: remaining,
+			TenantID: tenantID, ReservationID: *item.ReservationID, Quantity: draw,
 			Key: releaseKey(item.ID, reason), ReasonCode: reason, ActorID: actorID,
 		})
 		switch {
@@ -558,4 +652,59 @@ func memberAmountOf(amounts map[int]string, lineNo int) benefitdomain.Quantity {
 		return benefitdomain.ZeroQuantity()
 	}
 	return value
+}
+
+// CreateInTx reserves a hold in the caller's tenant transaction. The caller must roll
+// back its transaction if this fails, including on a unique-key collision.
+func (s *Service) CreateInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	in NewAuthorizationInput, outerPermissions ...string,
+) (AuthorizationView, error) {
+	if in.IdempotencyKey == "" {
+		return AuthorizationView{}, ErrIdempotencyKeyRequired
+	}
+	validFrom := s.now().UTC()
+	if in.ValidFrom != nil {
+		validFrom = in.ValidFrom.UTC()
+	}
+	if err := domain.ValidateNewAuthorization(domain.NewAuthorization{
+		ValidFrom: validFrom, ValidTo: in.ValidTo, MemberAmounts: in.MemberAmounts,
+	}); err != nil {
+		return AuthorizationView{}, err
+	}
+	return s.create(ctx, tx, rc, in, validFrom, delegatedScope(rc, PermissionManage, outerPermissions))
+}
+
+// ExtendValidityInTx advances an active authorization in the caller's transaction.
+// A repeated end date is accepted only while the authorization remains active.
+func (s *Service) ExtendValidityInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	id uuid.UUID, validTo time.Time, reasonCode string, outerPermissions ...string,
+) error {
+	return s.extendValidityInTxWithScope(ctx, tx, rc, id, validTo, reasonCode,
+		delegatedScope(rc, PermissionManage, outerPermissions))
+}
+
+func (s *Service) extendValidityInTxWithScope(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	id uuid.UUID, validTo time.Time, reasonCode string, scope Scope,
+) error {
+	current, err := s.repo.LockAuthorization(ctx, tx, rc.TenantID, id, scope)
+	if err != nil {
+		return err
+	}
+	if current.Status != domain.StatusActive {
+		return ErrAuthorizationNotActive
+	}
+	if !validTo.After(current.ValidTo) {
+		return nil
+	}
+	if err := domain.ValidateExtension(current.ValidTo, validTo, reasonCode, nil); err != nil {
+		return err
+	}
+	if err := s.repo.ExtendAuthorization(ctx, tx, rc.TenantID, id, validTo.UTC(),
+		actorPtr(rc.Principal.ActorID), current.RowVersion); err != nil {
+		return err
+	}
+	return s.record(ctx, tx, rc, "authorization.extend", "authorization", id, map[string]any{
+		"from_valid_to": current.ValidTo.UTC().Format(time.RFC3339),
+		"valid_to":      validTo.UTC().Format(time.RFC3339), "reason_code": reasonCode,
+	})
 }

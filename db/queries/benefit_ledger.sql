@@ -83,6 +83,27 @@ SELECT a.id, a.enrollment_id, a.entitlement_definition_id,
                  AND own.principal_membership_id = m.id)))
  ORDER BY shared, d.code, a.id;
 
+-- name: CanPersonReadEntitlementAccount :one
+-- Read lineage is independent of the current benefit period: historical
+-- account details and ledger entries remain visible to the same person.
+SELECT EXISTS (
+    SELECT 1
+      FROM benefit.entitlement_account a
+      JOIN benefit.entitlement_definition d
+        ON d.tenant_id = a.tenant_id AND d.id = a.entitlement_definition_id
+      JOIN benefit.enrollment e
+        ON e.tenant_id = a.tenant_id AND e.id = a.enrollment_id
+      JOIN party.sponsor_membership m
+        ON m.tenant_id = e.tenant_id AND m.id = e.sponsor_membership_id
+     WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.id = sqlc.arg('account_id')
+       AND (m.person_id = sqlc.arg('person_id')
+            OR (d.family_shared AND EXISTS (
+                  SELECT 1 FROM party.sponsor_membership own
+                   WHERE own.tenant_id = a.tenant_id
+                     AND own.person_id = sqlc.arg('person_id')
+                     AND own.principal_membership_id = m.id)))
+) AS can_read;
+
 -- name: CreateEntitlementAccount :one
 -- Opening an account is idempotent on uq_entitlement_account_period: a concurrent
 -- opener wins and this statement returns no row. Balances stay zero until the GRANT
@@ -281,16 +302,32 @@ SELECT id, entitlement_account_id,
    FOR UPDATE;
 
 -- name: ListEntitlementAdjustments :many
-SELECT id, entitlement_account_id,
+SELECT adj.id, adj.entitlement_account_id,
        delta_quantity::text AS delta_quantity,
-       reason_code, reason_text, status, requested_by, requested_at,
-       decided_by, decided_at, decision_comment, ledger_entry_id, created_at, row_version
-  FROM benefit.entitlement_adjustment
- WHERE tenant_id = sqlc.arg('tenant_id')
-   AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text)
+       adj.reason_code, adj.reason_text, adj.status, adj.requested_by, adj.requested_at,
+       adj.decided_by, adj.decided_at, adj.decision_comment, adj.ledger_entry_id, adj.created_at, adj.row_version
+  FROM benefit.entitlement_adjustment adj
+ WHERE adj.tenant_id = sqlc.arg('tenant_id')
+   AND (sqlc.narg('bound_person_id')::uuid IS NULL OR EXISTS (
+         SELECT 1
+           FROM benefit.entitlement_account a
+           JOIN benefit.entitlement_definition d
+             ON d.tenant_id = a.tenant_id AND d.id = a.entitlement_definition_id
+           JOIN benefit.enrollment e
+             ON e.tenant_id = a.tenant_id AND e.id = a.enrollment_id
+           JOIN party.sponsor_membership m
+             ON m.tenant_id = e.tenant_id AND m.id = e.sponsor_membership_id
+          WHERE a.tenant_id = adj.tenant_id AND a.id = adj.entitlement_account_id
+            AND (m.person_id = sqlc.narg('bound_person_id')::uuid
+                 OR (d.family_shared AND EXISTS (
+                       SELECT 1 FROM party.sponsor_membership own
+                        WHERE own.tenant_id = a.tenant_id
+                          AND own.person_id = sqlc.narg('bound_person_id')::uuid
+                          AND own.principal_membership_id = m.id)))))
+   AND (sqlc.narg('status')::text IS NULL OR adj.status = sqlc.narg('status')::text)
    AND (sqlc.narg('cursor_created_at')::timestamptz IS NULL
-        OR (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
- ORDER BY created_at DESC, id DESC
+        OR (adj.created_at, adj.id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ ORDER BY adj.created_at DESC, adj.id DESC
  LIMIT sqlc.arg('page_size');
 
 -- name: DecideEntitlementAdjustment :execrows

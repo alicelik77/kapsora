@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/claim/domain"
 	"github.com/celikbros/kapsora/internal/identity"
+	"github.com/celikbros/kapsora/internal/pricing"
 )
 
 // DecisionInput is one per-line decision as the reviewer sent it.
@@ -35,11 +37,9 @@ type DecideInput struct {
 // claim is waiting in.
 //
 // **The stage is the claim's, not the caller's.** A claim in PENDING_MEDICAL is decided
-// MEDICAL and a claim in PENDING_FINANCIAL is decided FINANCIAL, and a reviewer holding the
-// other grant is answered 409 rather than being allowed to write a decision at the stage they
-// happen to hold. That is what makes medical review *precede* financial rather than merely
-// usually happen first: the financial reviewer cannot reach a claim the medical reviewer has
-// not finished, and so cannot decide a clinical line's reason.
+// MEDICAL and a claim in PENDING_FINANCIAL is decided FINANCIAL. The exact
+// stage permission must cover this claim's provider before its lifecycle is
+// exposed; a reviewer with only the other stage cannot reach its lines.
 //
 // Decisions are append-only. A line decided twice has two rows and the latest is the decision,
 // which is what lets a reviewer who cut a line and a reviewer who later restored it both stay
@@ -55,14 +55,21 @@ func (s *Service) DecideLines(ctx context.Context, rc identity.RequestContext, i
 	}
 
 	var out ClaimView
+	var selected reviewAuthority
+	var originalStatus string
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		if err := s.validateAccess(ctx, tx, req); err != nil {
 			return err
 		}
-		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, Scope{})
 		if err != nil {
 			return err
 		}
+		selected, err = selectReviewAuthority(rc, current)
+		if err != nil {
+			return err
+		}
+		originalStatus = current.Status
 		// A reviewer may not decide a file that belongs to their own person.
 		if err := identity.RefuseOwnFile(rc, current.PersonID); err != nil {
 			return err
@@ -73,12 +80,14 @@ func (s *Service) DecideLines(ctx context.Context, rc identity.RequestContext, i
 		if current.RowVersion != in.ExpectedVersion {
 			return ErrVersionMismatch
 		}
+		if err := s.checkStoredAuthorizationLineage(ctx, tx, rc.TenantID, current); err != nil {
+			return err
+		}
 		stage, ok := domain.StageFor(current.Status)
 		if !ok {
 			return ErrTransitionInvalid
 		}
-		if !holdsStage(rc, stage) {
-			// The caller may review claims, but not at the stage this one is waiting in.
+		if selected.stage != stage {
 			return ErrStageMismatch
 		}
 		version, err := s.repo.GetVersion(ctx, tx, rc.TenantID, id, current.CurrentVersionNo)
@@ -101,9 +110,14 @@ func (s *Service) DecideLines(ctx context.Context, rc identity.RequestContext, i
 			if !ok {
 				return ErrLineNotFound
 			}
+			contract, err := submittedContract(version.Snapshot, line.LineNo)
+			if err != nil {
+				return err
+			}
 			if _, err := s.repo.CreateDecision(ctx, tx, rc.TenantID, NewDecisionRow{
 				LineID: line.ID, DecidedInVersionNo: version.VersionNo,
 				Decision:         decision.Decision,
+				ContractAmount:   contract,
 				ApprovedQuantity: decision.ApprovedQuantity,
 				ApprovedAmount:   decision.ApprovedAmount,
 				PayerAmount:      decision.PayerAmount, MemberAmount: decision.MemberAmount,
@@ -139,12 +153,13 @@ func (s *Service) DecideLines(ctx context.Context, rc identity.RequestContext, i
 		}); err != nil {
 			return err
 		}
-		out, err = s.reload(ctx, tx, rc, id)
+		out, err = s.reloadWithAccess(ctx, tx, rc, id, selected.permission, req)
 		return err
 	})
 	if err != nil {
 		return ClaimView{}, err
 	}
+	recordReviewResult(ctx, "claim.lines.decide", out, originalStatus, selected)
 	return out, nil
 }
 
@@ -205,11 +220,18 @@ func (s *Service) Approve(ctx context.Context, rc identity.RequestContext, id uu
 	}
 
 	var out ClaimView
+	var selected reviewAuthority
+	var originalStatus string
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, Scope{})
 		if err != nil {
 			return err
 		}
+		selected, err = selectReviewAuthority(rc, current)
+		if err != nil {
+			return err
+		}
+		originalStatus = current.Status
 		// A reviewer may not decide a file that belongs to their own person.
 		if err := identity.RefuseOwnFile(rc, current.PersonID); err != nil {
 			return err
@@ -219,6 +241,9 @@ func (s *Service) Approve(ctx context.Context, rc identity.RequestContext, id uu
 		}
 		if current.RowVersion != in.ExpectedVersion {
 			return ErrVersionMismatch
+		}
+		if err := s.checkStoredAuthorizationLineage(ctx, tx, rc.TenantID, current); err != nil {
+			return err
 		}
 		version, err := s.repo.GetVersion(ctx, tx, rc.TenantID, id, current.CurrentVersionNo)
 		if err != nil {
@@ -236,11 +261,30 @@ func (s *Service) Approve(ctx context.Context, rc identity.RequestContext, id uu
 			return ErrLineUndecided
 		}
 		totals := sumDecisions(decisions)
-		if err := s.checkApprovalPolicy(ctx, rc, current, totals.Approved); err != nil {
+		selected, err = s.checkApprovalPolicy(ctx, rc, current, totals.Approved, selected)
+		if err != nil {
 			return err
 		}
 
 		status := statusFor(decisions)
+		if status != domain.StatusRejected {
+			complete, err := s.requiredReportProofComplete(ctx, tx, rc, current, version, lines)
+			if err != nil {
+				return err
+			}
+			if !complete {
+				return ErrRequiredTreatmentReport
+			}
+		}
+		if isInpatientStayClaim(current) && status != domain.StatusRejected {
+			complete, err := s.inpatientAllocationComplete(ctx, tx, rc, current, version.ID, lines)
+			if err != nil {
+				return err
+			}
+			if !complete {
+				return ErrInpatientAllocationMissing
+			}
+		}
 		now := s.now().UTC()
 		var closedAt *time.Time
 		if domain.Closed(status) {
@@ -262,11 +306,16 @@ func (s *Service) Approve(ctx context.Context, rc identity.RequestContext, id uu
 			return ErrVersionMismatch
 		}
 		if in.ReviewComment != nil {
-			stage := stageOf(rc)
-			if err := s.repo.SetReviewComment(ctx, tx, rc.TenantID, id, stage,
+			if err := s.repo.SetReviewComment(ctx, tx, rc.TenantID, id, selected.stage,
 				trimmedPtr(in.ReviewComment), actorPtr(rc.Principal.ActorID)); err != nil {
 				return err
 			}
+		}
+		// The draw becomes the approved quantity, line by line, before the unused rest of
+		// the hold is given back: a cut line keeps only what was approved and a rejected line
+		// keeps nothing.
+		if err := s.settleApproved(ctx, tx, rc, current, lines, decisions); err != nil {
+			return err
 		}
 		// A claim approved for less than it reserved gives the difference back. The member
 		// was promised the entitlement and did not use all of it.
@@ -284,12 +333,13 @@ func (s *Service) Approve(ctx context.Context, rc identity.RequestContext, id uu
 		}); err != nil {
 			return err
 		}
-		out, err = s.reload(ctx, tx, rc, id)
+		out, err = s.reload(ctx, tx, rc, id, selected.permission)
 		return err
 	})
 	if err != nil {
 		return ClaimView{}, err
 	}
+	recordReviewResult(ctx, "claim.approve", out, originalStatus, selected)
 	return out, nil
 }
 
@@ -310,11 +360,18 @@ func (s *Service) Reject(ctx context.Context, rc identity.RequestContext, id uui
 	}
 
 	var out ClaimView
+	var selected reviewAuthority
+	var originalStatus string
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, Scope{})
 		if err != nil {
 			return err
 		}
+		selected, err = selectReviewAuthority(rc, current)
+		if err != nil {
+			return err
+		}
+		originalStatus = current.Status
 		// A reviewer may not decide a file that belongs to their own person.
 		if err := identity.RefuseOwnFile(rc, current.PersonID); err != nil {
 			return err
@@ -325,6 +382,9 @@ func (s *Service) Reject(ctx context.Context, rc identity.RequestContext, id uui
 		if current.RowVersion != in.ExpectedVersion {
 			return ErrVersionMismatch
 		}
+		if err := s.checkStoredAuthorizationLineage(ctx, tx, rc.TenantID, current); err != nil {
+			return err
+		}
 		version, err := s.repo.GetVersion(ctx, tx, rc.TenantID, id, current.CurrentVersionNo)
 		if err != nil {
 			return err
@@ -334,11 +394,16 @@ func (s *Service) Reject(ctx context.Context, rc identity.RequestContext, id uui
 			return err
 		}
 		now := s.now().UTC()
-		stage := stageOf(rc)
+		stage := selected.stage
 		for _, line := range lines {
+			contract, err := submittedContract(version.Snapshot, line.LineNo)
+			if err != nil {
+				return err
+			}
 			if _, err := s.repo.CreateDecision(ctx, tx, rc.TenantID, NewDecisionRow{
 				LineID: line.ID, DecidedInVersionNo: version.VersionNo,
 				Decision:         domain.DecisionRejected,
+				ContractAmount:   contract,
 				ApprovedQuantity: zero().String(), ApprovedAmount: zero().String(),
 				PayerAmount: zero().String(), MemberAmount: zero().String(),
 				ReasonCode: in.ReasonCode, ReasonText: trimmedPtr(in.ReasonText),
@@ -365,7 +430,11 @@ func (s *Service) Reject(ctx context.Context, rc identity.RequestContext, id uui
 				return err
 			}
 		}
-		// A refused claim must not keep a member's entitlement reserved.
+		// A refused claim consumes nothing (WP-I7-04) and must not keep a member's
+		// entitlement reserved.
+		if err := s.settleNothing(ctx, tx, rc, current, lines, "CLAIM_REJECTED"); err != nil {
+			return err
+		}
 		if err := s.releaseHold(ctx, tx, rc, current, "CLAIM_REJECTED"); err != nil {
 			return err
 		}
@@ -380,12 +449,13 @@ func (s *Service) Reject(ctx context.Context, rc identity.RequestContext, id uui
 		}); err != nil {
 			return err
 		}
-		out, err = s.reload(ctx, tx, rc, id)
+		out, err = s.reload(ctx, tx, rc, id, selected.permission)
 		return err
 	})
 	if err != nil {
 		return ClaimView{}, err
 	}
+	recordReviewResult(ctx, "claim.reject", out, originalStatus, selected)
 	return out, nil
 }
 
@@ -404,11 +474,18 @@ func (s *Service) Return(ctx context.Context, rc identity.RequestContext, id uui
 	}
 
 	var out ClaimView
+	var selected reviewAuthority
+	var originalStatus string
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		current, err := s.repo.LockClaim(ctx, tx, rc.TenantID, id, Scope{})
 		if err != nil {
 			return err
 		}
+		selected, err = selectReviewAuthority(rc, current)
+		if err != nil {
+			return err
+		}
+		originalStatus = current.Status
 		// A reviewer may not decide a file that belongs to their own person.
 		if err := identity.RefuseOwnFile(rc, current.PersonID); err != nil {
 			return err
@@ -419,6 +496,9 @@ func (s *Service) Return(ctx context.Context, rc identity.RequestContext, id uui
 		if current.RowVersion != in.ExpectedVersion {
 			return ErrVersionMismatch
 		}
+		if err := s.checkStoredAuthorizationLineage(ctx, tx, rc.TenantID, current); err != nil {
+			return err
+		}
 		version, err := s.repo.GetVersion(ctx, tx, rc.TenantID, id, current.CurrentVersionNo)
 		if err != nil {
 			return err
@@ -427,6 +507,38 @@ func (s *Service) Return(ctx context.Context, rc identity.RequestContext, id uui
 		if err != nil {
 			return err
 		}
+		// A correction replaces the submitted statement. Undo only its actual line draws,
+		// preserving the append-only ledger; a later submit consumes the corrected quantities.
+		if isInpatientStayClaim(current) {
+			allocations, err := s.repo.ListVersionAllocations(ctx, tx, rc.TenantID, version.ID)
+			if err != nil {
+				return err
+			}
+			for _, draw := range allocations {
+				if draw.Applied.IsZero() {
+					continue
+				}
+				if err := s.authorizations.UndoConsumption(ctx, tx, ConsumeRequest{
+					TenantID: rc.TenantID, ActorID: rc.Principal.ActorID,
+					AuthorizationID:     draw.AuthorizationID,
+					ServiceDefinitionID: draw.ServiceDefinitionID,
+					Quantity:            draw.Applied, Key: draw.Key, ReasonCode: consumeReason,
+				}); err != nil {
+					return err
+				}
+			}
+		} else if current.AuthorizationID != nil {
+			for _, line := range lines {
+				quantity, err := quantityOf(line.Quantity, "quantity")
+				if err != nil {
+					return err
+				}
+				if err = s.authorizations.UndoConsumption(ctx, tx, ConsumeRequest{TenantID: rc.TenantID, ActorID: rc.Principal.ActorID, AuthorizationID: *current.AuthorizationID, ServiceDefinitionID: line.ServiceDefinitionID, Quantity: quantity, Key: consumeKey(line.ID), ReasonCode: consumeReason}); err != nil {
+					return err
+				}
+			}
+		}
+
 		now := s.now().UTC()
 		actor := actorPtr(rc.Principal.ActorID)
 		superseded, err := s.repo.SupersedeVersion(ctx, tx, rc.TenantID, version.ID, ReturnRow{
@@ -469,12 +581,13 @@ func (s *Service) Return(ctx context.Context, rc identity.RequestContext, id uui
 		}); err != nil {
 			return err
 		}
-		out, err = s.reload(ctx, tx, rc, id)
+		out, err = s.reload(ctx, tx, rc, id, selected.permission)
 		return err
 	})
 	if err != nil {
 		return ClaimView{}, err
 	}
+	recordReviewResult(ctx, "claim.return", out, originalStatus, selected)
 	return out, nil
 }
 
@@ -485,26 +598,34 @@ func (s *Service) Return(ctx context.Context, rc identity.RequestContext, id uui
 // only a caller whose review stage is one of them — the stage rather than the role, because
 // this package knows which grant the caller holds and not which template it was issued under.
 func (s *Service) checkApprovalPolicy(ctx context.Context, rc identity.RequestContext,
-	record ClaimRecord, approved benefitdomain.Quantity,
-) error {
+	record ClaimRecord, approved benefitdomain.Quantity, selected reviewAuthority,
+) (reviewAuthority, error) {
 	policy, err := s.policies.Resolve(ctx, rc, PolicyLookup{
 		ActionCode: ActionCodeApprove, Amount: approved.String(), AsOf: record.ServiceDateFrom,
 	})
 	if err != nil {
-		return err
+		return reviewAuthority{}, err
 	}
 	if !policy.Found || len(policy.RequiredRoleCodes) == 0 {
-		return nil
+		return selected, nil
 	}
-	for _, role := range policy.RequiredRoleCodes {
-		if stageRoles[role] == "" {
+	// Pending claims retain their exact selected stage. AUTO claims admit
+	// either provider-authorized reviewer, medical before financial.
+	for _, stage := range []string{domain.StageMedical, domain.StageFinancial} {
+		permission := permissionForStage(stage)
+		if record.Status != domain.StatusAutoAdjudicated && stage != selected.stage {
 			continue
 		}
-		if holdsStage(rc, stageRoles[role]) {
-			return nil
+		if !permitsProvider(rc, permission, record.ProviderOrganizationID) {
+			continue
+		}
+		for _, role := range policy.RequiredRoleCodes {
+			if stageRoles[role] == stage {
+				return reviewAuthority{stage: stage, permission: permission}, nil
+			}
 		}
 	}
-	return ErrApprovalNotPermitted
+	return reviewAuthority{}, ErrApprovalNotPermitted
 }
 
 // stageRoles maps the role codes an approval policy names onto the review stage each of them
@@ -514,29 +635,6 @@ func (s *Service) checkApprovalPolicy(ctx context.Context, rc identity.RequestCo
 var stageRoles = map[string]string{
 	"MEDICAL_REVIEWER":   domain.StageMedical,
 	"FINANCIAL_REVIEWER": domain.StageFinancial,
-}
-
-// holdsStage reports whether the caller holds the grant a stage is decided with.
-func holdsStage(rc identity.RequestContext, stage string) bool {
-	switch stage {
-	case domain.StageMedical:
-		return rc.Has(PermissionMedicalReview)
-	case domain.StageFinancial:
-		return rc.Has(PermissionFinancialReview)
-	default:
-		return false
-	}
-}
-
-// stageOf is the stage a claim-level command records its line decisions at: the caller's own,
-// medical first when they hold both. A caller holding neither review grant cannot reach these
-// commands at all — the route requires one — so FINANCIAL is only ever the fallback of a
-// caller that holds it.
-func stageOf(rc identity.RequestContext) string {
-	if rc.Has(PermissionMedicalReview) {
-		return domain.StageMedical
-	}
-	return domain.StageFinancial
 }
 
 // allLinesDecided reports whether every line of a version carries a decision.
@@ -605,4 +703,22 @@ func decisionRows(in []DecisionInput) []domain.Decision {
 		})
 	}
 	return out
+}
+
+// submittedContract is the price the frozen version was judged against. A manual
+// decision changes the approved amount, never the historical contract price.
+func submittedContract(snapshot []byte, lineNo int) (*string, error) {
+	if len(snapshot) == 0 {
+		return nil, nil
+	}
+	var doc claimSnapshot
+	if err := json.Unmarshal(snapshot, &doc); err != nil {
+		return nil, err
+	}
+	for _, priced := range doc.Pricing {
+		if priced.LineNo == lineNo && priced.Outcome != string(pricing.OutcomeReviewRequired) && priced.Contract != "" {
+			return &priced.Contract, nil
+		}
+	}
+	return nil, nil
 }

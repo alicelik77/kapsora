@@ -13,18 +13,18 @@ import (
 	"time"
 )
 
-// Clamd speaks clamd's stream protocol over TCP. ClamAV runs as a native service (ADR-021:
-// there is no container in this project), so the address is a plain host:port from the
-// environment.
+// Clamd speaks clamd's INSTREAM protocol over the local Unix socket by default.
 //
 // The client is deliberately thin. It opens a connection per scan, writes the body in
 // length-prefixed chunks and turns the single line clamd answers into one of three
 // outcomes. Everything that decides what to do about that answer lives in the document
 // pipeline, which is what lets the pipeline be tested without a virus.
 type Clamd struct {
-	addr    string
-	timeout time.Duration
-	dialer  *net.Dialer
+	addr           string
+	network        string
+	timeout        time.Duration
+	maxStreamBytes int64
+	dialer         *net.Dialer
 
 	// version is read once and remembered: it is the same for every scan a running daemon
 	// performs, and asking for it per file would double the connections for a string.
@@ -35,8 +35,10 @@ type Clamd struct {
 
 // ClamdOptions configures the client.
 type ClamdOptions struct {
-	// Address is host:port of the clamd TCP socket, for example 127.0.0.1:3310.
-	Address string
+	Socket string
+	// Address supports legacy TCP deployments; the panel uses Socket instead.
+	Address        string
+	MaxStreamBytes int64
 	// Timeout bounds one whole scan, connection included; default 2 minutes. A large file
 	// on a busy daemon is slow, and a scan that gives up early would be reported as an
 	// error and retried forever.
@@ -52,17 +54,29 @@ const (
 	maxReplyBytes = 4 << 10
 )
 
+var ErrTooLarge = errors.New("antivirus: stream exceeds clamd limit")
+
 // NewClamd validates the options and returns the client. It does not connect: a scanner
 // that is down at start-up must not stop the worker from starting, because the files it
 // cannot scan simply stay in quarantine.
 func NewClamd(o ClamdOptions) (*Clamd, error) {
-	if strings.TrimSpace(o.Address) == "" {
-		return nil, errors.New("antivirus: clamd address is required")
+	if o.Socket != "" && o.Address != "" {
+		return nil, errors.New("antivirus: choose socket or TCP address")
+	}
+	if o.MaxStreamBytes <= 0 {
+		o.MaxStreamBytes = 25 << 20
+	}
+	network, addr := "unix", o.Socket
+	if o.Address != "" {
+		network, addr = "tcp", o.Address
+	}
+	if addr == "" {
+		addr = "/run/clamav/clamd.ctl"
 	}
 	if o.Timeout <= 0 {
 		o.Timeout = 2 * time.Minute
 	}
-	return &Clamd{addr: o.Address, timeout: o.Timeout, dialer: &net.Dialer{Timeout: 10 * time.Second}}, nil
+	return &Clamd{addr: addr, network: network, timeout: o.Timeout, maxStreamBytes: o.MaxStreamBytes, dialer: &net.Dialer{Timeout: 10 * time.Second}}, nil
 }
 
 var _ Scanner = (*Clamd)(nil)
@@ -100,9 +114,9 @@ func (c *Clamd) Scan(ctx context.Context, body io.Reader) (Result, error) {
 
 	line := strings.TrimSpace(reply)
 	switch {
-	case strings.HasSuffix(line, " OK"):
+	case line == "stream: OK":
 		result.Outcome = OutcomeClean
-	case strings.HasSuffix(line, " FOUND"):
+	case strings.HasPrefix(line, "stream: ") && strings.HasSuffix(line, " FOUND"):
 		result.Outcome = OutcomeInfected
 		result.Finding = findingOf(line)
 	default:
@@ -142,7 +156,7 @@ func (c *Clamd) command(ctx context.Context, command string, body io.Reader) (st
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
-	conn, err := c.dialer.DialContext(ctx, "tcp", c.addr)
+	conn, err := c.dialer.DialContext(ctx, c.network, c.addr)
 	if err != nil {
 		return "", fmt.Errorf("%w: dial %s: %w", ErrUnavailable, c.addr, err)
 	}
@@ -170,7 +184,7 @@ func (c *Clamd) command(ctx context.Context, command string, body io.Reader) (st
 		return "", fmt.Errorf("%w: write command %s: %w", ErrUnavailable, command, err)
 	}
 	if body != nil {
-		if err := writeStream(writer, body); err != nil {
+		if err := writeStreamLimited(writer, body, c.maxStreamBytes); err != nil {
 			return "", err
 		}
 	}
@@ -188,14 +202,21 @@ func (c *Clamd) command(ctx context.Context, command string, body io.Reader) (st
 	return strings.TrimRight(string(reply), "\x00\n"), nil
 }
 
-// writeStream sends the body as clamd's INSTREAM chunks: a four-byte big-endian length
+// writeStreamLimited sends the body as clamd's INSTREAM chunks: a four-byte big-endian length
 // then that many bytes, terminated by a zero length.
-func writeStream(w *bufio.Writer, body io.Reader) error {
+func writeStreamLimited(w *bufio.Writer, body io.Reader, limit int64) error {
 	buf := make([]byte, chunkSize)
 	var header [4]byte
+	var total int64
+	noProgress := 0
 	for {
 		n, readErr := body.Read(buf)
 		if n > 0 {
+			noProgress = 0
+			if int64(n) > limit-total {
+				return ErrTooLarge
+			}
+			total += int64(n)
 			// n is bounded by len(buf), which is chunkSize, so the conversion cannot wrap.
 			binary.BigEndian.PutUint32(header[:], uint32(min(n, chunkSize)))
 			if _, err := w.Write(header[:]); err != nil {
@@ -213,6 +234,12 @@ func writeStream(w *bufio.Writer, body io.Reader) error {
 			// Reporting this as anything but a failure would be reporting a partial scan
 			// as a complete one.
 			return fmt.Errorf("antivirus: read body: %w", readErr)
+		}
+		if n == 0 {
+			noProgress++
+			if noProgress >= 100 {
+				return io.ErrNoProgress
+			}
 		}
 	}
 	binary.BigEndian.PutUint32(header[:], 0)

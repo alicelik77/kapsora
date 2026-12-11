@@ -1,6 +1,7 @@
 package application
 
 import (
+	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/claim/domain"
 )
 
@@ -48,6 +49,8 @@ func projectLine(rec LineRecord, p Projection) LineRecord {
 	rec.Description = nil
 	rec.DiagnosisID = nil
 	rec.MedicalReportID = nil
+	rec.DeviceItem = nil
+	rec.Surgery = nil
 	return rec
 }
 
@@ -69,7 +72,8 @@ func projectDecision(rec DecisionRecord, p Projection) DecisionRecord {
 
 // LineView is one line with the decision it carries, both already projected.
 type LineView struct {
-	Line LineRecord
+	Line            LineRecord
+	PricingEvidence *PricingEvidence
 	// Decision is nil while nobody has decided the line. The history is append-only in the
 	// database; this is its head.
 	Decision *DecisionRecord
@@ -86,6 +90,42 @@ type ClaimView struct {
 	// from the frozen snapshot of the current version. It is the answer to "why is this
 	// claim in front of me", which is the first thing either reviewer's screen has to say.
 	Exceptions []ClaimException
+	// Adjusted is the signed sum of the claim's adjustment ledger — every version's, exactly
+	// as the readiness check reads it. The zero value is a claim nobody adjusted.
+	Adjusted AdjustmentSum
+}
+
+// DecidedTotals is a claim's money net of its adjustments, the figures `InvoiceReadiness`
+// states, in the one currency every line is in.
+type DecidedTotals struct {
+	ClaimTotals
+	CurrencyCode string
+}
+
+// Totals nets the latest decision of every line against the adjustment ledger, through the
+// same function the readiness check uses. It answers false while any line is still undecided,
+// when the claim has no line, when the lines are in more than one currency, or when a stored
+// figure cannot be read as an exact decimal: a total over part of a claim would read as the
+// whole of it.
+func (v ClaimView) Totals() (DecidedTotals, bool) {
+	if len(v.Lines) == 0 {
+		return DecidedTotals{}, false
+	}
+	currency := v.Lines[0].Line.CurrencyCode
+	decisions := make([]DecisionRecord, 0, len(v.Lines))
+	for _, line := range v.Lines {
+		if line.Decision == nil || line.Line.CurrencyCode != currency {
+			return DecidedTotals{}, false
+		}
+		for _, raw := range []string{line.Decision.ApprovedAmount, line.Decision.PayerAmount,
+			line.Decision.MemberAmount} {
+			if _, err := benefitdomain.ParseQuantity(raw); err != nil {
+				return DecidedTotals{}, false
+			}
+		}
+		decisions = append(decisions, *line.Decision)
+	}
+	return DecidedTotals{ClaimTotals: claimTotals(decisions, v.Adjusted), CurrencyCode: currency}, true
 }
 
 // ClaimPage is one page of claims, each already projected.

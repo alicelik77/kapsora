@@ -62,6 +62,15 @@ func (s *Service) CreatePractitioner(ctx context.Context, rc identity.RequestCon
 		if _, err := s.repo.GetProvider(ctx, tx, rc.TenantID, scope, providerID); err != nil {
 			return err
 		}
+		required, err := s.repo.PractitionerDiplomaRequired(ctx, tx, rc.TenantID, providerID)
+		if err != nil {
+			return err
+		}
+		if required && in.DiplomaNumber == "" {
+			ve := &domain.ValidationError{}
+			ve.Add("diplomaNumber", "REQUIRED", "diploma numarası gerekli")
+			return ve
+		}
 		if personID != nil {
 			exists, err := s.repo.PersonExists(ctx, tx, rc.TenantID, *personID)
 			if err != nil {
@@ -75,7 +84,7 @@ func (s *Service) CreatePractitioner(ctx context.Context, rc identity.RequestCon
 		}
 		id, err := s.repo.CreatePractitioner(ctx, tx, rc.TenantID, NewPractitionerRow{
 			ProviderID: providerID, PersonID: personID, FullName: in.FullName,
-			Title: optional(in.Title), BranchCode: optional(in.BranchCode),
+			Title: optional(in.Title), BranchCode: optional(in.BranchCode), DiplomaNumber: optional(in.DiplomaNumber),
 			RegistrationAuthority: in.RegistrationAuthority, Cipher: cipher, Hash: hash,
 			Masked:    domain.MaskRegistrationNumber(normalized),
 			ValidFrom: dayPtr(in.ValidFrom), ValidTo: dayPtr(in.ValidTo),
@@ -182,7 +191,7 @@ func (s *Service) UpdatePractitioner(ctx context.Context, rc identity.RequestCon
 
 		next := PractitionerUpdateRow{
 			PersonID: current.PersonID, FullName: current.FullName, Title: current.Title,
-			BranchCode: current.BranchCode, ValidFrom: current.ValidFrom, ValidTo: current.ValidTo,
+			BranchCode: current.BranchCode, DiplomaNumber: current.DiplomaNumber, ValidFrom: current.ValidFrom, ValidTo: current.ValidTo,
 			Status: current.Status,
 		}
 		var fields []string
@@ -192,6 +201,16 @@ func (s *Service) UpdatePractitioner(ctx context.Context, rc identity.RequestCon
 		}
 		next.Title = mergeText(p.Title, p.ClearTitle, current.Title, "title", &fields)
 		next.BranchCode = mergeText(p.BranchCode, p.ClearBranchCode, current.BranchCode, "branchCode", &fields)
+		next.DiplomaNumber = mergeText(p.DiplomaNumber, p.ClearDiplomaNumber, current.DiplomaNumber, "diplomaNumber", &fields)
+		required, err := s.repo.PractitionerDiplomaRequired(ctx, tx, rc.TenantID, current.ProviderID)
+		if err != nil {
+			return err
+		}
+		if required && next.DiplomaNumber == nil {
+			ve := &domain.ValidationError{}
+			ve.Add("diplomaNumber", "REQUIRED", "diploma numarası gerekli")
+			return ve
+		}
 		switch {
 		case p.ClearPersonID:
 			if current.PersonID != nil {

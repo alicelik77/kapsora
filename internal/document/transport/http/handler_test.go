@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -54,6 +55,33 @@ func (cleanScanner) Scan(_ context.Context, body io.Reader) (antivirus.Result, e
 
 func (cleanScanner) Ping(context.Context) error { return nil }
 
+type faultStore struct {
+	*objectstore.Memory
+	body    io.ReadCloser
+	openErr error
+}
+
+func (s *faultStore) Open(ctx context.Context, bucket, key string) (io.ReadCloser, error) {
+	if s.openErr != nil {
+		return nil, s.openErr
+	}
+	if s.body != nil {
+		return s.body, nil
+	}
+	return s.Memory.Open(ctx, bucket, key)
+}
+
+type faultReader struct{ err error }
+
+func (r faultReader) Read([]byte) (int, error) { return 0, r.err }
+
+type trackedBody struct {
+	io.Reader
+	closed bool
+}
+
+func (b *trackedBody) Close() error { b.closed = true; return nil }
+
 type server struct {
 	h       *dbtest.Harness
 	svc     *application.Service
@@ -66,7 +94,7 @@ type server struct {
 	actor  uuid.UUID
 }
 
-func newServer(t *testing.T) *server {
+func newServer(t *testing.T, storeOverride ...func(*objectstore.Memory) objectstore.Store) *server {
 	t.Helper()
 	h := dbtest.New(t)
 	cursors, err := httpx.NewCursorCodec([]byte("fedcba9876543210fedcba9876543210"))
@@ -79,6 +107,9 @@ func newServer(t *testing.T) *server {
 	// one here: the live store is exercised by the pipeline tests.
 	s.memory = objectstore.NewMemory()
 	s.store = s.memory
+	if len(storeOverride) != 0 {
+		s.store = storeOverride[0](s.memory)
+	}
 
 	svc, err := application.New(application.Deps{
 		Pool: h.App, Repo: documentpg.New(), Store: s.store, Scanner: cleanScanner{},
@@ -104,13 +135,16 @@ func newServer(t *testing.T) *server {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rc := identity.RequestContext{
 				TenantID: s.tenant, MembershipID: uuid.New(),
-				Principal:   identity.Principal{ActorID: s.actor},
-				StepUpValid: true,
-				Permissions: map[string]struct{}{},
+				Principal:        identity.Principal{ActorID: s.actor},
+				App:              identity.AppBackoffice,
+				StepUpValid:      true,
+				Permissions:      map[string]struct{}{},
+				PermissionScopes: map[string][]identity.Scope{},
 			}
 			for _, p := range strings.Split(r.Header.Get(permsHeader), ",") {
 				if p != "" {
 					rc.Permissions[p] = struct{}{}
+					rc.PermissionScopes[p] = []identity.Scope{{Type: "TENANT"}}
 				}
 			}
 			next.ServeHTTP(w, r.WithContext(identity.WithRequestContext(r.Context(), rc)))
@@ -291,8 +325,13 @@ func TestDownloadBeforeAndAfterTheScan(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &download); err != nil {
 		t.Fatalf("decode download: %v", err)
 	}
-	if download.Method != "GET" || download.Url == "" || download.Classification != "INTERNAL" {
+	if download.Method != "GET" || download.Url != "/api/v1/documents/"+doc.Id.String()+"/bytes" || download.Classification != "INTERNAL" {
 		t.Fatalf("download body = %+v", download)
+	}
+	bytesRec := s.do(t, http.MethodGet, download.Url, allPermissions, nil)
+	if bytesRec.Code != http.StatusOK || bytesRec.Body.String() != "fatura icerigi" ||
+		bytesRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("authenticated secure bytes status=%d", bytesRec.Code)
 	}
 
 	// And the document now says so itself.
@@ -306,6 +345,40 @@ func TestDownloadBeforeAndAfterTheScan(t *testing.T) {
 	}
 	if got.Sha256 == nil || len(*got.Sha256) != 64 {
 		t.Fatalf("digest = %v, want 64 hex characters", got.Sha256)
+	}
+}
+
+func TestGetBytesAbortsPartialStoreStream(t *testing.T) {
+	var store *faultStore
+	s := newServer(t, func(memory *objectstore.Memory) objectstore.Store {
+		store = &faultStore{Memory: memory}
+		return store
+	})
+	doc := s.uploadThrough(t, []byte("synthetic secure bytes"), "INTERNAL")
+	if _, err := s.svc.ScanObject(t.Context(), s.tenant, doc.Id); err != nil {
+		t.Fatal(err)
+	}
+	route := "/api/v1/documents/" + doc.Id.String() + "/bytes"
+	store.openErr = errors.New("private physical key must remain hidden")
+	refused := s.do(t, http.MethodGet, route, allPermissions, nil)
+	if refused.Code != http.StatusServiceUnavailable || strings.Contains(refused.Body.String(), "physical key") {
+		t.Fatalf("store open failure disclosed details: status=%d body=%s", refused.Code, refused.Body.String())
+	}
+	store.openErr = nil
+	stream := &trackedBody{Reader: io.MultiReader(bytes.NewReader([]byte("partial")), faultReader{errors.New("upstream read failed")})}
+	store.body = stream
+	req := httptest.NewRequest(http.MethodGet, route, nil)
+	req.Header.Set(permsHeader, allPermissions)
+	rec := httptest.NewRecorder()
+	var aborted any
+	func() {
+		defer func() { aborted = recover() }()
+		s.handler.ServeHTTP(rec, req)
+	}()
+	abortErr, isError := aborted.(error)
+	if !isError || !errors.Is(abortErr, http.ErrAbortHandler) || !stream.closed || rec.Body.String() != "partial" ||
+		strings.Contains(rec.Body.String(), "problem+json") {
+		t.Fatalf("partial response was treated as complete: aborted=%v closed=%t body=%q", aborted, stream.closed, rec.Body.String())
 	}
 }
 

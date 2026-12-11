@@ -47,35 +47,77 @@ var (
 	ErrTransitionInvalid  = errors.New("servicerequest: this transition is not allowed")
 	ErrVersionMismatch    = errors.New("servicerequest: row version does not match If-Match")
 	ErrEnrollmentMismatch = errors.New("servicerequest: the enrollment does not belong to this person or program")
+	ErrBookingHoldInvalid = errors.New("servicerequest: booking hold evidence is inconsistent")
 	ErrProviderScope      = errors.New("servicerequest: the caller is not scoped to this provider")
 	ErrReferenceCollision = errors.New("servicerequest: could not allocate a free request reference")
 )
 
-// Scope is the caller's provider boundary. A nil slice means "no restriction"; an empty
-// non-nil slice restricts the caller to nothing, which is the safe reading of a grant that
-// names no organization.
+// Scope is the union of valid branches carrying the selected operation. A zero scope
+// denies every row. MemberPersonID is an additional mandatory cap, never an alternative.
 type Scope struct {
+	AllowTenant     bool
 	OrganizationIDs []uuid.UUID
+	AllowedPersonID *uuid.UUID
+	MemberPersonID  *uuid.UUID
 }
 
-// Restricted reports whether the caller is bound to a set of organizations.
-func (s Scope) Restricted() bool { return s.OrganizationIDs != nil }
-
-// scopeOf reads the caller's organization grants. A tenant-wide actor has none.
-func scopeOf(rc identity.RequestContext) Scope {
-	var ids []uuid.UUID
-	for _, s := range rc.Scopes {
-		if s.Type != ScopeOrganization {
-			continue
-		}
-		if ids == nil {
-			ids = []uuid.UUID{}
-		}
-		if s.ID.Valid {
-			ids = append(ids, s.ID.UUID)
+// Allows checks the same predicate as the scoped SQL for a proposed resource.
+func (s Scope) Allows(personID uuid.UUID, providerID *uuid.UUID) bool {
+	if s.MemberPersonID != nil && *s.MemberPersonID != personID {
+		return false
+	}
+	if s.AllowTenant || (s.AllowedPersonID != nil && *s.AllowedPersonID == personID) {
+		return true
+	}
+	if providerID != nil {
+		for _, id := range s.OrganizationIDs {
+			if id == *providerID {
+				return true
+			}
 		}
 	}
-	return Scope{OrganizationIDs: ids}
+	return false
+}
+
+// scopeOf only admits scopes carried by the named permission on an eligible grant.
+func scopeOf(rc identity.RequestContext, permissions ...string) Scope {
+	var out Scope
+	if rc.App == identity.AppMember {
+		person := uuid.Nil
+		if id, ok := rc.PersonScope(); ok {
+			person = id
+		}
+		out.MemberPersonID = &person
+	}
+	for _, permission := range permissions {
+		if !rc.Has(permission) {
+			continue
+		}
+		for _, grant := range rc.PermissionScopes[permission] {
+			switch grant.Type {
+			case "TENANT":
+				if !grant.ID.Valid && grant.ID.UUID == uuid.Nil {
+					out.AllowTenant = true
+				}
+			case ScopeOrganization:
+				if grant.ID.Valid && grant.ID.UUID != uuid.Nil {
+					out.OrganizationIDs = append(out.OrganizationIDs, grant.ID.UUID)
+				}
+			case identity.ScopePerson:
+				if person, ok := rc.PersonScope(); ok && grant.ID.Valid && grant.ID.UUID == person {
+					out.AllowedPersonID = &person
+				}
+			}
+		}
+	}
+	return out
+}
+
+// DocumentEvidence names a clean, retained attachment used by the submit gate.
+// The frozen version keeps these IDs even if a link is subsequently removed.
+type DocumentEvidence struct {
+	DocumentID       uuid.UUID `json:"documentId"`
+	DocumentTypeCode string    `json:"documentTypeCode"`
 }
 
 // RequestRecord is one service.service_request row.
@@ -128,6 +170,8 @@ type NewRequestRow struct {
 	Channel                string
 	SupersedesRequestID    *uuid.UUID
 	ActorID                *uuid.UUID
+	// CreatedAt is the service clock's moment of the create; nil leaves it to the database.
+	CreatedAt *time.Time
 }
 
 // DraftHeaderRow is the merge-patch result written back to a draft request.
@@ -191,6 +235,9 @@ type RequestQuery struct {
 	ServiceDateTo          *time.Time
 	CreatedFrom            *time.Time
 	CreatedTo              *time.Time
+	CreatedDateFrom        *time.Time
+	CreatedDateTo          *time.Time
+	CreatorID              *uuid.UUID
 	After                  *httpx.Cursor
 	PageSize               int
 }
@@ -223,6 +270,8 @@ type NewVersionRow struct {
 	ReturnReasonCode *string
 	ReturnReasonText *string
 	ActorID          *uuid.UUID
+	// CreatedAt is the service clock's moment of the create; nil leaves it to the database.
+	CreatedAt *time.Time
 }
 
 // FreezeRow is the submit-time write that turns a draft version into the record of what
@@ -248,6 +297,10 @@ type ItemRecord struct {
 	ApprovedQuantity    *string
 	ApprovedAmount      *string
 	DecisionReasonCode  *string
+	// ServiceCode and ServiceName are the catalogue's code and name of the line's service,
+	// read with it from the same tenant's catalogue; nil when the definition is gone.
+	ServiceCode *string
+	ServiceName *string
 }
 
 // NewItemRow is one line of a set replacement.
@@ -327,6 +380,20 @@ type EligibilityInput struct {
 	Mappings map[uuid.UUID]eligibility.Mapping
 }
 
+// BookingHold binds a booking-only gate allowance to the exact reserved account and
+// immutable selected mapping. General service requests carry no such evidence.
+type BookingHold struct {
+	BookingID           uuid.UUID
+	ReservationID       uuid.UUID
+	EnrollmentID        uuid.UUID
+	PlanVersionID       uuid.UUID
+	ServiceDefinitionID uuid.UUID
+	DefinitionID        uuid.UUID
+	AccountID           uuid.UUID
+	UnitFactor          benefitdomain.Quantity
+	Units               benefitdomain.Quantity
+}
+
 // NewEligibilityEvaluationRow is the append-only evaluation the submit gate stores, so the
 // answer the gate was given can be read again long after the balances have moved on.
 type NewEligibilityEvaluationRow struct {
@@ -389,6 +456,8 @@ type Repository interface {
 	GetRequest(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (RequestRecord, error)
 	// LockRequest reads the row FOR UPDATE, so two commands on one request serialise.
 	LockRequest(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (RequestRecord, error)
+	// BookingWithdrawalEvidence proves the exact persisted booking/request/property chain.
+	BookingWithdrawalEvidence(ctx context.Context, tx pgx.Tx, tenantID, bookingID, requestID uuid.UUID) (BookingWithdrawalEvidence, error)
 	ListRequests(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, q RequestQuery) ([]RequestRecord, error)
 	UpdateDraftHeader(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, in DraftHeaderRow, expected int64) error
 	// TouchRequest bumps row_version without changing a business field, so replacing the
@@ -428,6 +497,8 @@ type Repository interface {
 	// has to be exactly as this package found it.
 	LoadEligibility(ctx context.Context, tx pgx.Tx, tenantID, personID uuid.UUID,
 		programID *uuid.UUID, serviceDate time.Time) (EligibilityInput, error)
+	LoadBookingEligibility(ctx context.Context, tx pgx.Tx, tenantID, personID, programID uuid.UUID,
+		serviceDate time.Time, hold BookingHold) (EligibilityInput, error)
 	CreateEligibilityEvaluation(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 		in NewEligibilityEvaluationRow) error
 
@@ -437,6 +508,10 @@ type Repository interface {
 		purposes []string, serviceDate time.Time) ([]RuleVersion, error)
 	CreateRuleEvaluation(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 		in NewRuleEvaluationRow, results []RuleEvaluationResultRow) (uuid.UUID, error)
+
+	// ListDocumentEvidence reads only clean, retained attachments of this request.
+	ListDocumentEvidence(ctx context.Context, tx pgx.Tx, tenantID, requestID uuid.UUID,
+		providerID *uuid.UUID, requiredTypes []string) ([]DocumentEvidence, error)
 
 	// ReviewRequired answers whether a program's requests still need a person to look at
 	// them once nothing has objected. It is configuration rather than a hard-coded rule,

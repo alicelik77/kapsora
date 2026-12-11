@@ -109,6 +109,8 @@ export function ImportDetailPage() {
   const batchQuery = useImportBatch(importId, { enabled: canRead });
   const batch = batchQuery.data?.data;
   const counters = batch?.counters;
+  const applicable = batch?.status === 'REVIEW' || batch?.status === 'READY';
+  const cancellable = !!batch && batch.status !== 'APPLIED' && batch.status !== 'CANCELLED';
 
   // The filter opens on the rows that still need a decision and only follows the
   // operator's own choice afterwards.
@@ -127,6 +129,12 @@ export function ImportDetailPage() {
   );
   const review = useReviewImportRow(importId);
   const commands = useImportCommands(importId);
+  const batchBusy =
+    review.isPending ||
+    batchQuery.isFetching ||
+    batchQuery.isError ||
+    commands.apply.isPending ||
+    commands.cancel.isPending;
 
   function filterBy(next: string) {
     setChosenStatus(next as ImportRowStatus | '');
@@ -165,6 +173,7 @@ export function ImportDetailPage() {
   }
 
   async function apply() {
+    if (batchBusy || !applicable) return;
     const etag = batchQuery.data?.etag;
     if (!etag) return;
     setProblem(null);
@@ -174,11 +183,16 @@ export function ImportDetailPage() {
       setConfirmApply(false);
       toast.notify({ tone: 'success', title: t('imports.applied') });
     } catch (err) {
-      setProblem(problemOf(err));
+      const failure = problemOf(err);
+      setProblem(failure);
+      // Show the refreshed summary, but require a new explicit confirmation.
+      // Never silently reapply a batch that changed during password step-up.
+      if (failure.code === 'ETAG_MISMATCH') await batchQuery.refetch();
     }
   }
 
   async function cancelBatch() {
+    if (batchBusy || !cancellable) return;
     const etag = batchQuery.data?.etag;
     if (!etag) return;
     setProblem(null);
@@ -193,7 +207,9 @@ export function ImportDetailPage() {
       setConfirmCancel(false);
       toast.notify({ tone: 'success', title: t('imports.cancelled') });
     } catch (err) {
-      setProblem(problemOf(err));
+      const failure = problemOf(err);
+      setProblem(failure);
+      if (failure.code === 'ETAG_MISMATCH') await batchQuery.refetch();
     }
   }
 
@@ -228,8 +244,6 @@ export function ImportDetailPage() {
     );
   }
 
-  const applicable = batch.status === 'REVIEW' || batch.status === 'READY';
-  const cancellable = batch.status !== 'APPLIED' && batch.status !== 'CANCELLED';
   const rows = rowsQuery.data?.items ?? [];
 
   // Applied batches also report what the run wrote; before that the numbers are a plan.
@@ -268,16 +282,33 @@ export function ImportDetailPage() {
           <>
             <Badge tone={batchTone(batch.status)}>{t(`imports.statuses.${batch.status}`)}</Badge>
             {canManage && cancellable ? (
-              <Button variant="secondary" onClick={() => setConfirmCancel(true)}>
+              <Button
+                variant="secondary"
+                disabled={batchBusy}
+                onClick={() => setConfirmCancel(true)}
+              >
                 {t('imports.cancel')}
               </Button>
             ) : null}
             {canManage && applicable ? (
-              <Button onClick={() => setConfirmApply(true)}>{t('imports.apply')}</Button>
+              <Button disabled={batchBusy} onClick={() => setConfirmApply(true)}>
+                {t('imports.apply')}
+              </Button>
             ) : null}
           </>
         }
       />
+
+      {batchQuery.isError ? (
+        <ProblemAlert
+          problem={problemOf(batchQuery.error)}
+          actions={
+            <Button variant="secondary" onClick={() => void batchQuery.refetch()}>
+              {t('common.retry')}
+            </Button>
+          }
+        />
+      ) : null}
 
       {batch.errorSummary ? (
         <p role="status" className="text-fg-muted mb-4 text-sm">
@@ -431,7 +462,9 @@ export function ImportDetailPage() {
                             size="sm"
                             variant="secondary"
                             loading={review.isPending}
-                            disabled={decision === 'UPDATE' && chosenCandidate === ''}
+                            disabled={
+                              batchBusy || (decision === 'UPDATE' && chosenCandidate === '')
+                            }
                             onClick={() => void decide(row, decision)}
                           >
                             {t(`imports.rows.decisions.${decision}`)}
@@ -489,7 +522,11 @@ export function ImportDetailPage() {
             >
               {t('common.cancel')}
             </Button>
-            <Button loading={commands.apply.isPending} onClick={() => void apply()}>
+            <Button
+              disabled={batchBusy || !applicable}
+              loading={commands.apply.isPending}
+              onClick={() => void apply()}
+            >
               {t('imports.apply')}
             </Button>
           </>
@@ -524,7 +561,7 @@ export function ImportDetailPage() {
             <Button
               variant="danger"
               loading={commands.cancel.isPending}
-              disabled={reasonCode.trim() === ''}
+              disabled={batchBusy || !cancellable || reasonCode.trim() === ''}
               onClick={() => void cancelBatch()}
             >
               {t('imports.cancel')}

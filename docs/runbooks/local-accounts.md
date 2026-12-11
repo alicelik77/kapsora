@@ -70,6 +70,22 @@ kullanıcı adları web mock'unda da vardır (12+ karakter herhangi bir parola i
 Senaryo 6'nın **dışa aktarım** adımı `kapsora-worker`'ı gerektirir: dosyayı render eden
 süreç odur. Diğer beş senaryo yalnızca `kapsora-api` ile yürür.
 
+## Yerel sağlık-finans politika pilotu operatörleri
+
+İş Bankası yerel pilotunda yalnızca mevcut `DEMO_A` demo hesaplarını yetkilendirmek için:
+
+```sh
+go run ./cmd/seed health-finance-policy-operators DEMO_A admin.a reviewer.a
+```
+
+Komut iki DEMO_A kapsamlı, sistem dışı rolü en az yetkiyle verir: `admin.a` yalnızca politika
+okuma/taslak hazırlama, `reviewer.a` yalnızca okuma/yayımlama yapar. Yayımlamada farklı hesap
+koşulu korunur. İşlem denetlenebilir ve tekrar çalıştırılabilir; mevcut roller veya parolalar
+değiştirilmez. Bunu yalnızca yerel demo veritabanında kullanın. Üretim tenant'ı, gerçek kurum,
+İş Bankası kabulü veya canlı operatör yetkisi için kullanmayın; üretim yetkileri ayrı IAM
+yönetim ve onay sürecini gerektirir. Güncel pilot sınırları ve inceleme kanıtı için
+[İş Bankası yerel bağlaması](../pilots/isbank-local-binding.md) bakın.
+
 ## Tek hesap açma
 
 ```sh

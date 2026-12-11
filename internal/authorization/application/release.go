@@ -58,19 +58,37 @@ func (s *Service) ReleaseUnused(ctx context.Context, tx pgx.Tx, in ReleaseUnused
 	}
 	budget := in.Quantity
 	for _, item := range items {
-		if !budget.IsPositive() || item.ReservationID == nil {
+		if item.ReservationID == nil {
 			continue
 		}
 		remaining, err := remainderOf(item)
 		if err != nil {
 			return benefitdomain.Quantity{}, err
 		}
+		if item.MoneyHold() {
+			// A money hold may have been drawn by amounts rather than by quantity × factor, so
+			// what it still carries is the ledger's figure, not the line's arithmetic.
+			given, err := s.releaseMoneyHold(ctx, tx, in, item, remaining, budget)
+			if err != nil {
+				return benefitdomain.Quantity{}, err
+			}
+			released = released.Add(given)
+			budget = budget.Sub(given)
+			continue
+		}
+		if !budget.IsPositive() {
+			continue
+		}
 		amount := remaining.Min(budget)
 		if !amount.IsPositive() {
 			continue
 		}
+		draw, err := entitlementRelease(item, amount)
+		if err != nil {
+			return benefitdomain.Quantity{}, err
+		}
 		_, err = s.ledger.Release(ctx, tx, ledger.MovementInput{
-			TenantID: in.TenantID, ReservationID: *item.ReservationID, Quantity: amount,
+			TenantID: in.TenantID, ReservationID: *item.ReservationID, Quantity: draw,
 			Key: releaseKey(item.ID, in.ReasonCode), ReasonCode: in.ReasonCode,
 			ActorID: in.ActorID,
 		})
@@ -91,6 +109,115 @@ func (s *Service) ReleaseUnused(ctx context.Context, tx pgx.Tx, in ReleaseUnused
 		}
 		released = released.Add(amount)
 		budget = budget.Sub(amount)
+	}
+	return released, nil
+}
+
+// releaseMoneyHold is ReleaseUnused for a line whose hold is counted in money. It reports the
+// service quantity it gave back.
+//
+// Releasing everything the line still has — including a line with no service quantity left —
+// gives back everything its hold still carries: money left in a hold nobody can draw on any
+// more would be a member's budget spent on nothing. A partial release gives back the estimate
+// for the quantity released, quantity × factor, and never more than the hold still carries.
+// Because the movement is never more than the ledger's own remainder, a money line cannot end
+// on ErrQuantityRemainder with money silently still held.
+func (s *Service) releaseMoneyHold(ctx context.Context, tx pgx.Tx, in ReleaseUnusedInput,
+	item AuthorizationItemRecord, remaining, budget benefitdomain.Quantity,
+) (benefitdomain.Quantity, error) {
+	quantity := remaining.Min(budget)
+	if quantity.IsNegative() {
+		quantity = benefitdomain.ZeroQuantity()
+	}
+	held, err := s.repo.ReservationRemaining(ctx, tx, in.TenantID, *item.ReservationID)
+	if err != nil {
+		return benefitdomain.Quantity{}, err
+	}
+	draw := held
+	if quantity.Cmp(remaining) < 0 {
+		if !quantity.IsPositive() {
+			return benefitdomain.ZeroQuantity(), nil
+		}
+		estimate, err := entitlementRelease(item, quantity)
+		if err != nil {
+			return benefitdomain.Quantity{}, err
+		}
+		draw = estimate.Min(held)
+	}
+	if !draw.IsPositive() {
+		return benefitdomain.ZeroQuantity(), nil
+	}
+	_, err = s.ledger.Release(ctx, tx, ledger.MovementInput{
+		TenantID: in.TenantID, ReservationID: *item.ReservationID, Quantity: draw,
+		Key: releaseKey(item.ID, in.ReasonCode), ReasonCode: in.ReasonCode, ActorID: in.ActorID,
+	})
+	switch {
+	case errors.Is(err, ledger.ErrIdempotentReplay), errors.Is(err, ledger.ErrReservationClosed):
+		return benefitdomain.ZeroQuantity(), nil
+	case err != nil:
+		return benefitdomain.Quantity{}, fmt.Errorf("authorization: release unused: %w", err)
+	}
+	return quantity, nil
+}
+
+// ReleaseSpentMoneyInput asks for the money left in money holds whose service quantity is spent.
+type ReleaseSpentMoneyInput struct {
+	TenantID        uuid.UUID
+	ActorID         uuid.UUID
+	AuthorizationID uuid.UUID
+	// Key is the caller's idempotency key; each line's release is keyed by it and the line.
+	Key        string
+	ReasonCode string
+}
+
+// ReleaseSpentMoney gives back whatever a money hold still carries once its line has no
+// service quantity left, and reports the amount released in entitlement units.
+//
+// A money hold is reserved as quantity × factor, an estimate, and drawn by what the payer
+// actually pays; when every unit has been drawn for less than the estimate, the difference is
+// held by nothing that can still draw on it. The authorization is then USED and no expiry or
+// cancellation will ever visit it, so the money is given back here, by the caller that knows
+// the draws are final. A line that still has quantity is left alone: a later claim may draw
+// the rest. A hold that is not counted in money never ends with anything left over.
+func (s *Service) ReleaseSpentMoney(ctx context.Context, tx pgx.Tx, in ReleaseSpentMoneyInput,
+) (benefitdomain.Quantity, error) {
+	if in.Key == "" || in.ReasonCode == "" {
+		return benefitdomain.Quantity{}, errors.New("authorization: a release needs a key and a reason code")
+	}
+	items, err := s.repo.ListAuthorizationItems(ctx, tx, in.TenantID, in.AuthorizationID, true)
+	if err != nil {
+		return benefitdomain.Quantity{}, err
+	}
+	released := benefitdomain.ZeroQuantity()
+	for _, item := range items {
+		if !item.MoneyHold() {
+			continue
+		}
+		remaining, err := remainderOf(item)
+		if err != nil {
+			return benefitdomain.Quantity{}, err
+		}
+		if remaining.IsPositive() {
+			continue
+		}
+		held, err := s.repo.ReservationRemaining(ctx, tx, in.TenantID, *item.ReservationID)
+		if err != nil {
+			return benefitdomain.Quantity{}, err
+		}
+		if !held.IsPositive() {
+			continue
+		}
+		_, err = s.ledger.Release(ctx, tx, ledger.MovementInput{
+			TenantID: in.TenantID, ReservationID: *item.ReservationID, Quantity: held,
+			Key: in.Key + ":" + item.ID.String(), ReasonCode: in.ReasonCode, ActorID: in.ActorID,
+		})
+		switch {
+		case errors.Is(err, ledger.ErrIdempotentReplay), errors.Is(err, ledger.ErrReservationClosed):
+			continue
+		case err != nil:
+			return benefitdomain.Quantity{}, fmt.Errorf("authorization: release spent money: %w", err)
+		}
+		released = released.Add(held)
 	}
 	return released, nil
 }

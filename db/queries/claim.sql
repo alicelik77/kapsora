@@ -23,18 +23,75 @@
 -- claim.claim
 -- ---------------------------------------------------------------------------
 
+-- name: LockClaimAuthorizationLineage :one
+-- A claim can consume only a hold raised for its own member and plan. A request
+-- without an assigned provider may be fulfilled by the claim's provider; once
+-- assigned, that provider must match. Source links are checked only when the
+-- claim actually has that source and the source carries a request.
+SELECT a.id
+  FROM service.authorization a
+  JOIN service.service_request r ON r.tenant_id = a.tenant_id AND r.id = a.request_id
+ WHERE a.tenant_id = sqlc.arg('tenant_id')
+   AND a.id = sqlc.arg('authorization_id')
+   AND r.person_id = sqlc.arg('person_id')
+   AND r.enrollment_id = sqlc.arg('enrollment_id')
+   AND r.program_id = sqlc.arg('program_id')
+   AND (r.provider_tenant_organization_id IS NULL
+        OR r.provider_tenant_organization_id = sqlc.arg('provider_id'))
+   AND CASE sqlc.narg('source_type')::text
+       WHEN 'HEALTH_CASE' THEN EXISTS (
+           SELECT 1 FROM health.health_case hc
+            WHERE hc.tenant_id = a.tenant_id AND hc.id = sqlc.narg('source_id')::uuid
+              AND hc.person_id = sqlc.arg('person_id')
+              AND hc.enrollment_id = sqlc.arg('enrollment_id')
+              AND hc.program_id = sqlc.arg('program_id')
+              AND hc.provider_organization_id = sqlc.arg('provider_id')
+              AND (hc.service_request_id IS NULL OR hc.service_request_id = a.request_id)
+            FOR SHARE OF hc)
+       WHEN 'INPATIENT_STAY' THEN EXISTS (
+           SELECT 1 FROM health.inpatient_stay s
+           JOIN health.health_case hc ON hc.tenant_id = s.tenant_id AND hc.id = s.case_id
+            WHERE s.tenant_id = a.tenant_id AND s.id = sqlc.narg('source_id')::uuid
+              AND s.case_id = sqlc.narg('case_id')::uuid
+              AND hc.person_id = sqlc.arg('person_id')
+              AND hc.enrollment_id = sqlc.arg('enrollment_id')
+              AND hc.program_id = sqlc.arg('program_id')
+              AND s.provider_organization_id = sqlc.arg('provider_id')
+              AND s.service_request_id = a.request_id AND s.authorization_id = a.id
+            FOR SHARE OF s, hc)
+       WHEN 'BOOKING' THEN EXISTS (
+           SELECT 1 FROM accommodation.booking b
+           JOIN accommodation.property p ON p.tenant_id = b.tenant_id AND p.id = b.property_id
+            WHERE b.tenant_id = a.tenant_id AND b.id = sqlc.narg('source_id')::uuid
+              AND b.person_id = sqlc.arg('person_id')
+              AND b.enrollment_id = sqlc.arg('enrollment_id')
+              AND b.program_id = sqlc.arg('program_id')
+              AND p.provider_organization_id = sqlc.arg('provider_id')
+              AND (b.service_request_id IS NULL OR b.service_request_id = a.request_id)
+            FOR SHARE OF b, p)
+       WHEN 'REIMBURSEMENT' THEN sqlc.narg('source_id')::uuid = a.request_id
+       ELSE TRUE
+       END
+ FOR UPDATE OF a
+ FOR SHARE OF r;
+
 -- name: CreateClaim :one
+-- created_at is the service clock's moment when one is passed, so a claim is never raised
+-- after the version that submitted it.
 INSERT INTO claim.claim (
     tenant_id, reference, person_id, program_id, enrollment_id, provider_organization_id,
     domain_code, source_type, source_id, case_id, fulfilment_id, authorization_id,
-    service_date_from, service_date_to, channel, created_by, updated_by)
+    service_date_from, service_date_to, channel, created_by, updated_by,
+    created_at, updated_at)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('reference'), sqlc.arg('person_id'),
         sqlc.arg('program_id'), sqlc.arg('enrollment_id'),
         sqlc.arg('provider_organization_id'), sqlc.arg('domain_code'),
         sqlc.narg('source_type'), sqlc.narg('source_id'),
         sqlc.narg('case_id'), sqlc.narg('fulfilment_id'), sqlc.narg('authorization_id'),
         sqlc.arg('service_date_from'), sqlc.arg('service_date_to'), sqlc.arg('channel'),
-        sqlc.narg('actor_id'), sqlc.narg('actor_id'))
+        sqlc.narg('actor_id'), sqlc.narg('actor_id'),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()))
 RETURNING id, reference, person_id, program_id, enrollment_id, provider_organization_id,
           domain_code, source_type, source_id, case_id, fulfilment_id, authorization_id,
           current_version_no, status,
@@ -113,11 +170,13 @@ UPDATE claim.claim
        -- a BOOKING or REIMBURSEMENT source exactly where it was, because a header patch on
        -- a lodging claim has nothing to say about where that claim came from.
        source_type       = CASE
+                               WHEN source_type = 'INPATIENT_STAY' THEN source_type
                                WHEN sqlc.narg('case_id')::uuid IS NOT NULL THEN 'HEALTH_CASE'
                                WHEN source_type = 'HEALTH_CASE' THEN NULL
                                ELSE source_type
                            END,
        source_id         = CASE
+                               WHEN source_type = 'INPATIENT_STAY' THEN source_id
                                WHEN sqlc.narg('case_id')::uuid IS NOT NULL THEN sqlc.narg('case_id')::uuid
                                WHEN source_type = 'HEALTH_CASE' THEN NULL
                                ELSE source_id
@@ -128,6 +187,7 @@ UPDATE claim.claim
  WHERE tenant_id = sqlc.arg('tenant_id')
    AND id = sqlc.arg('id')
    AND status IN ('DRAFT', 'RETURNED')
+   AND (source_type IS DISTINCT FROM 'INPATIENT_STAY' OR case_id = sqlc.narg('case_id')::uuid)
    AND row_version = sqlc.arg('expected_row_version');
 
 -- name: TouchClaim :execrows
@@ -359,6 +419,7 @@ RETURNING id, version_id, line_no, service_definition_id, unit_type,
 -- Every money and quantity column leaves as `::text`, which is the exact decimal the numeric
 -- holds. A float on the way out would be a float in every figure computed from it.
 SELECT l.id, l.version_id, l.line_no, l.service_definition_id, d.code AS service_code,
+       d.name AS service_name,
        l.unit_type, trim_scale(l.quantity)::text AS quantity,
        COALESCE(trim_scale(l.unit_amount)::text, '')::text AS unit_amount,
        trim_scale(l.line_amount)::text AS line_amount, l.currency_code, l.diagnosis_id,
@@ -457,6 +518,21 @@ SELECT a.id, a.claim_id, a.version_no, a.claim_line_id, a.adjustment_type,
  WHERE a.tenant_id = sqlc.arg('tenant_id')
    AND a.claim_id = sqlc.arg('claim_id')
  ORDER BY a.created_at, a.id;
+
+-- name: ListClaimAdjustmentsForClaims :many
+-- The ledgers of a page of claims in one read, so a claim list can state every claim's net
+-- totals without one query per claim. The rows are summed in Go by the same function the
+-- readiness check uses; a `sum()` here would be a second place for the figure to be produced.
+SELECT a.id, a.claim_id, a.version_no, a.claim_line_id, a.adjustment_type,
+       trim_scale(a.amount)::text AS amount,
+       trim_scale(a.payer_amount)::text AS payer_amount,
+       trim_scale(a.member_amount)::text AS member_amount,
+       a.currency_code, a.reason_code, a.reason_text, a.source_type, a.source_id,
+       a.reverses_adjustment_id, a.created_by, a.created_at
+  FROM claim.adjustment a
+ WHERE a.tenant_id = sqlc.arg('tenant_id')
+   AND a.claim_id = ANY(sqlc.arg('claim_ids')::uuid[])
+ ORDER BY a.claim_id, a.created_at, a.id;
 
 -- name: GetClaimAdjustment :one
 SELECT a.id, a.claim_id, a.version_no, a.claim_line_id, a.adjustment_type,

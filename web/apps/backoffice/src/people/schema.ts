@@ -1,4 +1,5 @@
 import { validateIdentifier, type IdentifierType } from '@kapsora/api-client';
+import { localToday } from '@kapsora/i18n';
 import { z } from 'zod';
 
 // The issue-code parser lives with the other problem helpers; re-exported here because
@@ -36,10 +37,7 @@ export const personFormSchema = z
     birthDate: z
       .string()
       .refine((value) => value === '' || value >= MIN_BIRTH_DATE, 'DATE_RANGE')
-      .refine(
-        (value) => value === '' || value <= new Date().toISOString().slice(0, 10),
-        'DATE_RANGE',
-      ),
+      .refine((value) => value === '' || value <= localToday(), 'DATE_RANGE'),
     sexAtBirth: z.enum(['', ...SEXES]),
     identifiers: z.array(identifierSchema).max(10, 'MAX_LENGTH:10'),
   })

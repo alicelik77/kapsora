@@ -1,32 +1,33 @@
 // Package documenthttp serves /api/v1/documents and /api/v1/legal-holds. Bodies use the
 // generated contract types; errors are problem+json with stable codes (ADR-015).
 //
-// One thing shapes every route here: **no endpoint carries a file body**. createUpload
-// answers a presigned PUT and downloadDocument answers a presigned GET, so the largest
-// request this handler ever reads is a JSON object of a few hundred bytes. That is why
-// there is no multipart parsing, no size middleware and no content sniffing anywhere in
-// the package — the size limit and the media type are signed into the URL, and the object
-// store enforces them on a body the API never sees.
+// All storage reads file bodies through authenticated GET /bytes. Local storage
+// also uses authenticated PUT /bytes; S3 uploads retain presigned PUT URLs. The local PUT enforces the size,
+// reservation, ownership, parent authority, and content type before storing bytes.
 //
-// downloadDocument is a POST rather than a GET for two reasons that both matter: it mints
-// a short-lived bearer URL, which must not be cached or logged by an intermediary, and it
-// records an access event with a reason the caller sends in the body.
+// downloadDocument is a POST because it records an access event with a reason the
+// caller sends in the body and returns a fresh ticket for an authenticated byte route.
 package documenthttp
 
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	billingapp "github.com/celikbros/kapsora/internal/billing/application"
 	"github.com/celikbros/kapsora/internal/document/application"
 	"github.com/celikbros/kapsora/internal/document/domain"
+	healthapp "github.com/celikbros/kapsora/internal/health/application"
+	healthdomain "github.com/celikbros/kapsora/internal/health/domain"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
 )
@@ -78,6 +79,8 @@ func (h *Handler) DocumentRoutes(r chi.Router, mw Middlewares) {
 	r.Get("/", h.ListDocuments)
 	r.With(wrap(mw.CreateUpload)).Post("/", h.CreateUpload)
 	r.Get("/{documentId}", h.GetDocument)
+	r.Put("/{documentId}/bytes", h.PutBytes)
+	r.Get("/{documentId}/bytes", h.GetBytes)
 	r.With(wrap(mw.CompleteUpload)).Post("/{documentId}/complete", h.CompleteUpload)
 	r.Post("/{documentId}/download", h.DownloadDocument)
 	r.With(wrap(mw.LinkDocument)).Post("/{documentId}/links", h.LinkDocument)
@@ -107,21 +110,66 @@ func (h *Handler) require(w http.ResponseWriter, r *http.Request, permission str
 	return rc, true
 }
 
+// accessRequest follows the health metadata header contract. The health
+// application validates purpose and reason against tenant reference data.
+func (h *Handler) accessRequest(w http.ResponseWriter, r *http.Request) (application.DocumentAccess, bool) {
+	req := application.DocumentAccess{
+		PurposeCode: strings.TrimSpace(r.Header.Get("X-Access-Purpose")),
+		ReasonText:  strings.TrimSpace(r.Header.Get("X-Access-Reason")),
+	}
+	if decoded, err := url.QueryUnescape(req.ReasonText); err == nil {
+		req.ReasonText = strings.TrimSpace(decoded)
+	}
+	switch projection := strings.TrimSpace(r.Header.Get("X-Access-Projection")); {
+	case projection == "":
+	case strings.EqualFold(projection, "FINANCIAL"):
+		req.FinancialOnly = true
+	default:
+		writeValidationStatus(w, r, http.StatusBadRequest, []domain.FieldError{{
+			Field: "X-Access-Projection", Code: "ENUM", Message: "geçerli değer: FINANCIAL",
+		}})
+		return application.DocumentAccess{}, false
+	}
+	return req, true
+}
+
 // writeError maps application and domain errors to the problem codes of the work package.
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var ve *domain.ValidationError
+	var healthValidation *healthdomain.ValidationError
 	switch {
+	case errors.Is(err, identity.ErrPermissionDenied):
+		h.deny.Deny(w, r, err, PermissionUpload)
 	case errors.As(err, &ve):
 		writeValidation(w, r, ve.Fields)
+	case errors.As(err, &healthValidation):
+		fields := make([]domain.FieldError, 0, len(healthValidation.Fields))
+		for _, field := range healthValidation.Fields {
+			fields = append(fields, domain.FieldError{Field: field.Field, Code: field.Code, Message: field.Message})
+		}
+		writeValidation(w, r, fields)
 	case errors.Is(err, application.ErrObjectNotFound):
 		problem(w, r, http.StatusNotFound, "documents/not-found", "DOCUMENT_NOT_FOUND",
 			"Belge bulunamadı", "")
+	case errors.Is(err, billingapp.ErrInvoiceFrozen):
+		problem(w, r, http.StatusConflict, "invoices/frozen", "INVOICE_FROZEN",
+			"Gönderilmiş fatura değiştirilemez",
+			"Düzeltme için faturayı iptal edin ya da iade edilmesini isteyip yerine yeni fatura açın.")
+	case errors.Is(err, healthapp.ErrReportImmutable):
+		problem(w, r, http.StatusConflict, "medical-reports/immutable", "MEDICAL_REPORT_IMMUTABLE",
+			"Rapor artık değiştirilemez", "")
+	case errors.Is(err, healthapp.ErrAccessPurposeRequired):
+		problem(w, r, http.StatusPreconditionRequired, "health/access-purpose-required", "ACCESS_PURPOSE_REQUIRED",
+			"Erişim amacı gerekli", "X-Access-Purpose başlığı gerekli")
 	case errors.Is(err, application.ErrLinkNotFound):
 		problem(w, r, http.StatusNotFound, "documents/link-not-found", "DOCUMENT_LINK_NOT_FOUND",
 			"Belge bağlantısı bulunamadı", "")
 	case errors.Is(err, application.ErrHoldNotFound):
 		problem(w, r, http.StatusNotFound, "legal-holds/not-found", "LEGAL_HOLD_NOT_FOUND",
 			"Hukuki saklama kaydı bulunamadı", "")
+	case errors.Is(err, application.ErrLegalHold):
+		problem(w, r, http.StatusConflict, "documents/legal-hold", "DOCUMENT_LEGAL_HOLD",
+			"Belge hukuki saklama altında", "")
 	case errors.Is(err, application.ErrNotScanned):
 		problem(w, r, http.StatusConflict, "documents/not-scanned", "DOCUMENT_NOT_SCANNED",
 			"Belge henüz taranmadı", "Tarama tamamlanana kadar belge indirilemez.")
@@ -134,6 +182,8 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	case errors.Is(err, application.ErrUploadMissing):
 		problem(w, r, http.StatusConflict, "documents/upload-missing", "DOCUMENT_UPLOAD_MISSING",
 			"Yüklenen dosya bulunamadı", "Yükleme bağlantısı kullanılmamış ya da süresi dolmuş olabilir.")
+	case errors.Is(err, application.ErrUploadExpired):
+		problem(w, r, http.StatusGone, "documents/upload-expired", "DOCUMENT_UPLOAD_EXPIRED", "Yükleme süresi doldu", "Yeni bir yükleme kaydı oluşturun.")
 	case errors.Is(err, application.ErrAlreadyCompleted):
 		problem(w, r, http.StatusConflict, "documents/already-completed", "DOCUMENT_ALREADY_COMPLETED",
 			"Bu yükleme zaten tamamlandı", "")
@@ -153,7 +203,7 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 			"Hukuki saklama zaten kaldırılmış", "")
 	case errors.Is(err, application.ErrStoreUnavailable):
 		// The one failure a caller can usefully retry, so it is not folded into a 500.
-		h.logger.Error("document object store unavailable", "error", err)
+		h.logger.Error("document object store unavailable", "request_id", httpx.RequestIDFrom(r.Context()), "error_type", fmt.Sprintf("%T", err))
 		problem(w, r, http.StatusServiceUnavailable, "documents/store-unavailable",
 			"DOCUMENT_STORE_UNAVAILABLE", "Belge deposuna ulaşılamıyor", "Kısa bir süre sonra yeniden deneyin.")
 	case errors.Is(err, application.ErrVersionMismatch):
@@ -163,9 +213,8 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		problem(w, r, http.StatusBadRequest, "generic/cursor-invalid", "CURSOR_INVALID",
 			"Sayfa imleci geçersiz", "")
 	default:
-		// A document error carries no personal data: this module stores ids, codes, sizes
-		// and statuses, and a filename never reaches an error.
-		h.logger.Error("document command failed", "error", err)
+		// Wrapped driver or object-store errors can carry a filename or bearer URL.
+		h.logger.Error("document command failed", "request_id", httpx.RequestIDFrom(r.Context()), "error_type", fmt.Sprintf("%T", err))
 		problem(w, r, http.StatusInternalServerError, "generic/internal-error", "INTERNAL_ERROR",
 			"Beklenmeyen hata", "")
 	}
@@ -237,9 +286,13 @@ func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func writeValidation(w http.ResponseWriter, r *http.Request, fields []domain.FieldError) {
+	writeValidationStatus(w, r, http.StatusUnprocessableEntity, fields)
+}
+
+func writeValidationStatus(w http.ResponseWriter, r *http.Request, status int, fields []domain.FieldError) {
 	p := httpx.Problem{
 		Type: httpx.ProblemTypeBase + "generic/validation-failed", Title: "Doğrulama hatası",
-		Status: http.StatusUnprocessableEntity, Code: "VALIDATION_FAILED",
+		Status: status, Code: "VALIDATION_FAILED",
 	}
 	for _, f := range fields {
 		p.Errors = append(p.Errors, httpx.FieldError{Field: f.Field, Code: f.Code, Message: f.Message})
@@ -255,9 +308,8 @@ func problem(w http.ResponseWriter, r *http.Request, status int, typ, code, titl
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
-	// A response carrying a presigned URL is a response carrying a credential. Telling
-	// every cache and proxy on the way not to keep it is one header and removes a whole
-	// class of accident.
+	// Upload tickets may carry bearer URLs and document responses may carry
+	// sensitive metadata. Neither belongs in an intermediary cache.
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)

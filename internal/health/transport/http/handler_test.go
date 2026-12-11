@@ -145,10 +145,20 @@ func newServer(t *testing.T) *server { //nolint:funlen // one linear fixture rea
 				TenantID: s.tenant, MembershipID: s.membership,
 				Principal:   identity.Principal{ActorID: s.actor},
 				StepUpValid: true, Permissions: map[string]struct{}{}, Scopes: s.scopes,
+				PermissionScopes: map[string][]identity.Scope{},
 			}
 			for _, p := range strings.Split(r.Header.Get(permsHeader), ",") {
 				if p != "" {
 					rc.Permissions[p] = struct{}{}
+					if p == application.PermissionAuditRead || p == application.PermissionCaseRead || p == application.PermissionCaseManage ||
+						p == application.PermissionReportManage || p == application.PermissionReportReview ||
+						p == application.PermissionClinicalRead || p == application.PermissionSensitiveRead {
+						grants := s.scopes
+						if len(grants) == 0 {
+							grants = []identity.Scope{{Type: "TENANT"}}
+						}
+						rc.PermissionScopes[p] = append([]identity.Scope(nil), grants...)
+					}
 				}
 			}
 			next.ServeHTTP(w, r.WithContext(identity.WithRequestContext(r.Context(), rc)))
@@ -167,6 +177,7 @@ func newServer(t *testing.T) *server { //nolint:funlen // one linear fixture rea
 	router.Route("/api/v1/medical-reports", func(r chi.Router) {
 		handler.ReportRoutes(r, healthhttp.ReportMiddlewares{})
 	})
+	router.Route("/api/v1", func(r chi.Router) { handler.ReportRequirementRoutes(r, nil) })
 	router.Route("/api/v1/inpatient-stays", func(r chi.Router) {
 		handler.StayRoutes(r, healthhttp.StayMiddlewares{})
 	})

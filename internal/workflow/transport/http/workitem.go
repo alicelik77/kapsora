@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	kapsorav1 "github.com/celikbros/kapsora/api/generated/kapsorav1"
+	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/workflow/application"
 	"github.com/celikbros/kapsora/internal/workflow/domain"
 )
@@ -120,6 +121,82 @@ func (h *Handler) ReassignWorkItem(w http.ResponseWriter, r *http.Request) {
 	h.answerItem(w, r, record, err)
 }
 
+// RecoverWorkItem gives an escalated item an owner under supervisor authority.
+func (h *Handler) RecoverWorkItem(w http.ResponseWriter, r *http.Request) {
+	rc, ok := h.require(w, r, PermissionReassign)
+	if !ok {
+		return
+	}
+	id, expected, ok := h.itemCommand(w, r)
+	if !ok {
+		return
+	}
+	var body kapsorav1.RecoverWorkItem
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	record, err := h.svc.RecoverItem(r.Context(), rc, id, body.AssigneeActorId,
+		body.ReasonCode, deref(body.ReasonText), expected)
+	h.answerItem(w, r, record, err)
+}
+
+// AcknowledgeReconciliationWorkItem records investigation of a historical mismatch.
+func (h *Handler) AcknowledgeReconciliationWorkItem(w http.ResponseWriter, r *http.Request) {
+	rc, ok := h.require(w, r, PermissionReassign)
+	if !ok {
+		return
+	}
+	id, expected, ok := h.itemCommand(w, r)
+	if !ok {
+		return
+	}
+	var body kapsorav1.AcknowledgeReconciliationWorkItem
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	record, err := h.svc.AcknowledgeReconciliation(r.Context(), rc, id,
+		body.ReasonCode, body.ReasonText, expected)
+	h.answerItem(w, r, record, err)
+}
+
+// StoredRecoverResultGate rechecks current queue authority before a saved response is
+// disclosed. A successful recovery is already CLAIMED, so status is not rechecked.
+func (h *Handler) StoredRecoverResultGate(w http.ResponseWriter, r *http.Request) bool {
+	rc, ok := identity.FromContext(r.Context())
+	if !ok {
+		h.deny.Deny(w, r, identity.ErrUnauthenticated, PermissionReassign)
+		return true
+	}
+	id, ok := h.pathUUID(w, r, "workItemId", application.ErrWorkItemNotFound)
+	if !ok {
+		return true
+	}
+	if err := h.svc.AuthorizeRecoveryReplay(r.Context(), rc, id); err != nil {
+		h.writeError(w, r, err)
+		return true
+	}
+	return false
+}
+
+// StoredAcknowledgeReconciliationResultGate requires all tenant finance supervisor
+// grants and the current queue/run boundary before disclosing an old receipt.
+func (h *Handler) StoredAcknowledgeReconciliationResultGate(w http.ResponseWriter, r *http.Request) bool {
+	rc, ok := identity.FromContext(r.Context())
+	if !ok {
+		h.deny.Deny(w, r, identity.ErrUnauthenticated, PermissionReassign)
+		return true
+	}
+	id, ok := h.pathUUID(w, r, "workItemId", application.ErrWorkItemNotFound)
+	if !ok {
+		return true
+	}
+	if err := h.svc.AuthorizeReconciliationReplay(r.Context(), rc, id); err != nil {
+		h.writeError(w, r, err)
+		return true
+	}
+	return false
+}
+
 // CompleteWorkItem implements completeWorkItem.
 func (h *Handler) CompleteWorkItem(w http.ResponseWriter, r *http.Request) {
 	rc, ok := h.require(w, r, PermissionClaim)
@@ -165,6 +242,11 @@ func (h *Handler) answerItem(w http.ResponseWriter, r *http.Request,
 }
 
 func itemView(i application.ItemRecord) kapsorav1.WorkItem {
+	var clockKind *kapsorav1.WorkItemClockKind
+	if i.ClockKind != nil {
+		v := kapsorav1.WorkItemClockKind(*i.ClockKind)
+		clockKind = &v
+	}
 	return kapsorav1.WorkItem{
 		Id: i.ID, QueueId: i.QueueID, AggregateType: i.AggregateType,
 		AggregateId: i.AggregateID, Title: i.Title, Priority: i.Priority,
@@ -175,6 +257,7 @@ func itemView(i application.ItemRecord) kapsorav1.WorkItem {
 		CompletedAt: utcPtr(i.CompletedAt), CompletedBy: i.CompletedBy,
 		EscalatedAt: utcPtr(i.EscalatedAt), EscalatedFromQueueId: i.EscalatedFromQueueID,
 		RowVersion: i.RowVersion, CreatedAt: i.CreatedAt.UTC(),
+		ClockKind: clockKind, SyntheticOverdue: i.SyntheticOverdue,
 	}
 }
 

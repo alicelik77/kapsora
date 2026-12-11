@@ -145,6 +145,9 @@ func (s *Service) HandleNotifyRequested(ctx context.Context, d outbox.Delivery) 
 	if err != nil {
 		return classifyForOutbox(err)
 	}
+	if s.onMaterialized != nil && !message.CreatedAt.IsZero() && !d.OccurredAt.IsZero() {
+		s.onMaterialized(message.Status, max(message.CreatedAt.Sub(d.OccurredAt), 0))
+	}
 	return s.DeliverMessage(ctx, d.TenantID.UUID, message.ID)
 }
 

@@ -29,8 +29,12 @@ afterAll(() => server.close());
  * client directly. That is deliberate: it is the same typed contract a screen will use,
  * and nothing here can accidentally assert a shape the contract does not declare.
  */
-function client(): KapsoraClient {
-  return createKapsoraClient({ baseUrl: BASE, csrfToken: () => api.session?.csrfToken ?? null });
+function client(app?: 'backoffice' | 'provider'): KapsoraClient {
+  return createKapsoraClient({
+    baseUrl: BASE,
+    csrfToken: () => api.session?.csrfToken ?? null,
+    ...(app ? { app } : {}),
+  });
 }
 
 interface Session {
@@ -39,8 +43,8 @@ interface Session {
   actorId: string;
 }
 
-async function signIn(username: string): Promise<Session> {
-  const c = client();
+async function signIn(username: string, app?: 'backoffice' | 'provider'): Promise<Session> {
+  const c = client(app);
   const o = createOperations(c);
   await o.session.login(username, PASSWORD);
   const session = await o.session.get();
@@ -752,6 +756,69 @@ describe('worklist', () => {
     for (const i of mine.data.items) expect(i.assigneeActorId).toBe(s.actorId);
   });
 
+  it('keeps terminal due dates as history without listing terminal work as overdue', async () => {
+    const s = await signIn('admin.a');
+    const base = api.world.workItems.find(
+      (item) => item.tenantId === s.tenantId && item.queueId === queueByCode('HEALTH_REVIEW').id,
+    );
+    if (!base) throw new Error('health review work item fixture missing');
+    const dueAt = new Date(Date.now() - 86_400_000).toISOString();
+    const make = (status: 'ESCALATED' | 'COMPLETED' | 'CANCELLED') => ({
+      ...base,
+      id: randomId(),
+      title: `Overdue filter ${status}`,
+      status,
+      dueAt,
+      createdAt: new Date(Date.now() + 60_000).toISOString(),
+      completedAt: status === 'COMPLETED' ? new Date().toISOString() : null,
+      outcomeCode: status === 'COMPLETED' ? 'RESOLVED' : null,
+    });
+    const active = make('ESCALATED');
+    const completed = make('COMPLETED');
+    const cancelled = make('CANCELLED');
+    api.world.workItems.push(active, completed, cancelled);
+    const list = async (overdue?: boolean, cursor?: string) =>
+      unwrap(
+        s.c.GET('/api/v1/work-items', {
+          params: {
+            header: tenant(s),
+            query: {
+              limit: 200,
+              ...(overdue === undefined ? {} : { overdue }),
+              ...(cursor ? { cursor } : {}),
+            },
+          },
+        }),
+      );
+    const [late, complement, all] = await Promise.all([list(true), list(false), list()]);
+    const lateIds = new Set(late.data.items.map((item) => item.id));
+    const complementIds = new Set(complement.data.items.map((item) => item.id));
+    const allIds = new Set(all.data.items.map((item) => item.id));
+    expect(lateIds.has(active.id)).toBe(true);
+    for (const terminal of [completed, cancelled]) {
+      expect(lateIds.has(terminal.id)).toBe(false);
+      expect(complementIds.has(terminal.id)).toBe(true);
+      expect(allIds.has(terminal.id)).toBe(true);
+    }
+    for (const id of allIds) expect(lateIds.has(id) === complementIds.has(id)).toBe(false);
+    const paged: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await unwrap(
+        s.c.GET('/api/v1/work-items', {
+          params: {
+            header: tenant(s),
+            query: { overdue: true, limit: 1, ...(cursor ? { cursor } : {}) },
+          },
+        }),
+      );
+      paged.push(...page.data.items.map((item) => item.id));
+      cursor = page.data.nextCursor ?? undefined;
+      if (paged.length > 200) throw new Error('overdue pagination did not terminate');
+    } while (cursor);
+    expect(new Set(paged)).toEqual(lateIds);
+  });
+
   it('completes an item with an outcome and stores the note as an internal comment', async () => {
     const s = await signIn('admin.a');
     const mine = itemByTitle('Üstlendiğim inceleme');
@@ -866,7 +933,7 @@ describe('worklist', () => {
 
 describe('documents', () => {
   it('refuses every download but a clean one, each with its own reason', async () => {
-    const s = await signIn('admin.a');
+    const s = await signIn('admin.a', 'backoffice');
     const cases: [string, string][] = [
       ['yeni-fatura.pdf', 'DOCUMENT_NOT_SCANNED'],
       ['taslak.pdf', 'DOCUMENT_NOT_SCANNED'],
@@ -903,7 +970,7 @@ describe('documents', () => {
   });
 
   it('shows a document scanning and then its verdict, with downloadable moving with it', async () => {
-    const s = await signIn('admin.a');
+    const s = await signIn('admin.a', 'backoffice');
     const doc = documentByName('yeni-fatura.pdf');
     const scanning = await unwrap(
       s.c.GET('/api/v1/documents/{documentId}', {
@@ -933,7 +1000,7 @@ describe('documents', () => {
   });
 
   it('refuses a clinical attachment to a caller who may read documents but not those', async () => {
-    const s = await signIn('admin.a');
+    const s = await signIn('admin.a', 'backoffice');
     const clinical = documentByName('rapor.pdf');
     // The document is clean and in the secure bucket; the link is what refuses it.
     expect(clinical.scanStatus).toBe('CLEAN');
@@ -951,7 +1018,7 @@ describe('documents', () => {
   });
 
   it('reserves an upload, records it once, and refuses a second completion', async () => {
-    const s = await signIn('admin.a');
+    const s = await signIn('admin.a', 'backoffice');
     const digest = 'a'.repeat(64);
     const reserved = await unwrap(
       s.c.POST('/api/v1/documents', {
@@ -993,7 +1060,7 @@ describe('documents', () => {
   });
 
   it('hands a provider its own documents and the tenant’s, and no other provider’s', async () => {
-    const provider = await signIn('provider.a');
+    const provider = await signIn('provider.a', 'provider');
     const own = theProviderOrganizationId();
     const page = await unwrap(
       provider.c.GET('/api/v1/documents', {
@@ -1017,7 +1084,7 @@ describe('documents', () => {
   });
 
   it('places a legal hold once, and releases it once', async () => {
-    const s = await signIn('admin.a');
+    const s = await signIn('admin.a', 'backoffice');
     const doc = documentByName('fatura-2026-03.pdf');
     const placed = await unwrap(
       s.c.POST('/api/v1/legal-holds', {
@@ -1424,5 +1491,72 @@ describe('worklist: the permission a queue names', () => {
       }),
     );
     expect(seen.data.items.map((i) => i.id)).toContain(open.id);
+  });
+});
+
+describe('request document gate', () => {
+  it.each([
+    ['clean', 'APPROVED'],
+    ['scanning', 'PENDING_DOCUMENT'],
+    ['purged', 'PENDING_DOCUMENT'],
+    ['wrong request', 'PENDING_DOCUMENT'],
+    ['wrong provider', 'PENDING_DOCUMENT'],
+    ['purged canonical', 'PENDING_DOCUMENT'],
+    ['unlinked', 'PENDING_DOCUMENT'],
+  ])('rechecks %s evidence on return and resubmit', async (kind, expected) => {
+    const s = await signIn('admin.a');
+    const draft = await createDraft(s, { requestType: 'PREAUTHORIZATION' });
+    const first = await submit(s, draft.id, draft.etag);
+    expect(first.data.status).toBe('PENDING_DOCUMENT');
+    for (const [filename, documentTypeCode] of [
+      ['fatura-2026-03.pdf', 'INVOICE'],
+      ['rapor.pdf', 'MEDICAL_REPORT'],
+    ]) {
+      const doc = { ...documentByName(filename!), id: api.world.nextId() };
+      if (documentTypeCode === 'INVOICE') {
+        if (kind === 'scanning') {
+          doc.scanStatus = 'SCANNING';
+          doc.bucket = 'quarantine';
+        }
+        if (kind === 'purged') doc.purgedAt = new Date().toISOString();
+        if (kind === 'wrong provider')
+          doc.ownerOrganizationId =
+            documentByName('baska-saglayici-fatura.pdf').ownerOrganizationId ?? null;
+        if (kind === 'purged canonical')
+          doc.duplicateOfDocumentId = documentByName('eski-rapor.pdf').id;
+      }
+      api.world.documents.push(doc);
+      if (kind === 'unlinked' && documentTypeCode === 'INVOICE') continue;
+      api.world.documentLinks.push({
+        id: api.world.nextId(),
+        tenantId: s.tenantId,
+        documentId: doc.id,
+        aggregateType: 'SERVICE_REQUEST',
+        aggregateId:
+          kind === 'wrong request' && documentTypeCode === 'INVOICE'
+            ? api.world.nextId()
+            : draft.id,
+        documentTypeCode: documentTypeCode!,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    const returned = await unwrap(
+      s.c.POST('/api/v1/service-requests/{requestId}/return', {
+        params: {
+          header: {
+            ...tenant(s),
+            'Idempotency-Key': key(),
+            'If-Match': first.response.headers.get('ETag')!,
+          },
+          path: { requestId: draft.id },
+        },
+        body: { reasonCode: 'DOCUMENT_COMPLETED' },
+      }),
+    );
+    const second = await submit(s, draft.id, returned.response.headers.get('ETag')!);
+    expect(second.data.status).toBe(expected);
+    expect(second.data.reference).toBe(first.data.reference);
+    expect(second.data.currentVersionNo).toBe(2);
+    expect(second.data.requiredDocumentTypes).toEqual(['INVOICE', 'MEDICAL_REPORT']);
   });
 });

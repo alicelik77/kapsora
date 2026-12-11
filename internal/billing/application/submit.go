@@ -8,6 +8,8 @@ import (
 
 	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/billing/domain"
+	"github.com/celikbros/kapsora/internal/billing/settings"
+	policyapp "github.com/celikbros/kapsora/internal/healthfinancepolicy/application"
 	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/outbox"
 )
@@ -31,11 +33,11 @@ func (s *Service) SubmitInvoice(ctx context.Context, rc identity.RequestContext,
 ) (InvoiceView, error) {
 	var out InvoiceView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		record, err := s.repo.LockInvoice(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		record, err := s.repo.LockInvoice(ctx, tx, rc.TenantID, id, billingPermissionReadScope(rc, PermissionManage))
 		if err != nil {
 			return err
 		}
-		if err := checkProviderScope(rc, record.ProviderOrganizationID); err != nil {
+		if err := checkBillingOperationScope(rc, PermissionManage, record.ProviderOrganizationID); err != nil {
 			return err
 		}
 		if !domain.CanSubmit(record.Status) {
@@ -53,9 +55,40 @@ func (s *Service) SubmitInvoice(ctx context.Context, rc identity.RequestContext,
 			return ErrNothingAllocated
 		}
 
-		values, err := s.settingsFor(ctx, tx, rc.TenantID)
-		if err != nil {
-			return err
+		var values settings.Values
+		var decision policyapp.InvoiceDecision
+		payer := uuid.Nil
+		if record.PayerOrganizationID != nil {
+			payer = *record.PayerOrganizationID
+		}
+		if s.policyResolver != nil {
+			decision, err = s.policyResolver.ResolveInvoice(ctx, policyapp.InvoiceDecisionRequest{
+				Tx: tx, TenantID: rc.TenantID, InvoiceID: id,
+				BusinessDate: record.InvoiceDate.Format("2006-01-02"),
+				Currency:     record.CurrencyCode, PayerID: payer,
+			})
+			if err != nil {
+				return err
+			}
+			values.AllocationTolerance = decision.Tolerance
+			values.InvoiceRequiresImage = decision.RequiresImage
+		} else {
+			values, err = s.settingsFor(ctx, tx, rc.TenantID)
+			if err != nil {
+				return err
+			}
+		}
+		var shadow policyapp.InvoiceComparison
+		if s.policyShadow != nil && s.policyResolver == nil {
+			shadow, err = s.policyShadow.ObserveInvoice(ctx, policyapp.InvoiceObservation{
+				Tx: tx, TenantID: rc.TenantID, InvoiceID: id,
+				BusinessDate: record.InvoiceDate.Format("2006-01-02"), Currency: record.CurrencyCode,
+				PayerID: payer, ActualTolerance: values.AllocationTolerance,
+				ActualRequiresImage: values.InvoiceRequiresImage,
+			})
+			if err != nil {
+				return err
+			}
 		}
 
 		// Gate one: the sum. It is added up here, in Go, in exact decimals, from the rows
@@ -129,6 +162,9 @@ func (s *Service) SubmitInvoice(ctx context.Context, rc identity.RequestContext,
 		if !moved {
 			return ErrVersionMismatch
 		}
+		if err := s.copyElectronicOnSubmit(ctx, tx, rc, record); err != nil {
+			return err
+		}
 
 		// The claims move onto the invoice through the claim module's own command. From this
 		// moment the money is on a document somebody is collecting, and the earnings view
@@ -154,18 +190,29 @@ func (s *Service) SubmitInvoice(ctx context.Context, rc identity.RequestContext,
 		if err := s.publishSubmitted(ctx, tx, rc, record, total, len(rows)); err != nil {
 			return err
 		}
-		if err := s.record(ctx, tx, rc, "invoice.submit", id, map[string]any{
+		detail := map[string]any{
 			"payable_amount":   payable.String(),
 			"allocation_total": total.String(),
 			"difference":       difference.String(),
 			"tolerance":        tolerance.String(),
 			"allocation_count": len(rows),
 			"currency_code":    record.CurrencyCode,
-		}); err != nil {
+		}
+		if s.policyShadow != nil && shadow.Status != "" {
+			for key, value := range shadow.AuditDetail() {
+				detail[key] = value
+			}
+		}
+		if s.policyResolver != nil {
+			for key, value := range decision.AuditDetail() {
+				detail[key] = value
+			}
+		}
+		if err := s.record(ctx, tx, rc, "invoice.submit", id, detail); err != nil {
 			return err
 		}
 
-		updated, err := s.repo.GetInvoice(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		updated, err := s.repo.GetInvoice(ctx, tx, rc.TenantID, id, billingPermissionReadScope(rc, PermissionManage))
 		if err != nil {
 			return err
 		}
@@ -173,7 +220,7 @@ func (s *Service) SubmitInvoice(ctx context.Context, rc identity.RequestContext,
 		if err != nil {
 			return err
 		}
-		out = buildView(updated, stored, projectionFor(rc))
+		out = buildView(ctx, updated, stored, projectionFor(rc, updated))
 		return nil
 	})
 	if err != nil {
@@ -226,11 +273,11 @@ func (s *Service) CancelInvoice(ctx context.Context, rc identity.RequestContext,
 ) (InvoiceView, error) {
 	var out InvoiceView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		record, err := s.repo.LockInvoice(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		record, err := s.repo.LockInvoice(ctx, tx, rc.TenantID, id, billingPermissionReadScope(rc, PermissionManage))
 		if err != nil {
 			return err
 		}
-		if err := checkProviderScope(rc, record.ProviderOrganizationID); err != nil {
+		if err := checkBillingOperationScope(rc, PermissionManage, record.ProviderOrganizationID); err != nil {
 			return err
 		}
 		if !domain.CanCancel(record.Status) {
@@ -284,7 +331,7 @@ func (s *Service) CancelInvoice(ctx context.Context, rc identity.RequestContext,
 			return err
 		}
 
-		updated, err := s.repo.GetInvoice(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		updated, err := s.repo.GetInvoice(ctx, tx, rc.TenantID, id, billingPermissionReadScope(rc, PermissionManage))
 		if err != nil {
 			return err
 		}
@@ -292,7 +339,7 @@ func (s *Service) CancelInvoice(ctx context.Context, rc identity.RequestContext,
 		if err != nil {
 			return err
 		}
-		out = buildView(updated, stored, projectionFor(rc))
+		out = buildView(ctx, updated, stored, projectionFor(rc, updated))
 		return nil
 	})
 	if err != nil {

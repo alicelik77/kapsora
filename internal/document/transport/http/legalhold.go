@@ -1,16 +1,22 @@
 package documenthttp
 
 import (
+	"errors"
 	"net/http"
 
 	kapsorav1 "github.com/celikbros/kapsora/api/generated/kapsorav1"
 	"github.com/celikbros/kapsora/internal/document/application"
+	"github.com/celikbros/kapsora/internal/identity"
 )
 
 // PutLegalHold implements putLegalHold.
 func (h *Handler) PutLegalHold(w http.ResponseWriter, r *http.Request) {
 	rc, ok := h.require(w, r, PermissionLegalHold)
 	if !ok {
+		return
+	}
+	if !application.LegalHoldAllowed(rc) {
+		h.deny.Deny(w, r, identity.ErrPermissionDenied, PermissionLegalHold)
 		return
 	}
 	var body kapsorav1.CreateLegalHold
@@ -27,7 +33,7 @@ func (h *Handler) PutLegalHold(w http.ResponseWriter, r *http.Request) {
 
 	hold, err := h.svc.PutLegalHold(r.Context(), rc, in)
 	if err != nil {
-		h.writeError(w, r, err)
+		h.writeLegalHoldError(w, r, err)
 		return
 	}
 	w.Header().Set("ETag", etag(hold.RowVersion))
@@ -42,6 +48,10 @@ func (h *Handler) ReleaseLegalHold(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !application.LegalHoldAllowed(rc) {
+		h.deny.Deny(w, r, identity.ErrPermissionDenied, PermissionLegalHold)
+		return
+	}
 	id, ok := h.pathUUID(w, r, "legalHoldId", application.ErrHoldNotFound)
 	if !ok {
 		return
@@ -52,11 +62,19 @@ func (h *Handler) ReleaseLegalHold(w http.ResponseWriter, r *http.Request) {
 	}
 	hold, err := h.svc.ReleaseLegalHold(r.Context(), rc, id, expected)
 	if err != nil {
-		h.writeError(w, r, err)
+		h.writeLegalHoldError(w, r, err)
 		return
 	}
 	w.Header().Set("ETag", etag(hold.RowVersion))
 	writeJSON(w, http.StatusOK, holdView(hold))
+}
+
+func (h *Handler) writeLegalHoldError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, identity.ErrPermissionDenied) {
+		h.deny.Deny(w, r, err, PermissionLegalHold)
+		return
+	}
+	h.writeError(w, r, err)
 }
 
 func holdView(hold application.LegalHoldRecord) kapsorav1.LegalHold {

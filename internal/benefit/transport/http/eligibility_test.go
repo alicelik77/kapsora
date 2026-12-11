@@ -131,6 +131,83 @@ func TestEligibilityCheckThroughHTTP(t *testing.T) {
 	}
 }
 
+// A reviewer holds service_request.read but not eligibility.check. It reads the
+// evaluation a request it may read was submitted with, and no other: an evaluation no
+// request carries, or one carried by a request outside its scope, is 404. A caller with
+// neither permission is refused as before, and the read is audited with its route.
+func TestEligibilityEvaluationReadsThroughItsRequest(t *testing.T) {
+	s := newServer(t)
+	s.openAccounts(t, "HTTPELIGSR")
+
+	rec := s.do(call{method: http.MethodPost, path: "/api/v1/eligibility/checks",
+		body: checkBody(s.person, "2026-06-01", "DENTAL", "100")})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("check: %d %s", rec.Code, rec.Body.String())
+	}
+	var result eligibilityResultBody
+	decode(t, rec, &result)
+	path := "/api/v1/eligibility/evaluations/" + result.EvaluationId.String()
+	const reviewer = "service_request.read"
+
+	// No request carries it yet: the reviewer cannot read it.
+	rec = s.do(call{method: http.MethodGet, path: path, perms: reviewer})
+	if rec.Code != http.StatusNotFound || problemOf(t, rec).Code != "ELIGIBILITY_EVALUATION_NOT_FOUND" {
+		t.Fatalf("unlinked evaluation: %d %s", rec.Code, rec.Body.String())
+	}
+
+	s.h.AdminExec(`
+		INSERT INTO service.service_request (tenant_id, request_reference, request_type, person_id,
+		       program_id, enrollment_id, provider_tenant_organization_id, service_date, channel,
+		       status, eligibility_evaluation_id)
+		SELECT ev.tenant_id, 'SR-HTTP-ELIG', 'DIRECT_SERVICE', ev.person_id, pl.program_id,
+		       ev.enrollment_id, $2, ev.service_date, 'PROVIDER_PORTAL', 'DRAFT', ev.id
+		  FROM benefit.eligibility_evaluation ev
+		  JOIN benefit.enrollment en ON en.tenant_id = ev.tenant_id AND en.id = ev.enrollment_id
+		  JOIN benefit.plan pl ON pl.tenant_id = en.tenant_id AND pl.id = en.plan_id
+		 WHERE ev.id = $1`, result.EvaluationId, s.sponsorOrg)
+
+	// Tenant-wide request read, and a grant on the request's provider, both read it.
+	for _, scope := range []string{"", s.sponsorOrg.String()} {
+		rec = s.do(call{method: http.MethodGet, path: path, perms: reviewer, scope: scope})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("reviewer read (scope %q): %d %s", scope, rec.Code, rec.Body.String())
+		}
+		var evaluation eligibilityEvaluationBody
+		decode(t, rec, &evaluation)
+		if evaluation.Id != result.EvaluationId || evaluation.Outcome != "ELIGIBLE" {
+			t.Fatalf("evaluation = %+v", evaluation)
+		}
+	}
+
+	// A grant on another organization does not reach the request, so not its evaluation.
+	rec = s.do(call{method: http.MethodGet, path: path, perms: reviewer, scope: s.payerOrg.String()})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("out-of-scope reviewer: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Neither permission: refused by the auditing denier under eligibility.check.
+	rec = s.do(call{method: http.MethodGet, path: path, perms: "program.read"})
+	if rec.Code != http.StatusForbidden || problemOf(t, rec).Code != "PERMISSION_DENIED" {
+		t.Fatalf("unauthorised read: %d %s", rec.Code, rec.Body.String())
+	}
+	if len(s.denied.permissions) == 0 || s.denied.permissions[len(s.denied.permissions)-1] != "eligibility.check" {
+		t.Fatalf("denied permissions = %v", s.denied.permissions)
+	}
+
+	ctx, cancel := s.h.Ctx()
+	defer cancel()
+	var via int
+	if err := s.h.Admin.QueryRow(ctx, `
+		SELECT count(*) FROM audit.access_event
+		 WHERE tenant_id = $1 AND resource_id = $2 AND reason_text LIKE '%via=service_request.read%'`,
+		s.tenant, result.EvaluationId).Scan(&via); err != nil {
+		t.Fatal(err)
+	}
+	if via != 2 {
+		t.Fatalf("audited reads through the request = %d, want 2", via)
+	}
+}
+
 func TestEligibilityCheckRejectsBadInputThroughHTTP(t *testing.T) {
 	s := newServer(t)
 

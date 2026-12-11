@@ -1,5 +1,11 @@
 import type { ApiError } from '@kapsora/api-client';
-import { afterSignIn, browser, safeReturnTo, useSessionStore } from '@kapsora/auth';
+import {
+  afterSignIn,
+  browser,
+  pendingOrganizationNames,
+  safeReturnTo,
+  useSessionStore,
+} from '@kapsora/auth';
 import { useTranslation } from '@kapsora/i18n';
 import {
   Button,
@@ -12,17 +18,15 @@ import {
   SignInLayout,
   DEMO_ACCOUNTS,
   DEMO_PASSWORD,
+  selectDemoAccount,
+  useDemoAvailability,
 } from '@kapsora/ui';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { APP_URLS } from '../appUrls';
 import { problemOf } from '../problems';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 
-/**
- * Demo sign-in: only on the development server. A built bundle
- * has DEV false, so the list below never reaches a real deployment, whether it talks to the sample data or to a local API.
- */
-const DEMO_LOGIN = import.meta.env.DEV;
+/** Demo account visibility is enabled locally or by the same-origin runtime capability endpoint. */
 // The hand-over between apps is a page load into another origin, and it only means anything
 // where they share a session. The demo launcher runs the three apps on their own in-browser
 // worlds and sets VITE_SINGLE_SIGN_IN=false, so there an account stays where it signed in and
@@ -46,6 +50,9 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<ApiError['problem'] | null>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const demo = useDemoAvailability(import.meta.env.DEV);
+  const [selectedDemoUsername, setSelectedDemoUsername] = useState<string>();
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -63,6 +70,16 @@ export function LoginPage() {
         return;
       }
       const target = safeReturnTo(search.returnTo, '/');
+      // Invitations are deliberately outside every tenant/app shell. A recipient with no
+      // existing grants must still reach the fixed proof-entry page after ordinary login.
+      if (target === '/invitation') {
+        await navigate({ to: '/invitation' });
+        return;
+      }
+      if (pendingOrganizationNames(state.me?.tenants ?? []).length > 0) {
+        await navigate({ to: '/auth/apps', search: { returnTo: target } });
+        return;
+      }
       // The single sign-in: an account whose only app is another one goes there, one with
       // several chooses, one with none is told (APP_CHOOSER_PATH).
       const next = HANDS_OVER
@@ -99,14 +116,27 @@ export function LoginPage() {
     <SignInLayout
       app="backoffice"
       demoAccounts={
-        DEMO_LOGIN ? (
+        demo.enabled ? (
           <DemoAccounts
             accounts={DEMO_LIST}
             app="backoffice"
             busy={busy}
+            passwordRequired={!import.meta.env.DEV || demo.loginMode !== 'direct'}
+            selectedUsername={selectedDemoUsername}
             onPick={(user) => {
-              setUsername(user);
-              void signIn(user, DEMO_PASSWORD);
+              setSelectedDemoUsername(user);
+              setProblem(null);
+              selectDemoAccount({
+                username: user,
+                isDevelopment: import.meta.env.DEV,
+                loginMode: demo.loginMode,
+                setUsername,
+                clearPassword: () => setPassword(''),
+                signInDirectly: import.meta.env.DEV
+                  ? (selected) => void signIn(selected, DEMO_PASSWORD)
+                  : () => undefined,
+                focusPassword: () => passwordRef.current?.focus(),
+              });
             }}
           />
         ) : null
@@ -120,13 +150,16 @@ export function LoginPage() {
               name="username"
               autoComplete="username"
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                setSelectedDemoUsername(undefined);
+              }}
               required
-              autoFocus
             />
           </FormField>
           <FormField label={t('auth.password')} required requiredLabel={t('common.requiredMark')}>
             <PasswordInput
+              ref={passwordRef}
               name="password"
               autoComplete="current-password"
               value={password}

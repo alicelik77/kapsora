@@ -55,12 +55,12 @@ type RedeemTokenInput struct {
 // check-in hours is the accommodation module's question, asked against the tenant's own
 // settings and the building's zone, and this module has no opinion about it.
 func (s *Service) RedeemToken(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	in RedeemTokenInput,
+	in RedeemTokenInput, outerPermissions ...string,
 ) (VoucherRecord, error) {
 	if in.Token == "" {
 		return VoucherRecord{}, fieldError("token", "REQUIRED", "kupon kodu zorunlu")
 	}
-	scope := scopeOf(rc)
+	scope := delegatedScope(rc, PermissionRedeem, outerPermissions)
 	// The lookup argument is the digest and never the token: a statement log that kept
 	// query parameters would otherwise be a list of vouchers somebody could spend.
 	voucher, err := s.repo.LockVoucherByTokenHash(ctx, tx, rc.TenantID, domain.TokenHash(in.Token), scope)
@@ -131,14 +131,14 @@ func (s *Service) RevokeVouchersInTx(ctx context.Context, tx pgx.Tx, rc identity
 // so this runs both against the same locked lines rather than leaving a recorded fulfilment
 // nothing will ever complete.
 func (s *Service) RecordAndCompleteInTx(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
-	in NewFulfilmentInput,
+	in NewFulfilmentInput, outerPermissions ...string,
 ) (FulfilmentRecord, benefitdomain.Quantity, error) {
 	if err := domain.ValidateNewFulfilment(domain.NewFulfilment{
 		PerformedAt: in.PerformedAt, Items: in.Items,
 	}); err != nil {
 		return FulfilmentRecord{}, benefitdomain.Quantity{}, err
 	}
-	scope := scopeOf(rc)
+	scope := delegatedScope(rc, PermissionRecord, outerPermissions)
 	authorization, err := s.repo.LockAuthorization(ctx, tx, rc.TenantID, in.AuthorizationID, scope)
 	if err != nil {
 		return FulfilmentRecord{}, benefitdomain.Quantity{}, err

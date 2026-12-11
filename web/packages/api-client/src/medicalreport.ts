@@ -6,6 +6,12 @@ import { versioned, type Versioned } from './versioned';
 
 export type MedicalReport = components['schemas']['MedicalReport'];
 export type MedicalReportPage = components['schemas']['MedicalReportPage'];
+export type MedicalReportCreatorPage = components['schemas']['MedicalReportCreatorPage'];
+export type MedicalReportRequirement = components['schemas']['MedicalReportRequirement'];
+export type CreateMedicalReportRequirement =
+  components['schemas']['CreateMedicalReportRequirement'];
+export type RequiredMedicalReportCandidate =
+  components['schemas']['RequiredMedicalReportCandidate'];
 export type MedicalReportStatus = components['schemas']['MedicalReportStatus'];
 export type MedicalReportService = components['schemas']['MedicalReportService'];
 export type MedicalReportServiceInput = components['schemas']['MedicalReportServiceInput'];
@@ -18,6 +24,86 @@ export type PatchMedicalReportDraft = components['schemas']['PatchMedicalReportD
 export type PutMedicalReportServices = components['schemas']['PutMedicalReportServices'];
 export type DecideMedicalReport = components['schemas']['DecideMedicalReport'];
 export type RejectMedicalReport = components['schemas']['RejectMedicalReport'];
+export type MedicalReportDetailSchema = components['schemas']['MedicalReportDetailSchema'];
+export type CreateMedicalReportDetailSchema =
+  components['schemas']['CreateMedicalReportDetailSchema'];
+
+export function medicalReportDetailSchemaOperations(client: KapsoraClient) {
+  return {
+    async list(
+      tenantId: string,
+      query: { reportType?: string; reportSubtype?: string; includeInactive?: boolean } = {},
+    ) {
+      const r = await unwrap(
+        client.GET('/api/v1/medical-report-detail-schemas', {
+          params: { header: { 'X-Tenant-ID': tenantId }, query },
+        }),
+      );
+      return r.data;
+    },
+    async create(
+      tenantId: string,
+      body: CreateMedicalReportDetailSchema,
+      key: string = randomId(),
+    ) {
+      const r = await unwrap(
+        client.POST('/api/v1/medical-report-detail-schemas', {
+          params: { header: { 'X-Tenant-ID': tenantId, 'Idempotency-Key': key } },
+          body,
+        }),
+      );
+      return versioned(r.data, r.response);
+    },
+    async activate(tenantId: string, id: string, etag: string, key: string = randomId()) {
+      const r = await unwrap(
+        client.POST('/api/v1/medical-report-detail-schemas/{id}/activate', {
+          params: {
+            header: { 'X-Tenant-ID': tenantId, 'If-Match': etag, 'Idempotency-Key': key },
+            path: { id },
+          },
+        }),
+      );
+      return versioned(r.data, r.response);
+    },
+  };
+}
+
+export function medicalReportRequirementOperations(client: KapsoraClient) {
+  return {
+    async list(
+      tenantId: string,
+      query: { programId?: string; serviceDefinitionId?: string; includeInactive?: boolean } = {},
+    ) {
+      return (
+        await unwrap(
+          client.GET('/api/v1/medical-report-requirements', {
+            params: { header: { 'X-Tenant-ID': tenantId }, query },
+          }),
+        )
+      ).data;
+    },
+    async create(tenantId: string, body: CreateMedicalReportRequirement, key: string = randomId()) {
+      const r = await unwrap(
+        client.POST('/api/v1/medical-report-requirements', {
+          params: { header: { 'X-Tenant-ID': tenantId, 'Idempotency-Key': key } },
+          body,
+        }),
+      );
+      return versioned(r.data, r.response);
+    },
+    async activate(tenantId: string, id: string, etag: string, key: string = randomId()) {
+      const r = await unwrap(
+        client.POST('/api/v1/medical-report-requirements/{id}/activate', {
+          params: {
+            header: { 'X-Tenant-ID': tenantId, 'If-Match': etag, 'Idempotency-Key': key },
+            path: { id },
+          },
+        }),
+      );
+      return versioned(r.data, r.response);
+    },
+  };
+}
 
 /** Filters of the treatment report list. */
 export interface MedicalReportListQuery {
@@ -29,9 +115,13 @@ export interface MedicalReportListQuery {
   rootReportId?: string;
   providerOrganizationId?: string;
   status?: MedicalReportStatus;
+  /** Filters to matching reports visible in the clinical projection for this request. */
   reportType?: string;
   /** Keep only the reports whose validity covers this day, both bounds inclusive. */
   validOn?: string;
+  createdFrom?: string;
+  createdTo?: string;
+  creatorId?: string;
 }
 
 /** Paging of one report version's usage trail. */
@@ -93,10 +183,54 @@ export function medicalReportOperations(client: KapsoraClient) {
       if (query.status) q.status = query.status;
       if (query.reportType) q.reportType = query.reportType;
       if (query.validOn) q.validOn = query.validOn;
+      if (query.createdFrom) q.createdFrom = query.createdFrom;
+      if (query.createdTo) q.createdTo = query.createdTo;
+      if (query.creatorId) q.creatorId = query.creatorId;
       return (
         await unwrap(
           client.GET('/api/v1/medical-reports', {
             params: { header: read(tenantId, access), query: q },
+          }),
+        )
+      ).data;
+    },
+
+    async creators(tenantId: string): Promise<MedicalReportCreatorPage> {
+      return (
+        await unwrap(
+          client.GET('/api/v1/medical-reports/creators', {
+            params: { header: header(tenantId) },
+          }),
+        )
+      ).data;
+    },
+
+    async print(tenantId: string, reportId: string, access?: AccessContext): Promise<Blob> {
+      const result = await unwrap(
+        client.GET('/api/v1/medical-reports/{reportId}/print', {
+          params: { header: read(tenantId, access), path: { reportId } },
+          parseAs: 'blob',
+        }),
+      );
+      return result.data as Blob;
+    },
+
+    async requiredCandidates(
+      tenantId: string,
+      query: {
+        programId: string;
+        personId: string;
+        serviceDefinitionId: string;
+        serviceDate: string;
+        caseId?: string;
+        providerOrganizationId?: string;
+      },
+      access?: AccessContext,
+    ) {
+      return (
+        await unwrap(
+          client.GET('/api/v1/medical-reports/candidates', {
+            params: { header: read(tenantId, access), query },
           }),
         )
       ).data;

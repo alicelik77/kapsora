@@ -27,6 +27,7 @@ type object struct {
 	Sha256                    []byte
 	ScanStatus                string
 	OwnerTenantOrganizationID uuid.NullUUID
+	OwnerPersonID             uuid.NullUUID
 	DuplicateOfObjectID       uuid.NullUUID
 	UploadedBy                uuid.NullUUID
 	UploadedAt                time.Time
@@ -49,6 +50,7 @@ func objectOf(r object) application.ObjectRecord {
 		ContentType: r.ContentType, ByteSize: r.ByteSize, SHA256: r.Sha256,
 		ScanStatus:          r.ScanStatus,
 		OwnerOrganizationID: uuidPtr(r.OwnerTenantOrganizationID),
+		OwnerPersonID:       uuidPtr(r.OwnerPersonID),
 		DuplicateOfObjectID: uuidPtr(r.DuplicateOfObjectID),
 		UploadedBy:          uuidPtr(r.UploadedBy),
 		UploadedAt:          r.UploadedAt, PurgedAt: r.PurgedAt,

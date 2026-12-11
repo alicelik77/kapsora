@@ -634,6 +634,7 @@ func TestEarningsStopOfferingAnAllocatedClaim(t *testing.T) {
 func (f *fixture) claimRC() identity.RequestContext {
 	rc := f.financialRC()
 	rc.Permissions = map[string]struct{}{claimapp.PermissionRead: {}}
+	rc.PermissionScopes = map[string][]identity.Scope{claimapp.PermissionRead: {{Type: "TENANT"}}}
 	return rc
 }
 

@@ -5,11 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"go.yaml.in/yaml/v3"
 
 	identityapp "github.com/celikbros/kapsora/internal/identity/application"
 	"github.com/celikbros/kapsora/internal/notification/domain"
@@ -546,14 +546,35 @@ func TestSuppressionReasonsAgreeAcrossTheThreePlacesTheyAreWritten(t *testing.T)
 	if err != nil {
 		t.Fatalf("read the contract: %v", err)
 	}
-	enum := regexp.MustCompile(`NotificationSuppressionReason:\s*\n\s*type: string\s*\n\s*enum: \[([^\]]+)\]`).
-		FindSubmatch(spec)
-	if enum == nil {
+	// Compare actual schema values, independent of YAML flow/block formatting.
+	var contract struct {
+		Components struct {
+			Schemas map[string]yaml.Node `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(spec, &contract); err != nil {
+		t.Fatalf("parse contract: %v", err)
+	}
+	definition, ok := contract.Components.Schemas["NotificationSuppressionReason"]
+	if !ok {
+		t.Fatal("NotificationSuppressionReason schema not found")
+	}
+	var schema struct {
+		Type string   `yaml:"type"`
+		Enum []string `yaml:"enum"`
+	}
+	if err := definition.Decode(&schema); err != nil {
+		t.Fatalf("decode suppression schema: %v", err)
+	}
+	if schema.Type != "string" || len(schema.Enum) == 0 {
 		t.Fatal("NotificationSuppressionReason enum not found in the contract")
 	}
 	inContract := map[string]bool{}
-	for _, v := range strings.Split(string(enum[1]), ",") {
-		inContract[strings.TrimSpace(v)] = true
+	for _, v := range schema.Enum {
+		if v == "" {
+			t.Fatal("empty suppression reason")
+		}
+		inContract[v] = true
 	}
 
 	for reason := range inDatabase {

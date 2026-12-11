@@ -147,6 +147,13 @@ func (h *Handler) PatchProvider(w http.ResponseWriter, r *http.Request) {
 			} else {
 				patch.Notes = decodeString(value, key, &fields)
 			}
+		case "requirePractitionerDiplomaNumber":
+			var required bool
+			if err := json.Unmarshal(value, &required); err != nil || isJSONNull(value) {
+				fields = append(fields, domain.FieldError{Field: key, Code: "FORMAT", Message: "boolean değer gerekli"})
+			} else {
+				patch.RequirePractitionerDiplomaNumber = &required
+			}
 		case "status":
 			// The status moves through activate, suspend and terminate, so that every
 			// transition is recorded as an intent with a reason.
@@ -274,6 +281,7 @@ func providerView(p application.ProviderRecord) kapsorav1.Provider {
 		Id: p.ID, TenantOrganizationId: p.TenantOrganizationID, OrganizationName: p.OrganizationName,
 		ProviderType: kapsorav1.ProviderType(p.ProviderType), Status: kapsorav1.ProviderStatus(p.Status),
 		NetworkTier: p.NetworkTier, Notes: p.Notes, RowVersion: int(p.RowVersion),
+		RequirePractitionerDiplomaNumber: &p.RequirePractitionerDiplomaNumber,
 	}
 	if p.ContractedFrom != nil {
 		out.ContractedFrom = &openapi_types.Date{Time: *p.ContractedFrom}

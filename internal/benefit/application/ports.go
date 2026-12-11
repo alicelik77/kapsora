@@ -268,6 +268,7 @@ type EnrollmentListQuery struct {
 // Repository is the persistence port; every method runs inside the caller's transaction.
 type Repository interface {
 	GetProgramType(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, code string) (CatalogRow, error)
+	ListActiveProgramTypes(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) ([]CatalogRow, error)
 	GetOrganization(ctx context.Context, tx pgx.Tx, tenantID, organizationID uuid.UUID) (OrganizationRow, error)
 
 	CreateProgram(ctx context.Context, tx pgx.Tx, in NewProgramRow) (uuid.UUID, error)

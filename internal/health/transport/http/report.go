@@ -1,6 +1,7 @@
 package healthhttp
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -25,8 +26,11 @@ const (
 // ReportRoutes mounts everything below /medical-reports.
 func (h *Handler) ReportRoutes(r chi.Router, mw ReportMiddlewares) {
 	r.Get("/", h.ListMedicalReports)
+	r.Get("/creators", h.ListMedicalReportCreators)
+	r.Get("/candidates", h.ListRequiredMedicalReportCandidates)
 	r.With(wrap(mw.CreateReport)).Post("/", h.CreateMedicalReport)
 	r.Get("/{reportId}", h.GetMedicalReport)
+	r.Get("/{reportId}/print", h.PrintMedicalReport)
 	r.With(wrap(mw.PatchReport)).Patch("/{reportId}", h.PatchMedicalReportDraft)
 	r.With(wrap(mw.PutServices)).Put("/{reportId}/services", h.PutMedicalReportServices)
 	r.With(wrap(mw.SubmitReport)).Post("/{reportId}/submit", h.SubmitMedicalReport)
@@ -35,6 +39,47 @@ func (h *Handler) ReportRoutes(r chi.Router, mw ReportMiddlewares) {
 	r.With(wrap(mw.Decide)).Post("/{reportId}/reject", h.RejectMedicalReport)
 	r.With(wrap(mw.CancelReport)).Post("/{reportId}/cancel", h.CancelMedicalReport)
 	r.Get("/{reportId}/usages", h.ListMedicalReportUsages)
+}
+
+func (h *Handler) ListMedicalReportCreators(w http.ResponseWriter, r *http.Request) {
+	rc, ok := h.require(w, r, PermissionCaseRead)
+	if !ok {
+		return
+	}
+	items, err := h.svc.ListReportCreators(r.Context(), rc)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Items []application.ReportCreator `json:"items"`
+	}{Items: items})
+}
+
+func (h *Handler) PrintMedicalReport(w http.ResponseWriter, r *http.Request) {
+	rc, ok := h.require(w, r, PermissionCaseRead)
+	if !ok {
+		return
+	}
+	access, ok := h.accessRequest(w, r)
+	if !ok {
+		return
+	}
+	id, ok := h.pathUUID(w, r, "reportId", application.ErrReportNotFound)
+	if !ok {
+		return
+	}
+	body, reference, err := h.svc.PrintReport(r.Context(), rc, id, access)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.pdf"`, reference))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	// #nosec G705 -- body is generated PDF bytes, not HTML or user markup.
+	_, _ = w.Write(body)
 }
 
 // ReportMiddlewares are the wrappers the integrator applies in cmd/api: the Idempotency-Key
@@ -70,6 +115,9 @@ func (h *Handler) ListMedicalReports(w http.ResponseWriter, r *http.Request) {
 		RootReportID:           queryUUID(r, "rootReportId", &fields),
 		ProviderOrganizationID: queryUUID(r, "providerOrganizationId", &fields),
 		ValidOn:                queryDate(r, "validOn", &fields),
+		CreatedFrom:            queryDate(r, "createdFrom", &fields),
+		CreatedTo:              queryDate(r, "createdTo", &fields),
+		CreatorID:              queryUUID(r, "creatorId", &fields),
 	}
 	if len(fields) > 0 {
 		writeValidation(w, r, fields)
@@ -130,6 +178,8 @@ func (h *Handler) CreateMedicalReport(w http.ResponseWriter, r *http.Request) {
 		IssuingProviderOrganizationID: body.IssuingProviderOrganizationId,
 		IssuedAt:                      timePtr(body.IssuedAt), ValidFrom: timePtr(body.ValidFrom),
 		ValidTo: timePtr(body.ValidTo), ClinicalSummary: body.ClinicalSummary,
+		ExternalReportNumber: body.ExternalReportNumber, PreparationType: body.PreparationType,
+		SpecialtyDetails: specialtyFromWire(body.SpecialtyDetails),
 	})
 	if err != nil {
 		h.writeError(w, r, err)
@@ -155,7 +205,9 @@ func (h *Handler) PatchMedicalReportDraft(w http.ResponseWriter, r *http.Request
 		IssuingPractitionerID:         body.IssuingPractitionerId,
 		IssuingProviderOrganizationID: body.IssuingProviderOrganizationId,
 		IssuedAt:                      &issued, ValidFrom: &from, ValidTo: &to,
-		ClinicalSummary: body.ClinicalSummary,
+		ClinicalSummary:      body.ClinicalSummary,
+		ExternalReportNumber: body.ExternalReportNumber, PreparationType: body.PreparationType,
+		SpecialtyDetails: specialtyFromWire(body.SpecialtyDetails),
 	}, expected)
 	if err != nil {
 		h.writeError(w, r, err)
@@ -361,6 +413,9 @@ func reportBody(view application.ReportView) kapsorav1.MedicalReport {
 	}
 	out.ReportSubtype = record.ReportSubtype
 	out.ClinicalSummary = record.ClinicalSummary
+	out.ExternalReportNumber = record.ExternalReportNumber
+	out.PreparationType = record.PreparationType
+	out.SpecialtyDetails = specialtyToWire(record.SpecialtyDetails)
 	out.ReviewComment = record.ReviewComment
 	for _, line := range view.Services {
 		out.Services = append(out.Services, kapsorav1.MedicalReportService{
@@ -381,6 +436,53 @@ func reportBody(view application.ReportView) kapsorav1.MedicalReport {
 		})
 	}
 	return out
+}
+
+func specialtyFromWire(in *kapsorav1.MedicalReportSpecialtyDetails) *application.SpecialtyDetails {
+	if in == nil {
+		return nil
+	}
+	return &application.SpecialtyDetails{
+		SchemaVersion: in.SchemaVersion, AttemptCount: in.AttemptCount,
+		FactorCode: in.FactorCode, FemaleDiagnosisCode: in.FemaleDiagnosisCode,
+		MaleDiagnosisCode: in.MaleDiagnosisCode, SharedChild: in.SharedChild,
+		StemCellTreatment: in.StemCellTreatment, DiagnosisExplanation: in.DiagnosisExplanation,
+		SelectedServiceDefinitionID: in.SelectedServiceDefinitionId,
+		PlannedAdmissionDate:        dateStringPtr(in.PlannedAdmissionDate),
+	}
+}
+
+func specialtyToWire(in *application.SpecialtyDetails) *kapsorav1.MedicalReportSpecialtyDetails {
+	if in == nil {
+		return nil
+	}
+	return &kapsorav1.MedicalReportSpecialtyDetails{
+		SchemaVersion: in.SchemaVersion, AttemptCount: in.AttemptCount,
+		FactorCode: in.FactorCode, FemaleDiagnosisCode: in.FemaleDiagnosisCode,
+		MaleDiagnosisCode: in.MaleDiagnosisCode, SharedChild: in.SharedChild,
+		StemCellTreatment: in.StemCellTreatment, DiagnosisExplanation: in.DiagnosisExplanation,
+		SelectedServiceDefinitionId: in.SelectedServiceDefinitionID,
+		PlannedAdmissionDate:        dateFromStringPtr(in.PlannedAdmissionDate),
+	}
+}
+
+func dateStringPtr(in *openapi_types.Date) *string {
+	if in == nil {
+		return nil
+	}
+	value := in.Format("2006-01-02")
+	return &value
+}
+
+func dateFromStringPtr(in *string) *openapi_types.Date {
+	if in == nil {
+		return nil
+	}
+	value, err := time.Parse("2006-01-02", *in)
+	if err != nil {
+		return nil
+	}
+	return &openapi_types.Date{Time: value}
 }
 
 func idPtr(id *uuid.UUID) *uuid.UUID {

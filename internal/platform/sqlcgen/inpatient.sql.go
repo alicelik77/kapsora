@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const admitInpatientStay = `-- name: AdmitInpatientStay :execrows
@@ -159,6 +160,45 @@ func (q *Queries) CancelStayExtensions(ctx context.Context, arg CancelStayExtens
 	return result.RowsAffected(), nil
 }
 
+const countInpatientAdmissionMappings = `-- name: CountInpatientAdmissionMappings :one
+SELECT count(*) FROM benefit.enrollment e
+ JOIN benefit.plan p ON p.tenant_id=e.tenant_id AND p.id=e.plan_id
+ JOIN benefit.plan_version v ON v.tenant_id=p.tenant_id AND v.plan_id=p.id
+ JOIN benefit.service_entitlement_mapping m ON m.tenant_id=v.tenant_id AND m.plan_version_id=v.id
+ JOIN benefit.entitlement_definition d ON d.tenant_id=m.tenant_id AND d.plan_version_id=m.plan_version_id AND d.id=m.entitlement_definition_id
+ WHERE e.tenant_id=$1 AND e.id=$2
+   AND p.program_id=$3 AND p.status='ACTIVE'
+   AND e.status='ACTIVE' AND e.valid_period @> $4::date
+   AND v.status='PUBLISHED' AND v.valid_period @> $4::date
+   AND m.service_definition_id=$5
+   AND (m.valid_from IS NULL OR m.valid_from <= $4::date)
+   AND (m.valid_to IS NULL OR m.valid_to > $4::date)
+   AND d.status='ACTIVE' AND d.unit_type='NIGHT'
+`
+
+type CountInpatientAdmissionMappingsParams struct {
+	TenantID            uuid.UUID
+	EnrollmentID        uuid.UUID
+	ProgramID           uuid.UUID
+	AdmissionDay        pgtype.Date
+	ServiceDefinitionID uuid.UUID
+}
+
+// Exact mapping of this enrolled plan at the admission date. A count other than one
+// refuses a configured override; no arbitrary service or entitlement is selected.
+func (q *Queries) CountInpatientAdmissionMappings(ctx context.Context, arg CountInpatientAdmissionMappingsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countInpatientAdmissionMappings,
+		arg.TenantID,
+		arg.EnrollmentID,
+		arg.ProgramID,
+		arg.AdmissionDay,
+		arg.ServiceDefinitionID,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countOpenInpatientStays = `-- name: CountOpenInpatientStays :one
 SELECT count(*)
   FROM health.inpatient_stay s
@@ -209,15 +249,15 @@ const createInpatientStay = `-- name: CreateInpatientStay :one
 INSERT INTO health.inpatient_stay (
     tenant_id, case_id, provider_organization_id, location_id, attending_practitioner_id,
     admission_at, estimated_days, expected_discharge_at, service_request_id,
-    admission_diagnosis_id, created_by, updated_by)
+    admission_diagnosis_id, medical_report_id, created_by, updated_by)
 VALUES ($1, $2, $3,
         $4, $5,
         $6, $7, $8,
-        $9, $10,
-        $11, $11)
+        $9, $10, $11,
+        $12, $12)
 RETURNING id, case_id, provider_organization_id, location_id, attending_practitioner_id,
           admission_at, estimated_days, expected_discharge_at, discharge_at, status,
-          service_request_id, authorization_id, admission_diagnosis_id,
+          service_request_id, authorization_id, admission_diagnosis_id, medical_report_id,
           COALESCE(trim_scale(authorized_days)::text, '')::text AS authorized_days,
           COALESCE(trim_scale(actual_days)::text, '')::text AS actual_days,
           COALESCE(trim_scale(released_days)::text, '')::text AS released_days, over_authorization, cancel_reason_code,
@@ -235,6 +275,7 @@ type CreateInpatientStayParams struct {
 	ExpectedDischargeAt     time.Time
 	ServiceRequestID        uuid.UUID
 	AdmissionDiagnosisID    uuid.NullUUID
+	MedicalReportID         uuid.NullUUID
 	ActorID                 uuid.NullUUID
 }
 
@@ -252,6 +293,7 @@ type CreateInpatientStayRow struct {
 	ServiceRequestID        uuid.UUID
 	AuthorizationID         uuid.NullUUID
 	AdmissionDiagnosisID    uuid.NullUUID
+	MedicalReportID         uuid.NullUUID
 	AuthorizedDays          string
 	ActualDays              string
 	ReleasedDays            string
@@ -276,6 +318,7 @@ func (q *Queries) CreateInpatientStay(ctx context.Context, arg CreateInpatientSt
 		arg.ExpectedDischargeAt,
 		arg.ServiceRequestID,
 		arg.AdmissionDiagnosisID,
+		arg.MedicalReportID,
 		arg.ActorID,
 	)
 	var i CreateInpatientStayRow
@@ -293,6 +336,7 @@ func (q *Queries) CreateInpatientStay(ctx context.Context, arg CreateInpatientSt
 		&i.ServiceRequestID,
 		&i.AuthorizationID,
 		&i.AdmissionDiagnosisID,
+		&i.MedicalReportID,
 		&i.AuthorizedDays,
 		&i.ActualDays,
 		&i.ReleasedDays,
@@ -594,10 +638,86 @@ func (q *Queries) GetInpatientAdmissionService(ctx context.Context, arg GetInpat
 	return i, err
 }
 
+const getInpatientAdmissionServiceDetails = `-- name: GetInpatientAdmissionServiceDetails :one
+SELECT d.id, d.code, d.default_unit_type, d.requires_provider, d.active, d.fulfillment_mode,
+       c.domain_code, c.active AS category_active
+  FROM catalog.service_definition d
+  JOIN catalog.service_category c ON c.tenant_id=d.tenant_id AND c.id=d.category_id
+ WHERE d.tenant_id = $1 AND d.code = $2
+`
+
+type GetInpatientAdmissionServiceDetailsParams struct {
+	TenantID uuid.UUID
+	Code     string
+}
+
+type GetInpatientAdmissionServiceDetailsRow struct {
+	ID               uuid.UUID
+	Code             string
+	DefaultUnitType  string
+	RequiresProvider bool
+	Active           bool
+	FulfillmentMode  string
+	DomainCode       string
+	CategoryActive   bool
+}
+
+func (q *Queries) GetInpatientAdmissionServiceDetails(ctx context.Context, arg GetInpatientAdmissionServiceDetailsParams) (GetInpatientAdmissionServiceDetailsRow, error) {
+	row := q.db.QueryRow(ctx, getInpatientAdmissionServiceDetails, arg.TenantID, arg.Code)
+	var i GetInpatientAdmissionServiceDetailsRow
+	err := row.Scan(
+		&i.ID,
+		&i.Code,
+		&i.DefaultUnitType,
+		&i.RequiresProvider,
+		&i.Active,
+		&i.FulfillmentMode,
+		&i.DomainCode,
+		&i.CategoryActive,
+	)
+	return i, err
+}
+
+const getInpatientAdmissionServiceSetting = `-- name: GetInpatientAdmissionServiceSetting :one
+SELECT value_json FROM platform.tenant_setting
+ WHERE tenant_id = $1 AND setting_key = 'health.inpatient.admission_service'
+ FOR UPDATE
+`
+
+// Server-owned program selector. Absence preserves the historical INPATIENT_DAY path.
+func (q *Queries) GetInpatientAdmissionServiceSetting(ctx context.Context, tenantID uuid.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getInpatientAdmissionServiceSetting, tenantID)
+	var value_json []byte
+	err := row.Scan(&value_json)
+	return value_json, err
+}
+
+const getInpatientConfigProgram = `-- name: GetInpatientConfigProgram :one
+SELECT id, status FROM benefit.program
+ WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+`
+
+type GetInpatientConfigProgramParams struct {
+	TenantID  uuid.UUID
+	ProgramID uuid.UUID
+}
+
+type GetInpatientConfigProgramRow struct {
+	ID     uuid.UUID
+	Status string
+}
+
+func (q *Queries) GetInpatientConfigProgram(ctx context.Context, arg GetInpatientConfigProgramParams) (GetInpatientConfigProgramRow, error) {
+	row := q.db.QueryRow(ctx, getInpatientConfigProgram, arg.TenantID, arg.ProgramID)
+	var i GetInpatientConfigProgramRow
+	err := row.Scan(&i.ID, &i.Status)
+	return i, err
+}
+
 const getInpatientStay = `-- name: GetInpatientStay :one
 SELECT s.id, s.case_id, s.provider_organization_id, s.location_id, s.attending_practitioner_id,
        s.admission_at, s.estimated_days, s.expected_discharge_at, s.discharge_at, s.status,
-       s.service_request_id, s.authorization_id, s.admission_diagnosis_id,
+       s.service_request_id, s.authorization_id, s.admission_diagnosis_id, s.medical_report_id,
        COALESCE(trim_scale(s.authorized_days)::text, '')::text AS authorized_days,
        COALESCE(trim_scale(s.actual_days)::text, '')::text AS actual_days,
        COALESCE(trim_scale(s.released_days)::text, '')::text AS released_days, s.over_authorization, s.cancel_reason_code,
@@ -634,6 +754,7 @@ type GetInpatientStayRow struct {
 	ServiceRequestID        uuid.UUID
 	AuthorizationID         uuid.NullUUID
 	AdmissionDiagnosisID    uuid.NullUUID
+	MedicalReportID         uuid.NullUUID
 	AuthorizedDays          string
 	ActualDays              string
 	ReleasedDays            string
@@ -662,6 +783,7 @@ func (q *Queries) GetInpatientStay(ctx context.Context, arg GetInpatientStayPara
 		&i.ServiceRequestID,
 		&i.AuthorizationID,
 		&i.AdmissionDiagnosisID,
+		&i.MedicalReportID,
 		&i.AuthorizedDays,
 		&i.ActualDays,
 		&i.ReleasedDays,
@@ -769,6 +891,66 @@ func (q *Queries) GetInpatientWindowSetting(ctx context.Context, arg GetInpatien
 	return value, err
 }
 
+const getOriginalAdmissionRequestLines = `-- name: GetOriginalAdmissionRequestLines :many
+SELECT r.person_id, r.enrollment_id, r.program_id, r.provider_tenant_organization_id,
+       r.request_type, r.status AS request_status, v.status AS version_status,
+       i.service_definition_id, i.unit_type
+  FROM service.service_request r
+  JOIN service.service_request_version v ON v.tenant_id=r.tenant_id
+       AND v.service_request_id=r.id AND v.version_no=r.current_version_no
+  JOIN service.service_request_item i ON i.tenant_id=v.tenant_id AND i.service_request_version_id=v.id
+ WHERE r.tenant_id=$1 AND r.id=$2
+ ORDER BY i.line_no
+`
+
+type GetOriginalAdmissionRequestLinesParams struct {
+	TenantID  uuid.UUID
+	RequestID uuid.UUID
+}
+
+type GetOriginalAdmissionRequestLinesRow struct {
+	PersonID                     uuid.UUID
+	EnrollmentID                 uuid.UUID
+	ProgramID                    uuid.UUID
+	ProviderTenantOrganizationID uuid.NullUUID
+	RequestType                  string
+	RequestStatus                string
+	VersionStatus                string
+	ServiceDefinitionID          uuid.UUID
+	UnitType                     string
+}
+
+// The version/lineage of the request that opened the stay, never today's program selector.
+func (q *Queries) GetOriginalAdmissionRequestLines(ctx context.Context, arg GetOriginalAdmissionRequestLinesParams) ([]GetOriginalAdmissionRequestLinesRow, error) {
+	rows, err := q.db.Query(ctx, getOriginalAdmissionRequestLines, arg.TenantID, arg.RequestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetOriginalAdmissionRequestLinesRow
+	for rows.Next() {
+		var i GetOriginalAdmissionRequestLinesRow
+		if err := rows.Scan(
+			&i.PersonID,
+			&i.EnrollmentID,
+			&i.ProgramID,
+			&i.ProviderTenantOrganizationID,
+			&i.RequestType,
+			&i.RequestStatus,
+			&i.VersionStatus,
+			&i.ServiceDefinitionID,
+			&i.UnitType,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getStayAdmissionDiagnosis = `-- name: GetStayAdmissionDiagnosis :one
 SELECT g.id, e.case_id
   FROM health.diagnosis g
@@ -797,10 +979,85 @@ func (q *Queries) GetStayAdmissionDiagnosis(ctx context.Context, arg GetStayAdmi
 	return i, err
 }
 
+const insertStayAdmissionPayerContextProof = `-- name: InsertStayAdmissionPayerContextProof :exec
+INSERT INTO health.stay_admission_payer_context_proof (
+ tenant_id,stay_id,case_id,case_row_version,enrollment_id,enrollment_row_version,
+ membership_id,membership_row_version,person_id,plan_id,plan_row_version,
+ program_id,program_row_version,payer_id,payer_row_version,context_version,
+ base_activation_id,payer_activation_id,schedule_id,backdate_content_id,
+ future_content_id,admission_day,command_day,tenant_zone)
+VALUES (
+ $1,$2,$3,$4,
+ $5,$6,$7,
+ $8,$9,$10,
+ $11,$12,$13,
+ $14,$15,$16,
+ $17,$18,$19,
+ $20,$21,
+ $22::date,$23::date,$24)
+`
+
+type InsertStayAdmissionPayerContextProofParams struct {
+	TenantID             uuid.UUID
+	StayID               uuid.UUID
+	CaseID               uuid.UUID
+	CaseRowVersion       int64
+	EnrollmentID         uuid.UUID
+	EnrollmentRowVersion int64
+	MembershipID         uuid.UUID
+	MembershipRowVersion int64
+	PersonID             uuid.UUID
+	PlanID               uuid.UUID
+	PlanRowVersion       int64
+	ProgramID            uuid.UUID
+	ProgramRowVersion    int64
+	PayerID              uuid.UUID
+	PayerRowVersion      int64
+	ContextVersion       string
+	BaseActivationID     uuid.UUID
+	PayerActivationID    uuid.UUID
+	ScheduleID           uuid.UUID
+	BackdateContentID    uuid.NullUUID
+	FutureContentID      uuid.NullUUID
+	AdmissionDay         pgtype.Date
+	CommandDay           pgtype.Date
+	TenantZone           string
+}
+
+func (q *Queries) InsertStayAdmissionPayerContextProof(ctx context.Context, arg InsertStayAdmissionPayerContextProofParams) error {
+	_, err := q.db.Exec(ctx, insertStayAdmissionPayerContextProof,
+		arg.TenantID,
+		arg.StayID,
+		arg.CaseID,
+		arg.CaseRowVersion,
+		arg.EnrollmentID,
+		arg.EnrollmentRowVersion,
+		arg.MembershipID,
+		arg.MembershipRowVersion,
+		arg.PersonID,
+		arg.PlanID,
+		arg.PlanRowVersion,
+		arg.ProgramID,
+		arg.ProgramRowVersion,
+		arg.PayerID,
+		arg.PayerRowVersion,
+		arg.ContextVersion,
+		arg.BaseActivationID,
+		arg.PayerActivationID,
+		arg.ScheduleID,
+		arg.BackdateContentID,
+		arg.FutureContentID,
+		arg.AdmissionDay,
+		arg.CommandDay,
+		arg.TenantZone,
+	)
+	return err
+}
+
 const listInpatientStays = `-- name: ListInpatientStays :many
 SELECT s.id, s.case_id, s.provider_organization_id, s.location_id, s.attending_practitioner_id,
        s.admission_at, s.estimated_days, s.expected_discharge_at, s.discharge_at, s.status,
-       s.service_request_id, s.authorization_id, s.admission_diagnosis_id,
+       s.service_request_id, s.authorization_id, s.admission_diagnosis_id, s.medical_report_id,
        COALESCE(trim_scale(s.authorized_days)::text, '')::text AS authorized_days,
        COALESCE(trim_scale(s.actual_days)::text, '')::text AS actual_days,
        COALESCE(trim_scale(s.released_days)::text, '')::text AS released_days, s.over_authorization, s.cancel_reason_code,
@@ -854,6 +1111,7 @@ type ListInpatientStaysRow struct {
 	ServiceRequestID        uuid.UUID
 	AuthorizationID         uuid.NullUUID
 	AdmissionDiagnosisID    uuid.NullUUID
+	MedicalReportID         uuid.NullUUID
 	AuthorizedDays          string
 	ActualDays              string
 	ReleasedDays            string
@@ -902,6 +1160,7 @@ func (q *Queries) ListInpatientStays(ctx context.Context, arg ListInpatientStays
 			&i.ServiceRequestID,
 			&i.AuthorizationID,
 			&i.AdmissionDiagnosisID,
+			&i.MedicalReportID,
 			&i.AuthorizedDays,
 			&i.ActualDays,
 			&i.ReleasedDays,
@@ -1038,10 +1297,195 @@ func (q *Queries) ListStaySegments(ctx context.Context, arg ListStaySegmentsPara
 	return items, nil
 }
 
+const lockAdmissionPayerCase = `-- name: LockAdmissionPayerCase :one
+SELECT c.id, c.person_id, c.program_id, c.enrollment_id, c.row_version
+  FROM health.health_case c
+ WHERE c.tenant_id = $1 AND c.id = $2
+   AND ($3::uuid[] IS NULL
+        OR c.provider_organization_id = ANY($3::uuid[]))
+ FOR SHARE
+`
+
+type LockAdmissionPayerCaseParams struct {
+	TenantID uuid.UUID
+	CaseID   uuid.UUID
+	ScopeIds []uuid.UUID
+}
+
+type LockAdmissionPayerCaseRow struct {
+	ID           uuid.UUID
+	PersonID     uuid.UUID
+	ProgramID    uuid.UUID
+	EnrollmentID uuid.UUID
+	RowVersion   int64
+}
+
+// Admission payer lineage is locked in the fixed case, enrollment, membership, plan,
+// program, payer order by the repository. Each next key is read only from a locked row.
+// This prevents concurrent lineage edits from mixing payer policy and preauthorization.
+// An absent or mismatched link fails closed; eligibility remains the request gate's job.
+func (q *Queries) LockAdmissionPayerCase(ctx context.Context, arg LockAdmissionPayerCaseParams) (LockAdmissionPayerCaseRow, error) {
+	row := q.db.QueryRow(ctx, lockAdmissionPayerCase, arg.TenantID, arg.CaseID, arg.ScopeIds)
+	var i LockAdmissionPayerCaseRow
+	err := row.Scan(
+		&i.ID,
+		&i.PersonID,
+		&i.ProgramID,
+		&i.EnrollmentID,
+		&i.RowVersion,
+	)
+	return i, err
+}
+
+const lockAdmissionPayerEnrollment = `-- name: LockAdmissionPayerEnrollment :one
+SELECT e.id, e.sponsor_membership_id, e.plan_id, e.row_version
+  FROM benefit.enrollment e
+ WHERE e.tenant_id = $1 AND e.id = $2
+ FOR SHARE
+`
+
+type LockAdmissionPayerEnrollmentParams struct {
+	TenantID     uuid.UUID
+	EnrollmentID uuid.UUID
+}
+
+type LockAdmissionPayerEnrollmentRow struct {
+	ID                  uuid.UUID
+	SponsorMembershipID uuid.UUID
+	PlanID              uuid.UUID
+	RowVersion          int64
+}
+
+func (q *Queries) LockAdmissionPayerEnrollment(ctx context.Context, arg LockAdmissionPayerEnrollmentParams) (LockAdmissionPayerEnrollmentRow, error) {
+	row := q.db.QueryRow(ctx, lockAdmissionPayerEnrollment, arg.TenantID, arg.EnrollmentID)
+	var i LockAdmissionPayerEnrollmentRow
+	err := row.Scan(
+		&i.ID,
+		&i.SponsorMembershipID,
+		&i.PlanID,
+		&i.RowVersion,
+	)
+	return i, err
+}
+
+const lockAdmissionPayerMembership = `-- name: LockAdmissionPayerMembership :one
+SELECT m.id, m.person_id, m.row_version
+  FROM party.sponsor_membership m
+ WHERE m.tenant_id = $1 AND m.id = $2
+ FOR SHARE
+`
+
+type LockAdmissionPayerMembershipParams struct {
+	TenantID     uuid.UUID
+	MembershipID uuid.UUID
+}
+
+type LockAdmissionPayerMembershipRow struct {
+	ID         uuid.UUID
+	PersonID   uuid.UUID
+	RowVersion int64
+}
+
+func (q *Queries) LockAdmissionPayerMembership(ctx context.Context, arg LockAdmissionPayerMembershipParams) (LockAdmissionPayerMembershipRow, error) {
+	row := q.db.QueryRow(ctx, lockAdmissionPayerMembership, arg.TenantID, arg.MembershipID)
+	var i LockAdmissionPayerMembershipRow
+	err := row.Scan(&i.ID, &i.PersonID, &i.RowVersion)
+	return i, err
+}
+
+const lockAdmissionPayerPlan = `-- name: LockAdmissionPayerPlan :one
+SELECT pl.id, pl.program_id, pl.row_version
+  FROM benefit.plan pl
+ WHERE pl.tenant_id = $1 AND pl.id = $2
+ FOR SHARE
+`
+
+type LockAdmissionPayerPlanParams struct {
+	TenantID uuid.UUID
+	PlanID   uuid.UUID
+}
+
+type LockAdmissionPayerPlanRow struct {
+	ID         uuid.UUID
+	ProgramID  uuid.UUID
+	RowVersion int64
+}
+
+func (q *Queries) LockAdmissionPayerPlan(ctx context.Context, arg LockAdmissionPayerPlanParams) (LockAdmissionPayerPlanRow, error) {
+	row := q.db.QueryRow(ctx, lockAdmissionPayerPlan, arg.TenantID, arg.PlanID)
+	var i LockAdmissionPayerPlanRow
+	err := row.Scan(&i.ID, &i.ProgramID, &i.RowVersion)
+	return i, err
+}
+
+const lockAdmissionPayerProgram = `-- name: LockAdmissionPayerProgram :one
+SELECT pr.id, pr.payer_tenant_organization_id, pr.row_version
+  FROM benefit.program pr
+ WHERE pr.tenant_id = $1 AND pr.id = $2
+ FOR SHARE
+`
+
+type LockAdmissionPayerProgramParams struct {
+	TenantID  uuid.UUID
+	ProgramID uuid.UUID
+}
+
+type LockAdmissionPayerProgramRow struct {
+	ID                        uuid.UUID
+	PayerTenantOrganizationID uuid.UUID
+	RowVersion                int64
+}
+
+func (q *Queries) LockAdmissionPayerProgram(ctx context.Context, arg LockAdmissionPayerProgramParams) (LockAdmissionPayerProgramRow, error) {
+	row := q.db.QueryRow(ctx, lockAdmissionPayerProgram, arg.TenantID, arg.ProgramID)
+	var i LockAdmissionPayerProgramRow
+	err := row.Scan(&i.ID, &i.PayerTenantOrganizationID, &i.RowVersion)
+	return i, err
+}
+
+const lockAdmissionPayerRelationship = `-- name: LockAdmissionPayerRelationship :one
+SELECT payer.id, payer.row_version
+  FROM directory.tenant_organization payer
+ WHERE payer.tenant_id = $1 AND payer.id = $2
+   AND payer.relationship_role = 'PAYER' AND payer.status = 'ACTIVE'
+   AND payer.valid_period @> $3::date
+ FOR SHARE
+`
+
+type LockAdmissionPayerRelationshipParams struct {
+	TenantID   uuid.UUID
+	PayerID    uuid.UUID
+	CommandDay pgtype.Date
+}
+
+type LockAdmissionPayerRelationshipRow struct {
+	ID         uuid.UUID
+	RowVersion int64
+}
+
+func (q *Queries) LockAdmissionPayerRelationship(ctx context.Context, arg LockAdmissionPayerRelationshipParams) (LockAdmissionPayerRelationshipRow, error) {
+	row := q.db.QueryRow(ctx, lockAdmissionPayerRelationship, arg.TenantID, arg.PayerID, arg.CommandDay)
+	var i LockAdmissionPayerRelationshipRow
+	err := row.Scan(&i.ID, &i.RowVersion)
+	return i, err
+}
+
+const lockInpatientConfigTenant = `-- name: LockInpatientConfigTenant :one
+SELECT id FROM platform.tenant WHERE id = $1 FOR UPDATE
+`
+
+// Serializes merges even when the setting row does not yet exist.
+func (q *Queries) LockInpatientConfigTenant(ctx context.Context, tenantID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockInpatientConfigTenant, tenantID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockInpatientStay = `-- name: LockInpatientStay :one
 SELECT s.id, s.case_id, s.provider_organization_id, s.location_id, s.attending_practitioner_id,
        s.admission_at, s.estimated_days, s.expected_discharge_at, s.discharge_at, s.status,
-       s.service_request_id, s.authorization_id, s.admission_diagnosis_id,
+       s.service_request_id, s.authorization_id, s.admission_diagnosis_id, s.medical_report_id,
        COALESCE(trim_scale(s.authorized_days)::text, '')::text AS authorized_days,
        COALESCE(trim_scale(s.actual_days)::text, '')::text AS actual_days,
        COALESCE(trim_scale(s.released_days)::text, '')::text AS released_days, s.over_authorization, s.cancel_reason_code,
@@ -1076,6 +1520,7 @@ type LockInpatientStayRow struct {
 	ServiceRequestID        uuid.UUID
 	AuthorizationID         uuid.NullUUID
 	AdmissionDiagnosisID    uuid.NullUUID
+	MedicalReportID         uuid.NullUUID
 	AuthorizedDays          string
 	ActualDays              string
 	ReleasedDays            string
@@ -1107,6 +1552,7 @@ func (q *Queries) LockInpatientStay(ctx context.Context, arg LockInpatientStayPa
 		&i.ServiceRequestID,
 		&i.AuthorizationID,
 		&i.AdmissionDiagnosisID,
+		&i.MedicalReportID,
 		&i.AuthorizedDays,
 		&i.ActualDays,
 		&i.ReleasedDays,
@@ -1123,7 +1569,7 @@ func (q *Queries) LockInpatientStay(ctx context.Context, arg LockInpatientStayPa
 const lockInpatientStayByRequest = `-- name: LockInpatientStayByRequest :one
 SELECT s.id, s.case_id, s.provider_organization_id, s.location_id, s.attending_practitioner_id,
        s.admission_at, s.estimated_days, s.expected_discharge_at, s.discharge_at, s.status,
-       s.service_request_id, s.authorization_id, s.admission_diagnosis_id,
+       s.service_request_id, s.authorization_id, s.admission_diagnosis_id, s.medical_report_id,
        COALESCE(trim_scale(s.authorized_days)::text, '')::text AS authorized_days,
        COALESCE(trim_scale(s.actual_days)::text, '')::text AS actual_days,
        COALESCE(trim_scale(s.released_days)::text, '')::text AS released_days, s.over_authorization, s.cancel_reason_code,
@@ -1155,6 +1601,7 @@ type LockInpatientStayByRequestRow struct {
 	ServiceRequestID        uuid.UUID
 	AuthorizationID         uuid.NullUUID
 	AdmissionDiagnosisID    uuid.NullUUID
+	MedicalReportID         uuid.NullUUID
 	AuthorizedDays          string
 	ActualDays              string
 	ReleasedDays            string
@@ -1186,6 +1633,7 @@ func (q *Queries) LockInpatientStayByRequest(ctx context.Context, arg LockInpati
 		&i.ServiceRequestID,
 		&i.AuthorizationID,
 		&i.AdmissionDiagnosisID,
+		&i.MedicalReportID,
 		&i.AuthorizedDays,
 		&i.ActualDays,
 		&i.ReleasedDays,
@@ -1267,6 +1715,22 @@ func (q *Queries) NextStayExtensionSequence(ctx context.Context, arg NextStayExt
 	var next_no int32
 	err := row.Scan(&next_no)
 	return next_no, err
+}
+
+const putInpatientAdmissionServiceSetting = `-- name: PutInpatientAdmissionServiceSetting :exec
+INSERT INTO platform.tenant_setting (tenant_id, setting_key, value_json, is_sensitive)
+VALUES ($1, 'health.inpatient.admission_service', $2::jsonb, false)
+ON CONFLICT (tenant_id, setting_key) DO UPDATE SET value_json = EXCLUDED.value_json
+`
+
+type PutInpatientAdmissionServiceSettingParams struct {
+	TenantID  uuid.UUID
+	ValueJson []byte
+}
+
+func (q *Queries) PutInpatientAdmissionServiceSetting(ctx context.Context, arg PutInpatientAdmissionServiceSettingParams) error {
+	_, err := q.db.Exec(ctx, putInpatientAdmissionServiceSetting, arg.TenantID, arg.ValueJson)
+	return err
 }
 
 const rejectInpatientStay = `-- name: RejectInpatientStay :execrows

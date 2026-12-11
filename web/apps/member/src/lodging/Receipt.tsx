@@ -4,6 +4,8 @@ import { useState, type ReactNode } from 'react';
 export interface ReceiptLine {
   label: string;
   value: string;
+  /** Identifies the visible summary line for an anchored guide step. */
+  tour?: string;
   /** Money and codes are monospaced; words are not. */
   mono?: boolean;
   /** A line that explains the one above it, in the muted voice. */
@@ -65,6 +67,7 @@ export function Receipt({
         {lines.map((line) => (
           <div
             key={line.label}
+            data-tour={line.tour}
             className={cn(
               'grid grid-cols-[auto_1fr] items-baseline gap-x-3',
               settling && 'receipt-line',

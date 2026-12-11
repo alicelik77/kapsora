@@ -4,14 +4,13 @@ package audithttp
 
 import (
 	"crypto/sha256"
-	"net"
 	"net/http"
-	"net/netip"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"github.com/celikbros/kapsora/internal/audit"
+	"github.com/celikbros/kapsora/internal/platform/clientip"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
 )
 
@@ -22,7 +21,7 @@ func RequestMeta(next http.Handler) http.Handler {
 		if id, err := uuid.Parse(httpx.RequestIDFrom(r.Context())); err == nil {
 			meta.RequestID = uuid.NullUUID{UUID: id, Valid: true}
 		}
-		if addr, ok := clientAddr(r.RemoteAddr); ok {
+		if addr, ok := clientip.FromRequest(r); ok {
 			meta.SourceIP = addr
 		}
 		if ua := r.UserAgent(); ua != "" {
@@ -40,16 +39,4 @@ func traceIDFrom(traceparent string) string {
 		return strings.ToLower(parts[1])
 	}
 	return ""
-}
-
-func clientAddr(remote string) (netip.Addr, bool) {
-	host := remote
-	if h, _, err := net.SplitHostPort(remote); err == nil {
-		host = h
-	}
-	addr, err := netip.ParseAddr(host)
-	if err != nil {
-		return netip.Addr{}, false
-	}
-	return addr.Unmap(), true
 }

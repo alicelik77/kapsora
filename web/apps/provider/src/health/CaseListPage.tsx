@@ -1,4 +1,5 @@
 import type { HealthCase } from '@kapsora/api-client';
+import { useSession } from '@kapsora/auth';
 import { formatDate, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
@@ -14,11 +15,12 @@ import {
   THead,
   TR,
   Table,
+  useMinWidth,
 } from '@kapsora/ui';
-import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 
 import { problemOf } from '../problems';
+import { canOpen } from '../access';
 import { usePersonName, useCases } from './queries';
 import { caseTone } from './words';
 
@@ -34,9 +36,21 @@ function NameCell({ personId }: { personId: string }) {
  */
 export function CaseListPage() {
   const { t } = useTranslation();
-  const [status, setStatus] = useState('OPEN');
-  const query = useCases(status);
-  const rows: HealthCase[] = query.data?.items ?? [];
+  const wide = useMinWidth(768);
+  const canOpenCase = useSession((s) => canOpen('caseOpen', s.activeTenant?.permissions ?? []));
+  const navigate = useNavigate();
+  const search = useSearch({ from: '/app/cases' });
+  const status = search.status ?? 'OPEN';
+  const query = useCases(status === 'ALL' ? '' : status);
+  const seen = new Set<string>();
+  const rows: HealthCase[] =
+    query.data?.pages.flatMap((page) =>
+      page.items.filter((row) => {
+        if (seen.has(row.id)) return false;
+        seen.add(row.id);
+        return true;
+      }),
+    ) ?? [];
 
   return (
     <>
@@ -44,9 +58,11 @@ export function CaseListPage() {
         title={t('health.cases.title')}
         description={t('health.cases.intro')}
         actions={
-          <Link to="/cases/new">
-            <Button size="sm">{t('health.cases.open')}</Button>
-          </Link>
+          canOpenCase ? (
+            <Link to="/cases/new">
+              <Button size="sm">{t('health.cases.open')}</Button>
+            </Link>
+          ) : null
         }
       />
       <div className="mb-3 flex flex-wrap items-end gap-3">
@@ -55,12 +71,18 @@ export function CaseListPage() {
           <Select
             name="status"
             value={status}
-            onChange={(e) => setStatus(e.target.value)}
+            onChange={(e) =>
+              void navigate({
+                to: '/cases',
+                search: { status: e.target.value as 'OPEN' | 'CLOSED' | 'ALL' },
+              })
+            }
             options={[
-              { value: '', label: t('health.cases.filters.all') },
+              { value: 'ALL', label: t('health.cases.filters.all') },
               { value: 'OPEN', label: t('health.caseStatus.OPEN') },
               { value: 'CLOSED', label: t('health.caseStatus.CLOSED') },
             ]}
+            data-testid="case-filter"
           />
         </label>
       </div>
@@ -68,11 +90,24 @@ export function CaseListPage() {
         <div className="text-fg-muted flex items-center gap-2 p-6 text-sm" aria-busy="true">
           <Spinner /> {t('common.loading')}
         </div>
-      ) : query.error ? (
-        <ProblemAlert problem={problemOf(query.error)} />
+      ) : query.isError && !query.data ? (
+        <div className="grid gap-2">
+          <ProblemAlert problem={problemOf(query.error)} />
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={query.isFetching}
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            {t('common.retry')}
+          </Button>
+        </div>
       ) : rows.length === 0 ? (
-        <EmptyState title={t('health.cases.empty')} />
-      ) : (
+        <EmptyState
+          title={t(status === 'ALL' ? 'health.cases.empty' : 'health.cases.emptyFiltered')}
+        />
+      ) : wide ? (
         <Table data-testid="case-table">
           <THead>
             <TR>
@@ -90,6 +125,7 @@ export function CaseListPage() {
                   <Link
                     to="/cases/$caseId"
                     params={{ caseId: row.id }}
+                    search={{ status }}
                     className="font-medium underline-offset-2 hover:underline"
                   >
                     <NameCell personId={row.personId} />
@@ -105,7 +141,73 @@ export function CaseListPage() {
             ))}
           </TBody>
         </Table>
+      ) : (
+        <div className="grid gap-2" data-testid="case-list-cards">
+          {rows.map((row) => (
+            <Link
+              key={row.id}
+              to="/cases/$caseId"
+              params={{ caseId: row.id }}
+              search={{ status }}
+              className="border-line bg-surface-raised block rounded-lg border p-3 focus-visible:outline-2"
+            >
+              <span className="flex flex-wrap items-start justify-between gap-2">
+                <span className="font-medium">
+                  <NameCell personId={row.personId} />
+                </span>
+                <Badge tone={caseTone(row.status)}>{t(`health.caseStatus.${row.status}`)}</Badge>
+              </span>
+              <span className="text-fg-muted mt-1 block text-sm">
+                {t(`health.caseType.${row.caseType}`)}
+              </span>
+              <span className="text-fg-muted mt-1 block text-sm">
+                {t('health.cases.columns.openedAt')}: {formatDate(row.openedAt)}
+              </span>
+              <span className="text-fg-muted mt-1 block text-sm">
+                {t('health.cases.columns.encounters')}: {row.encounters.length}
+              </span>
+            </Link>
+          ))}
+        </div>
       )}
+      {query.data ? (
+        <p className="text-fg-muted mt-2 text-sm" role="status">
+          {t('health.cases.loaded', { n: rows.length })}
+        </p>
+      ) : null}
+      {query.data && query.isRefetchError ? (
+        <div className="mt-3 grid gap-2">
+          <ProblemAlert problem={problemOf(query.error)} />
+          <Button variant="secondary" size="sm" onClick={() => void query.refetch()}>
+            {t('common.retry')}
+          </Button>
+        </div>
+      ) : null}
+      {query.data && query.isFetchNextPageError ? (
+        <div className="mt-3 grid gap-2">
+          <ProblemAlert problem={problemOf(query.error)} />
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={query.isFetchingNextPage}
+            disabled={query.isFetchingNextPage}
+            onClick={() => void query.fetchNextPage()}
+          >
+            {t('common.retry')}
+          </Button>
+        </div>
+      ) : query.hasNextPage ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="mt-3"
+          loading={query.isFetchingNextPage}
+          disabled={query.isFetchingNextPage}
+          onClick={() => void query.fetchNextPage()}
+        >
+          {t('common.loadMore')}
+        </Button>
+      ) : null}
     </>
   );
 }

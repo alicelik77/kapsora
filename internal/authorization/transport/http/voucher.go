@@ -53,7 +53,7 @@ func (h *Handler) RedeemVoucher(w http.ResponseWriter, r *http.Request) {
 		LocationID: body.LocationId, PractitionerID: body.PractitionerId,
 		PerformedAt: body.PerformedAt, Items: fulfilmentItems(body.Items),
 	})
-	h.answerFulfilment(w, r, view, err, http.StatusCreated)
+	h.answerFulfilment(w, r, view, err, http.StatusCreated, "voucher.redeem")
 }
 
 func voucherView(v application.VoucherRecord) kapsorav1.Voucher {

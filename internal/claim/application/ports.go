@@ -93,7 +93,8 @@ var (
 	ErrStageMismatch = errors.New("claim: the claim is not waiting for this review stage")
 	// ErrLineUndecided refuses an approval while a line of the current version still has no
 	// decision. A claim approved with an undecided line is a claim nobody can invoice.
-	ErrLineUndecided = errors.New("claim: a line of the current version has no decision")
+	ErrLineUndecided              = errors.New("claim: a line of the current version has no decision")
+	ErrInpatientAllocationMissing = errors.New("claim: inpatient claim has no complete applied authorization allocation")
 	// ErrLineNotFound is a decision naming a line number this version does not have.
 	ErrLineNotFound = errors.New("claim: the version has no such line")
 	// ErrApprovalNotPermitted is the approval policy refusing this caller's stage.
@@ -138,25 +139,17 @@ type Scope struct {
 	OrganizationIDs []uuid.UUID
 }
 
+// AuthorizationLineage is the immutable claim identity and actual source against
+// which a held authorization is checked before any claim write or consumption.
+type AuthorizationLineage struct {
+	AuthorizationID, PersonID, EnrollmentID, ProgramID, ProviderOrganizationID uuid.UUID
+	SourceType                                                                 *string
+	SourceID                                                                   *uuid.UUID
+	CaseID                                                                     *uuid.UUID
+}
+
 // Restricted reports whether the caller is bound to a set of organizations.
 func (s Scope) Restricted() bool { return s.OrganizationIDs != nil }
-
-// scopeOf reads the caller's organization grants. A tenant-wide actor has none.
-func scopeOf(rc identity.RequestContext) Scope {
-	var ids []uuid.UUID
-	for _, s := range rc.Scopes {
-		if s.Type != ScopeOrganization {
-			continue
-		}
-		if ids == nil {
-			ids = []uuid.UUID{}
-		}
-		if s.ID.Valid {
-			ids = append(ids, s.ID.UUID)
-		}
-	}
-	return Scope{OrganizationIDs: ids}
-}
 
 // ClaimRecord is one claim.claim row, as the database holds it. Every read returns the whole
 // row including ReviewCommentMedical; the projection drops what the caller may not have.
@@ -217,6 +210,7 @@ type LineRecord struct {
 	LineNo              int
 	ServiceDefinitionID uuid.UUID
 	ServiceCode         *string
+	ServiceName         *string // the catalogue's name of the service, read with the line
 	UnitType            string
 	Quantity            string
 	UnitAmount          *string
@@ -226,6 +220,8 @@ type LineRecord struct {
 	MedicalReportID     *uuid.UUID
 	PractitionerID      *uuid.UUID
 	Description         *string
+	DeviceItem          *DeviceItem
+	Surgery             *SurgeryItem
 	CreatedAt           time.Time
 	RowVersion          int64
 }
@@ -295,6 +291,8 @@ type NewClaimRow struct {
 	ServiceDateTo          time.Time
 	Channel                string
 	ActorID                *uuid.UUID
+	// CreatedAt is the service clock's moment of the create; nil leaves it to the database.
+	CreatedAt *time.Time
 }
 
 // DraftRow is the header patch of a claim whose current version is still a draft.
@@ -334,6 +332,8 @@ type NewLineRow struct {
 	MedicalReportID     *uuid.UUID
 	PractitionerID      *uuid.UUID
 	Description         *string
+	DeviceItem          *DeviceItem
+	Surgery             *SurgeryItem
 	ActorID             *uuid.UUID
 }
 
@@ -523,6 +523,10 @@ type EarningClaimRecord struct {
 // boundary is a repository concern too: the scope is passed down rather than checked above,
 // so a claim outside it is genuinely not there rather than fetched and then hidden.
 type Repository interface {
+	LockAuthorizationLineage(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in AuthorizationLineage) (bool, error)
+	ListCaseSources(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, q CaseSourceQuery) ([]CaseSourceSummary, error)
+	LockCaseSource(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope, now time.Time) (CaseSource, error)
+	CaseSourceLines(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, source CaseSource) ([]CaseSourceLine, error)
 	CreateClaim(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewClaimRow) (ClaimRecord, error)
 	GetClaim(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (ClaimRecord, error)
 	// LockClaim reads the row FOR UPDATE, so two commands on one claim serialise.
@@ -555,6 +559,7 @@ type Repository interface {
 
 	ReplaceLines(ctx context.Context, tx pgx.Tx, tenantID, versionID uuid.UUID, rows []NewLineRow) error
 	ListLines(ctx context.Context, tx pgx.Tx, tenantID, versionID uuid.UUID) ([]LineRecord, error)
+	BindRequiredReport(ctx context.Context, tx pgx.Tx, tenantID, versionID, lineID, reportID uuid.UUID) error
 
 	CreateDecision(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewDecisionRow) (DecisionRecord, error)
 	// ListLatestDecisions returns the head of each line's append-only decision history.
@@ -563,6 +568,9 @@ type Repository interface {
 
 	CreateAdjustment(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewAdjustmentRow) (AdjustmentRecord, error)
 	ListAdjustments(ctx context.Context, tx pgx.Tx, tenantID, claimID uuid.UUID) ([]AdjustmentRecord, error)
+	// ListAdjustmentsForClaims is ListAdjustments for a page of claims in one read, so a list
+	// can net every claim's totals without a query per claim.
+	ListAdjustmentsForClaims(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, claimIDs []uuid.UUID) ([]AdjustmentRecord, error)
 	GetAdjustment(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID) (AdjustmentRecord, error)
 
 	// FindLiveClaimBySource is the first half of every source-driven handler's idempotency:
@@ -590,7 +598,11 @@ type Repository interface {
 	// CaseSensitivity is what decides the projection. A claim hanging off no case is
 	// STANDARD, which is the only honest answer for a claim with no episode of care.
 	CaseSensitivity(ctx context.Context, tx pgx.Tx, tenantID, caseID uuid.UUID) (string, error)
+	CaseType(ctx context.Context, tx pgx.Tx, tenantID, caseID uuid.UUID) (string, error)
 	CaseOverAuthorization(ctx context.Context, tx pgx.Tx, tenantID, caseID uuid.UUID) (bool, error)
+	InpatientStayPlan(ctx context.Context, tx pgx.Tx, tenantID, stayID, caseID, providerID, originalAuthorizationID uuid.UUID) (InpatientStayPlan, error)
+	CreateLineAllocation(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, row LineAllocation) error
+	ListVersionAllocations(ctx context.Context, tx pgx.Tx, tenantID, versionID uuid.UUID) ([]LineAllocation, error)
 	ProviderOrganizationExists(ctx context.Context, tx pgx.Tx, tenantID, orgID uuid.UUID) (bool, error)
 	ProviderProfile(ctx context.Context, tx pgx.Tx, tenantID, orgID uuid.UUID) (ProviderProfileRecord, error)
 	GetEnrollment(ctx context.Context, tx pgx.Tx, tenantID, enrollmentID uuid.UUID) (EnrollmentRecord, error)
@@ -626,17 +638,32 @@ type PricingItem struct {
 	ServiceDefinitionID uuid.UUID
 	Quantity            benefitdomain.Quantity
 	RequestedAmount     benefitdomain.Quantity
+	SurgicalCriteria    []string
 	// EntitlementCode names the balance this line draws on, resolved from WP-I5-05's
 	// service-to-entitlement mapping. It is what caps the payer's share: a line whose
 	// entitlement nobody named has no balance to be capped by, and the member would be told
 	// they owe the whole bill.
 	EntitlementCode string
+	// Held is what the claim's own authorization still holds for this line's service, or nil.
+	// The ladder adds it to the unreserved balance when it is on the account the line
+	// resolves to, and counts it once across the lines sharing it.
+	Held *PricingHold
+}
+
+// PricingHold is the part of an authorization hold the ladder needs: where it is, how much is
+// left in the entitlement's unit, and a key that says which lines share it.
+type PricingHold struct {
+	AccountID uuid.UUID
+	Quantity  benefitdomain.Quantity
+	Key       string
 }
 
 // PricingResult is what the ladder answered, one LineResult per item in order.
 type PricingResult struct {
-	CurrencyCode string
-	Lines        []pricing.LineResult
+	CurrencyCode      string
+	Lines             []pricing.LineResult
+	PriceItemIDs      []*uuid.UUID
+	RuleSetVersionIDs []uuid.UUID
 }
 
 // NoPricing is the default PricingPort: it prices nothing and says so. Every line comes back
@@ -704,8 +731,78 @@ func (NoRules) EvaluateClaimLine(context.Context, pgx.Tx, uuid.UUID, uuid.UUID, 
 // quantity down, and give back what a refused claim was holding. There is no method here that
 // would let a claim decide anything about entitlement.
 type AuthorizationPort interface {
+	UndoConsumption(ctx context.Context, tx pgx.Tx, in ConsumeRequest) error
+	// SettleConsumption makes one line's draw equal the quantity the final decision approved.
+	SettleConsumption(ctx context.Context, tx pgx.Tx, in SettleRequest) (SettleAnswer, error)
 	Consume(ctx context.Context, tx pgx.Tx, in ConsumeRequest) (ConsumeAnswer, error)
+	ConsumeAllocations(ctx context.Context, tx pgx.Tx, in ConsumeAllocationsRequest) (ConsumeAllocationsAnswer, error)
 	ReleaseUnused(ctx context.Context, tx pgx.Tx, in ReleaseRequest) (benefitdomain.Quantity, error)
+	// ReleaseSpentMoney gives back the money left in money holds whose quantity is all drawn,
+	// once the claim that drew the last of it is final.
+	ReleaseSpentMoney(ctx context.Context, tx pgx.Tx, in ReleaseSpentMoneyRequest) error
+	// Holds reads, without a lock, what the authorization still holds for each service it
+	// approved. Pricing adds it to the line's ceiling (WP 2c); Consume re-checks every draw
+	// against the hold under its own lock, so a hold that shrank in between ends in the
+	// over-consumption exception rather than in a second draw.
+	Holds(ctx context.Context, tx pgx.Tx, tenantID, authorizationID uuid.UUID) ([]AuthorizationHold, error)
+}
+
+// AuthorizationHold is one authorization line's open ledger reservation: the account it is on
+// and what it still holds, in the entitlement's unit.
+type AuthorizationHold struct {
+	ServiceDefinitionID uuid.UUID
+	ReservationID       uuid.UUID
+	AccountID           uuid.UUID
+	Remaining           benefitdomain.Quantity
+}
+
+type LineAllocation struct {
+	VersionID, LineID, AuthorizationID, ServiceDefinitionID uuid.UUID
+	Order                                                   int
+	Planned, Applied                                        benefitdomain.Quantity
+	Key                                                     string
+}
+
+type InpatientHold struct {
+	AuthorizationID uuid.UUID
+	Days            benefitdomain.Quantity
+}
+
+type InpatientStayPlan struct {
+	Found, Discharged, OverAuthorization bool
+	ActualDays                           benefitdomain.Quantity
+	ServiceDefinitionID                  uuid.UUID
+	UnitType                             string
+	Holds                                []InpatientHold
+	BillableRows                         []StayBillablePlanRow
+}
+
+type StayBillablePlanRow struct {
+	ID, ServiceDefinitionID, ProfileID, AuthorizationID uuid.UUID
+	UnitType, Basis, TenantZone, SourceHash             string
+	ProfileVersionNo                                    int
+	BillingQuantity, EntitlementQuantity                benefitdomain.Quantity
+	StartDate, EndDate                                  *time.Time
+	SourceRevision                                      int64
+}
+
+type ConsumeAllocationsRequest struct {
+	TenantID, ActorID, ServiceDefinitionID uuid.UUID
+	Quantity                               benefitdomain.Quantity
+	ReasonCode                             string
+	Allocations                            []ConsumptionAllocation
+}
+
+type ConsumptionAllocation struct {
+	AuthorizationID uuid.UUID
+	Quantity        benefitdomain.Quantity
+	Key             string
+}
+
+type ConsumeAllocationsAnswer struct {
+	OverConsumed        bool
+	Remaining, Consumed benefitdomain.Quantity
+	Draws               []ConsumptionAllocation
 }
 
 // ConsumeRequest is one claim line drawing on the claim's authorization.
@@ -715,6 +812,10 @@ type ConsumeRequest struct {
 	AuthorizationID     uuid.UUID
 	ServiceDefinitionID uuid.UUID
 	Quantity            benefitdomain.Quantity
+	// Amount is what the payer pays for the line, in CurrencyCode, when the line is priced.
+	// A hold counted in money is drawn by it; nil draws quantity × factor, the estimate.
+	Amount       *benefitdomain.Quantity
+	CurrencyCode string
 	// Key is derived from the claim line, so a redelivered submit consumes once.
 	Key        string
 	ReasonCode string
@@ -727,6 +828,46 @@ type ConsumeAnswer struct {
 	Remaining    benefitdomain.Quantity
 	Consumed     benefitdomain.Quantity
 	OverConsumed bool
+	// AmountExceeded means the amount, not the quantity, did not fit; RemainingAmount is then
+	// the money the hold still carried.
+	AmountExceeded  bool
+	RemainingAmount benefitdomain.Quantity
+}
+
+// SettleRequest asks that one outpatient claim line's draw end at the approved quantity.
+type SettleRequest struct {
+	TenantID            uuid.UUID
+	ActorID             uuid.UUID
+	AuthorizationID     uuid.UUID
+	ServiceDefinitionID uuid.UUID
+	// Key is the key the submit drew the line under.
+	Key string
+	// Drawn is the quantity the submit asked to draw; Target is the quantity finally approved.
+	Drawn, Target benefitdomain.Quantity
+	// TargetAmount is what the payer finally pays for the line, in CurrencyCode. A hold
+	// counted in money ends drawn by exactly this amount.
+	TargetAmount *benefitdomain.Quantity
+	CurrencyCode string
+	// ReasonCode is the decision's reason (CLAIM_APPROVED, CLAIM_REJECTED, CLAIM_CANCELLED).
+	ReasonCode string
+}
+
+// SettleAnswer is what the hold said. OverConsumed means nothing moved and the decision must
+// be refused; Kept means a closed promise kept the submit's larger draw.
+type SettleAnswer struct {
+	Matched, Changed, OverConsumed, Kept bool
+	// AmountExceeded means the approved amount did not fit; Remaining is then money.
+	AmountExceeded bool
+	Remaining      benefitdomain.Quantity
+}
+
+// ReleaseSpentMoneyRequest names the authorization and the movement's key and reason.
+type ReleaseSpentMoneyRequest struct {
+	TenantID        uuid.UUID
+	ActorID         uuid.UUID
+	AuthorizationID uuid.UUID
+	Key             string
+	ReasonCode      string
 }
 
 // ReleaseRequest gives back what a refused claim was holding.
@@ -747,6 +888,10 @@ func (NoAuthorizations) Consume(context.Context, pgx.Tx, ConsumeRequest) (Consum
 	return ConsumeAnswer{Remaining: benefitdomain.ZeroQuantity(), Consumed: benefitdomain.ZeroQuantity()}, nil
 }
 
+func (NoAuthorizations) ConsumeAllocations(context.Context, pgx.Tx, ConsumeAllocationsRequest) (ConsumeAllocationsAnswer, error) {
+	return ConsumeAllocationsAnswer{OverConsumed: true}, nil
+}
+
 // ReleaseUnused implements AuthorizationPort.
 func (NoAuthorizations) ReleaseUnused(context.Context, pgx.Tx, ReleaseRequest) (benefitdomain.Quantity, error) {
 	return benefitdomain.ZeroQuantity(), nil
@@ -756,6 +901,8 @@ func (NoAuthorizations) ReleaseUnused(context.Context, pgx.Tx, ReleaseRequest) (
 // lean on this report for this service on this day, and write the usage row that says it did.
 type ReportCoveragePort interface {
 	ReportCoverage(ctx context.Context, tx pgx.Tx, in healthapp.CoverageRequest) (healthapp.Coverage, error)
+	ResolveRequiredReport(ctx context.Context, tx pgx.Tx, in healthapp.RequiredReportRequest) (healthapp.RequiredReportResolution, error)
+	RequiredReportAtSubmit(ctx context.Context, tx pgx.Tx, in healthapp.RequiredReportRequest, submittedAt time.Time) (bool, error)
 }
 
 // NoReportCoverage is the default ReportCoveragePort. It answers "not usable" with a reason
@@ -766,6 +913,12 @@ type NoReportCoverage struct{}
 // ReportCoverage implements ReportCoveragePort.
 func (NoReportCoverage) ReportCoverage(context.Context, pgx.Tx, healthapp.CoverageRequest) (healthapp.Coverage, error) {
 	return healthapp.Coverage{Usable: false, ReasonCode: "REPORT_COVERAGE_UNAVAILABLE"}, nil
+}
+func (NoReportCoverage) ResolveRequiredReport(context.Context, pgx.Tx, healthapp.RequiredReportRequest) (healthapp.RequiredReportResolution, error) {
+	return healthapp.RequiredReportResolution{}, nil
+}
+func (NoReportCoverage) RequiredReportAtSubmit(context.Context, pgx.Tx, healthapp.RequiredReportRequest, time.Time) (bool, error) {
+	return false, nil
 }
 
 // PolicyPort is WP-I4-03 section 2.4's approval policy: for this action, at this amount, on
@@ -825,3 +978,22 @@ type NoWorkItems struct{}
 
 // Raise implements WorkItemPort.
 func (NoWorkItems) Raise(context.Context, pgx.Tx, uuid.UUID, RaiseWorkItem) error { return nil }
+
+// UndoConsumption implements AuthorizationPort when no authorization module is configured.
+func (NoAuthorizations) UndoConsumption(context.Context, pgx.Tx, ConsumeRequest) error { return nil }
+
+// SettleConsumption implements AuthorizationPort when no authorization module is configured.
+func (NoAuthorizations) SettleConsumption(context.Context, pgx.Tx, SettleRequest) (SettleAnswer, error) {
+	return SettleAnswer{Remaining: benefitdomain.ZeroQuantity()}, nil
+}
+
+// ReleaseSpentMoney implements AuthorizationPort when no authorization module is configured.
+func (NoAuthorizations) ReleaseSpentMoney(context.Context, pgx.Tx, ReleaseSpentMoneyRequest) error {
+	return nil
+}
+
+// Holds implements AuthorizationPort when no authorization module is configured: nothing is
+// held, so every line is priced against the unreserved balance.
+func (NoAuthorizations) Holds(context.Context, pgx.Tx, uuid.UUID, uuid.UUID) ([]AuthorizationHold, error) {
+	return nil, nil
+}

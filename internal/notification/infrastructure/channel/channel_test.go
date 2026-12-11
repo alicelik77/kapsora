@@ -52,10 +52,11 @@ func message(t *testing.T) application.MessageRecord {
 // these two the wrong way round would either retry a refusal forever or drop a message
 // because a relay was restarting.
 func TestEmailTurnsAServerAnswerIntoAnOutcome(t *testing.T) {
+	const privateReply = "PRIVATE_PROVIDER_REPLY_MARKER"
 	t.Run("an accepted message", func(t *testing.T) {
 		stub := &stubSender{result: mail.Result{
 			ProviderCode:      mail.ProviderCodeSMTP,
-			ProviderMessageID: "<abc@kapsora.local>", Detail: "accepted at end of data",
+			ProviderMessageID: "<abc@kapsora.local>", Detail: privateReply,
 		}}
 		adapter, err := channel.NewEmail(stub)
 		if err != nil {
@@ -71,6 +72,9 @@ func TestEmailTurnsAServerAnswerIntoAnOutcome(t *testing.T) {
 		if result.ProviderCode != channel.ProviderSMTP || result.ProviderMessageID != "<abc@kapsora.local>" {
 			t.Fatalf("result = %+v", result)
 		}
+		if strings.Contains(result.Detail, privateReply) {
+			t.Fatalf("accepted detail exposed SMTP text: %q", result.Detail)
+		}
 		// The subject and the body the message carries are what goes on the wire, and the
 		// address comes from the caller rather than from the row: it is resolved at send
 		// time and never stored.
@@ -85,8 +89,8 @@ func TestEmailTurnsAServerAnswerIntoAnOutcome(t *testing.T) {
 		name string
 		err  error
 	}{
-		{"a refusal", fmt.Errorf("%w: RCPT TO: 550 recipient rejected", mail.ErrRejected)},
-		{"a message this package will not send", fmt.Errorf("%w: no recipient", mail.ErrInvalidMessage)},
+		{"a refusal", fmt.Errorf("%w: RCPT TO: 550 %s", mail.ErrRejected, privateReply)},
+		{"a message this package will not send", fmt.Errorf("%w: %s", mail.ErrInvalidMessage, privateReply)},
 	} {
 		t.Run(c.name+" is a result, not an error", func(t *testing.T) {
 			adapter, err := channel.NewEmail(&stubSender{err: c.err})
@@ -103,17 +107,20 @@ func TestEmailTurnsAServerAnswerIntoAnOutcome(t *testing.T) {
 			if result.Detail == "" {
 				t.Fatal("a rejection with no detail; an operator cannot see why")
 			}
+			if strings.Contains(result.Detail, privateReply) || result.ProviderCode != channel.ProviderSMTP {
+				t.Fatalf("rejection result exposed SMTP text or lost provider code: %+v", result)
+			}
 		})
 	}
 
 	t.Run("a server that could not be reached is an error", func(t *testing.T) {
-		wanted := fmt.Errorf("%w: dial: connection refused", mail.ErrUnavailable)
+		wanted := fmt.Errorf("%w: dial: %s", mail.ErrUnavailable, privateReply)
 		adapter, err := channel.NewEmail(&stubSender{err: wanted})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := adapter.Send(t.Context(), "ayse@example.com", message(t)); !errors.Is(err, wanted) {
-			t.Fatalf("an unreachable server was reported as %v, want the error through", err)
+		if _, err := adapter.Send(t.Context(), "ayse@example.com", message(t)); !errors.Is(err, mail.ErrUnavailable) || strings.Contains(err.Error(), privateReply) {
+			t.Fatalf("an unreachable server was reported as %v, want a safe retryable error", err)
 		}
 	})
 

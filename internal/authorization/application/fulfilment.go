@@ -37,7 +37,7 @@ func (s *Service) ListFulfilments(ctx context.Context, rc identity.RequestContex
 	var out FulfilmentPage
 	err = s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
 		rows, err := s.repo.ListFulfilments(ctx, tx, rc.TenantID, FulfilmentQuery{
-			Scope: scopeOf(rc), Status: f.Status, AuthorizationID: f.AuthorizationID,
+			Scope: scopeOf(rc, PermissionManage, PermissionRecord, PermissionRequestRead), Status: f.Status, AuthorizationID: f.AuthorizationID,
 			ProviderProfileID: f.ProviderProfileID,
 			PerformedFrom:     f.PerformedFrom, PerformedTo: f.PerformedTo,
 			After: after, PageSize: pageSize + 1,
@@ -69,7 +69,7 @@ func (s *Service) ListFulfilments(ctx context.Context, rc identity.RequestContex
 func (s *Service) GetFulfilment(ctx context.Context, rc identity.RequestContext, id uuid.UUID) (FulfilmentView, error) {
 	var out FulfilmentView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		view, err := s.reloadFulfilment(ctx, tx, rc.TenantID, id, scopeOf(rc))
+		view, err := s.reloadFulfilment(ctx, tx, rc.TenantID, id, scopeOf(rc, PermissionManage, PermissionRecord, PermissionRequestRead))
 		out = view
 		return err
 	})
@@ -91,7 +91,7 @@ func (s *Service) RecordFulfilment(ctx context.Context, rc identity.RequestConte
 
 	var out FulfilmentView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		scope := scopeOf(rc)
+		scope := scopeOf(rc, PermissionRecord)
 		authorization, err := s.repo.LockAuthorization(ctx, tx, rc.TenantID, in.AuthorizationID, scope)
 		if err != nil {
 			return err
@@ -218,7 +218,7 @@ func (s *Service) CompleteFulfilment(ctx context.Context, rc identity.RequestCon
 ) (FulfilmentView, error) {
 	var out FulfilmentView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		scope := scopeOf(rc)
+		scope := scopeOf(rc, PermissionRecord)
 		fulfilment, err := s.repo.LockFulfilment(ctx, tx, rc.TenantID, id, scope)
 		if err != nil {
 			return err
@@ -297,8 +297,12 @@ func (s *Service) consume(ctx context.Context, tx pgx.Tx, rc identity.RequestCon
 		if line.ReservationID == nil {
 			return benefitdomain.Quantity{}, ErrAccountNotFound
 		}
+		draw, err := entitlementConsumption(line, quantity)
+		if err != nil {
+			return benefitdomain.Quantity{}, err
+		}
 		if _, err := s.ledger.Consume(ctx, tx, ledger.MovementInput{
-			TenantID: rc.TenantID, ReservationID: *line.ReservationID, Quantity: quantity,
+			TenantID: rc.TenantID, ReservationID: *line.ReservationID, Quantity: draw,
 			Key: consumeKey(item.ID), ReasonCode: "FULFILMENT", ActorID: rc.Principal.ActorID,
 		}); err != nil {
 			return benefitdomain.Quantity{}, err
@@ -323,7 +327,7 @@ func (s *Service) CancelFulfilment(ctx context.Context, rc identity.RequestConte
 
 	var out FulfilmentView
 	err := s.withTx(ctx, rc, func(ctx context.Context, tx pgx.Tx) error {
-		scope := scopeOf(rc)
+		scope := scopeOf(rc, PermissionRecord)
 		fulfilment, err := s.repo.LockFulfilment(ctx, tx, rc.TenantID, id, scope)
 		if err != nil {
 			return err

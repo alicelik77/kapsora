@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/celikbros/kapsora/internal/identity"
 	"github.com/celikbros/kapsora/internal/platform/outbox"
 	"github.com/celikbros/kapsora/internal/report/application"
 	"github.com/celikbros/kapsora/internal/report/domain"
@@ -146,6 +147,41 @@ func TestARenderedExportCarriesTheWatermarkOnEveryRow(t *testing.T) {
 	                       AND required_permission = 'report.export'`,
 		f.tenant, *ready.DocumentID, ready.ID); n != 1 {
 		t.Errorf("the file is linked to its export %d times under the export permission, want once", n)
+	}
+}
+
+func TestFinancialExportColumnsAndUnrelatedRoleDownloadDenial(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := f.ctx()
+	defer cancel()
+	f.seedSettlementsWorthExporting(t)
+	ready := f.readyExport(t, domain.KindSettlements)
+	records := f.bytesOf(t, ready)
+	if len(records) != 5 {
+		t.Fatalf("settlement CSV has %d records, want watermark, header and three data rows", len(records))
+	}
+	wantColumns := []string{domain.WatermarkColumn, "Referans", "Sağlayıcı", "İcmal", "Para Birimi", "Vade", "Durum",
+		"Onaylanan", "Mahsup", "Ödenecek", "Ödenen", "Açık"}
+	if got := records[1]; strings.Join(got, "\x00") != strings.Join(wantColumns, "\x00") {
+		t.Fatalf("financial CSV columns = %q, want exact allowed set %q", got, wantColumns)
+	}
+	for i, row := range records[2:] {
+		if len(row) != len(wantColumns) || row[0] != ready.Watermark {
+			t.Fatalf("data row %d has unexpected columns or watermark: %q", i, row)
+		}
+	}
+
+	unrelated := f.readerRC()
+	unrelated.Principal.ActorID = f.other
+	unrelated.Permissions = map[string]struct{}{application.PermissionRead: {}}
+	unrelated.PermissionScopes = map[string][]identity.Scope{
+		application.PermissionRead: {{Type: "TENANT"}},
+	}
+	if _, _, err := f.reports.DownloadExport(ctx, unrelated, ready.ID, "", "", false); !errors.Is(err, application.ErrExportNotFound) {
+		t.Fatalf("unrelated role downloaded financial CSV: %v", err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM report.export WHERE tenant_id=$1 AND id=$2 AND download_count=0`, f.tenant, ready.ID); n != 1 {
+		t.Fatal("denied download incremented the export count")
 	}
 }
 

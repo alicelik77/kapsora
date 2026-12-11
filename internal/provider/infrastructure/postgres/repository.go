@@ -91,7 +91,7 @@ func (Repository) GetProvider(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID
 		ID: row.ID, TenantOrganizationID: row.TenantOrganizationID, OrganizationName: row.OrganizationName,
 		ProviderType: row.ProviderType, Status: row.Status, NetworkTier: row.NetworkTier,
 		ContractedFrom: datePtr(row.ContractedFrom), ContractedTo: datePtr(row.ContractedTo),
-		Notes: row.Notes, CreatedAt: row.CreatedAt, RowVersion: row.RowVersion,
+		Notes: row.Notes, RequirePractitionerDiplomaNumber: row.RequirePractitionerDiplomaNumber, CreatedAt: row.CreatedAt, RowVersion: row.RowVersion,
 	}, nil
 }
 
@@ -117,7 +117,7 @@ func (Repository) ListProviders(ctx context.Context, tx pgx.Tx, tenantID uuid.UU
 			ID: r.ID, TenantOrganizationID: r.TenantOrganizationID, OrganizationName: r.OrganizationName,
 			ProviderType: r.ProviderType, Status: r.Status, NetworkTier: r.NetworkTier,
 			ContractedFrom: datePtr(r.ContractedFrom), ContractedTo: datePtr(r.ContractedTo),
-			Notes: r.Notes, CreatedAt: r.CreatedAt, RowVersion: r.RowVersion,
+			Notes: r.Notes, RequirePractitionerDiplomaNumber: r.RequirePractitionerDiplomaNumber, CreatedAt: r.CreatedAt, RowVersion: r.RowVersion,
 		})
 	}
 	return out, nil
@@ -129,7 +129,7 @@ func (Repository) UpdateProvider(ctx context.Context, tx pgx.Tx, tenantID uuid.U
 		TenantID: tenantID, ID: id, RowVersion: expected, ScopeIds: scopeIDs(scope),
 		ProviderType: in.ProviderType, NetworkTier: in.NetworkTier,
 		ContractedFrom: dateValue(in.ContractedFrom), ContractedTo: dateValue(in.ContractedTo),
-		Notes: in.Notes,
+		Notes: in.Notes, RequirePractitionerDiplomaNumber: in.RequirePractitionerDiplomaNumber,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return application.ErrVersionMismatch
@@ -307,10 +307,23 @@ func (Repository) ReplaceCapabilities(ctx context.Context, tx pgx.Tx, tenantID, 
 }
 
 // CreatePractitioner implements application.Repository.
+func (Repository) PractitionerDiplomaRequired(ctx context.Context, tx pgx.Tx, tenantID, providerID uuid.UUID) (bool, error) {
+	var required bool
+	err := tx.QueryRow(ctx, `SELECT require_practitioner_diploma_number FROM provider.provider_profile WHERE tenant_id = $1 AND id = $2`, tenantID, providerID).Scan(&required)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, application.ErrProviderNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("provider: practitioner requirements: %w", err)
+	}
+	return required, nil
+}
+
+// CreatePractitioner implements application.Repository.
 func (Repository) CreatePractitioner(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in application.NewPractitionerRow) (uuid.UUID, error) {
 	id, err := sqlcgen.New(tx).CreatePractitioner(ctx, sqlcgen.CreatePractitionerParams{
 		TenantID: tenantID, ProviderProfileID: in.ProviderID, PersonID: nullUUID(in.PersonID),
-		FullName: in.FullName, Title: in.Title, BranchCode: in.BranchCode,
+		FullName: in.FullName, Title: in.Title, BranchCode: in.BranchCode, DiplomaNumber: in.DiplomaNumber,
 		RegistrationAuthority: in.RegistrationAuthority, RegistrationNumberCipher: in.Cipher,
 		RegistrationNumberHash: in.Hash, RegistrationNumberMasked: in.Masked,
 		ValidFrom: dateValue(in.ValidFrom), ValidTo: dateValue(in.ValidTo),
@@ -344,7 +357,7 @@ func (Repository) GetPractitioner(ctx context.Context, tx pgx.Tx, tenantID uuid.
 		return application.PractitionerRecord{}, fmt.Errorf("provider: get practitioner: %w", err)
 	}
 	return practitionerRecord(row.ID, row.ProviderProfileID, row.PersonID, row.FullName, row.Title,
-		row.BranchCode, row.RegistrationAuthority, row.RegistrationNumberMasked, row.ValidFrom,
+		row.BranchCode, row.DiplomaNumber, row.RegistrationAuthority, row.RegistrationNumberMasked, row.ValidFrom,
 		row.ValidTo, row.Status, row.CreatedAt, row.RowVersion), nil
 }
 
@@ -367,7 +380,7 @@ func (Repository) ListPractitioners(ctx context.Context, tx pgx.Tx, tenantID uui
 	out := make([]application.PractitionerRecord, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, practitionerRecord(r.ID, r.ProviderProfileID, r.PersonID, r.FullName, r.Title,
-			r.BranchCode, r.RegistrationAuthority, r.RegistrationNumberMasked, r.ValidFrom,
+			r.BranchCode, r.DiplomaNumber, r.RegistrationAuthority, r.RegistrationNumberMasked, r.ValidFrom,
 			r.ValidTo, r.Status, r.CreatedAt, r.RowVersion))
 	}
 	return out, nil
@@ -378,7 +391,7 @@ func (Repository) UpdatePractitioner(ctx context.Context, tx pgx.Tx, tenantID uu
 	_, err := sqlcgen.New(tx).UpdatePractitioner(ctx, sqlcgen.UpdatePractitionerParams{
 		TenantID: tenantID, ID: id, RowVersion: expected, ScopeIds: scopeIDs(scope),
 		PersonID: nullUUID(in.PersonID), FullName: in.FullName, Title: in.Title,
-		BranchCode: in.BranchCode, ValidFrom: dateValue(in.ValidFrom), ValidTo: dateValue(in.ValidTo),
+		BranchCode: in.BranchCode, DiplomaNumber: in.DiplomaNumber, ValidFrom: dateValue(in.ValidFrom), ValidTo: dateValue(in.ValidTo),
 		Status: in.Status,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -580,12 +593,12 @@ func locationRecord(id, providerID uuid.UUID, code, name string, addressLine, di
 }
 
 func practitionerRecord(id, providerID uuid.UUID, personID uuid.NullUUID, fullName string,
-	title, branchCode *string, authority, masked string, validFrom, validTo pgtype.Date,
+	title, branchCode, diplomaNumber *string, authority, masked string, validFrom, validTo pgtype.Date,
 	status string, createdAt time.Time, rowVersion int64,
 ) application.PractitionerRecord {
 	return application.PractitionerRecord{
 		ID: id, ProviderID: providerID, PersonID: uuidPtr(personID), FullName: fullName,
-		Title: title, BranchCode: branchCode, RegistrationAuthority: authority,
+		Title: title, BranchCode: branchCode, DiplomaNumber: diplomaNumber, RegistrationAuthority: authority,
 		MaskedRegistration: masked, ValidFrom: datePtr(validFrom), ValidTo: datePtr(validTo),
 		Status: status, CreatedAt: createdAt, RowVersion: rowVersion,
 	}

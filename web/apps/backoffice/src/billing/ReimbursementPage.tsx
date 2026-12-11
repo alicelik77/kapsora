@@ -1,4 +1,4 @@
-import { useSelfPersonId } from '@kapsora/auth';
+import { usePermission, useSelfPersonId } from '@kapsora/auth';
 import { formatDate, formatDateTime, formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
@@ -42,10 +42,16 @@ export function ReimbursementPage() {
   const decide = useDecideReimbursement(reimbursementId);
   const pay = useRecordReimbursementPayment(reimbursementId);
   const self = useSelfPersonId();
+  const canReadMembers = usePermission('member.read');
+  const canReadDocuments = usePermission('document.read');
   const record = reimbursement.data?.data ?? null;
   const etag = reimbursement.data?.etag ?? '';
   const person = usePersonName(record?.personId);
-  const provider = useOrganizationName(record?.providerOrganizationId);
+  // The record carries the provider's and the service's names; only a record without them
+  // (a command's answer that read the header alone) falls back to the directory and catalogue.
+  const lookedUpProvider = useOrganizationName(
+    record?.providerName ? null : record?.providerOrganizationId,
+  );
   const definitions = useDefinitionOptions();
   const [choice, setChoice] = useState<Choice>('APPROVE');
   const [approvedAmount, setApprovedAmount] = useState('');
@@ -64,12 +70,15 @@ export function ReimbursementPage() {
     record.status === 'APPROVED' ||
     record.status === 'PARTIALLY_APPROVED' ||
     record.status === 'PAYMENT_ORDERED';
+  const provider = record.providerName ?? lookedUpProvider;
   // A reviewer without the catalogue grant is told nothing rather than kept waiting.
-  const service = definitions.isError
-    ? null
-    : definitions.data
-      ? (definitions.data.find((d) => d.value === record.serviceDefinitionId)?.label ?? null)
-      : undefined;
+  const service = record.serviceName
+    ? record.serviceName
+    : definitions.isError
+      ? null
+      : definitions.data
+        ? (definitions.data.find((d) => d.value === record.serviceDefinitionId)?.label ?? null)
+        : undefined;
 
   function onDecide(e: FormEvent) {
     e.preventDefault();
@@ -115,7 +124,11 @@ export function ReimbursementPage() {
       <PageHeader
         title={record.reference}
         actions={
-          <Badge tone={reimbursementTone(record.status)} data-testid="reimbursement-status">
+          <Badge
+            tone={reimbursementTone(record.status)}
+            data-testid="reimbursement-status"
+            data-tour="reimbursement-result-status"
+          >
             {t(`billing.reimbursementStatus.${record.status}`)}
           </Badge>
         }
@@ -134,18 +147,23 @@ export function ReimbursementPage() {
 
       <Card>
         <dl
+          data-tour="reimbursement-review-facts"
           className="max-w-lg grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm"
           data-testid="reimbursement-facts"
         >
           <dt className="text-fg-muted">{t('billing.office.person')}</dt>
           <dd>
-            <Link
-              to="/people/$personId"
-              params={{ personId: record.personId }}
-              className="text-primary underline-offset-4 hover:underline"
-            >
-              {person === undefined ? '…' : (person ?? '—')}
-            </Link>
+            {canReadMembers ? (
+              <Link
+                to="/people/$personId"
+                params={{ personId: record.personId }}
+                className="text-primary underline-offset-4 hover:underline"
+              >
+                {person === undefined ? '…' : (person ?? record.personId)}
+              </Link>
+            ) : (
+              <span className="font-mono text-xs">{record.personId}</span>
+            )}
           </dd>
           <dt className="text-fg-muted">{t('billing.member.service')}</dt>
           <dd>{service === undefined ? '…' : (service ?? '—')}</dd>
@@ -198,16 +216,18 @@ export function ReimbursementPage() {
         </dl>
       </Card>
 
-      <Card>
-        <h2 className="text-base font-semibold">{t('billing.office.receipt')}</h2>
-        <div className="mt-3">
-          <DocumentsPanel
-            aggregateType="SERVICE_REQUEST"
-            aggregateId={record.serviceRequestId}
-            readOnly
-          />
-        </div>
-      </Card>
+      {canReadDocuments ? (
+        <Card>
+          <h2 className="text-base font-semibold">{t('billing.office.receipt')}</h2>
+          <div className="mt-3">
+            <DocumentsPanel
+              aggregateType="SERVICE_REQUEST"
+              aggregateId={record.serviceRequestId}
+              readOnly
+            />
+          </div>
+        </Card>
+      ) : null}
 
       <Card>
         <h2 className="text-base font-semibold">{t('billing.office.sequence')}</h2>
@@ -253,6 +273,7 @@ export function ReimbursementPage() {
               requiredLabel={t('common.requiredMark')}
             >
               <Select
+                data-tour="reimbursement-decision-choice"
                 name="choice"
                 value={choice}
                 onChange={(e) => setChoice(e.target.value as Choice)}
@@ -310,7 +331,12 @@ export function ReimbursementPage() {
                 problem={decide.isError ? problemOf(decide.error) : null}
                 className="mb-3"
               />
-              <Button type="submit" loading={decide.isPending} data-testid="decide-reimbursement">
+              <Button
+                type="submit"
+                loading={decide.isPending}
+                data-testid="decide-reimbursement"
+                data-tour="reimbursement-decide"
+              >
                 {t('billing.office.decideReimbursement')}
               </Button>
             </div>
@@ -335,6 +361,7 @@ export function ReimbursementPage() {
               requiredLabel={t('common.requiredMark')}
             >
               <Input
+                data-tour="reimbursement-payment-reference"
                 name="paymentReference"
                 value={paymentReference}
                 onChange={(e) => setPaymentReference(e.target.value)}
@@ -347,6 +374,7 @@ export function ReimbursementPage() {
               loading={pay.isPending}
               disabled={paymentReference.trim() === ''}
               data-testid="pay-reimbursement"
+              data-tour="reimbursement-pay"
             >
               {t('billing.office.recordReimbursementPayment')}
             </Button>

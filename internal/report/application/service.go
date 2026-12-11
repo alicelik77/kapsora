@@ -27,6 +27,9 @@ type Service struct {
 	cursors   *httpx.CursorCodec
 	logger    *slog.Logger
 	now       func() time.Time
+	// refreshExportContext re-resolves current grants after a download row-lock wait.
+	// The API supplies it; isolated application tests may use their constructed rc.
+	refreshExportContext func(context.Context, identity.RequestContext) (identity.RequestContext, error)
 }
 
 // Deps are the collaborators of the service.
@@ -45,7 +48,8 @@ type Deps struct {
 	Cursors *httpx.CursorCodec
 	Logger  *slog.Logger
 	// Now defaults to time.Now; tests pin it so a clock is deterministic.
-	Now func() time.Time
+	Now                  func() time.Time
+	RefreshExportContext func(context.Context, identity.RequestContext) (identity.RequestContext, error)
 }
 
 // New validates the dependencies.
@@ -71,6 +75,7 @@ func New(d Deps) (*Service, error) {
 	return &Service{
 		pool: d.Pool, repo: d.Repo, documents: d.Documents, workItems: d.WorkItems,
 		audit: d.Audit, cursors: d.Cursors, logger: d.Logger, now: d.Now,
+		refreshExportContext: d.RefreshExportContext,
 	}, nil
 }
 

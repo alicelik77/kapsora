@@ -34,6 +34,8 @@
 import { HttpResponse, http, type HttpHandler } from 'msw';
 
 import { claimTotals } from './claim-handlers';
+import { documentAuthority, documentOwnerAllowed } from './document-authority';
+import { retainInvoiceDocument } from './invoice-document-disclosure';
 import {
   fromMicros,
   toMicros,
@@ -85,8 +87,8 @@ const INVOICE_STATUSES = new Set<string>([
 /** The two claim statuses an allocation may name: the two the payer has answered. */
 const INVOICEABLE_CLAIM_STATUSES = new Set<string>(['APPROVED', 'PARTIALLY_APPROVED']);
 
-/** The statuses a correction may replace. A SUBMITTED invoice is in front of a reviewer. */
-const SUPERSEDABLE = new Set<string>(['RETURNED', 'REJECTED']);
+/** Only a returned invoice may be replaced by a correction. */
+const SUPERSEDABLE = new Set<string>(['RETURNED']);
 
 const DOMAIN_CODES = new Set<string>([
   'GENERIC',
@@ -246,6 +248,9 @@ export function invoiceHandlers(api: MockApi): HttpHandler[] {
         ? { providerName: providerNameOf(row.tenantId, row.providerOrganizationId)! }
         : {}),
       ...(row.payerOrganizationId ? { payerOrganizationId: row.payerOrganizationId } : {}),
+      ...(row.payerOrganizationId && providerNameOf(row.tenantId, row.payerOrganizationId)
+        ? { payerName: providerNameOf(row.tenantId, row.payerOrganizationId)! }
+        : {}),
       source: row.source,
       ...(row.edocumentId ? { edocumentId: row.edocumentId } : {}),
       invoiceNumber: row.invoiceNumber,
@@ -280,6 +285,9 @@ export function invoiceHandlers(api: MockApi): HttpHandler[] {
       ? { providerName: providerNameOf(row.tenantId, row.providerOrganizationId)! }
       : {}),
     ...(row.payerOrganizationId ? { payerOrganizationId: row.payerOrganizationId } : {}),
+    ...(row.payerOrganizationId && providerNameOf(row.tenantId, row.payerOrganizationId)
+      ? { payerName: providerNameOf(row.tenantId, row.payerOrganizationId)! }
+      : {}),
     source: row.source,
     invoiceNumber: row.invoiceNumber,
     invoiceDate: row.invoiceDate,
@@ -409,6 +417,67 @@ export function invoiceHandlers(api: MockApi): HttpHandler[] {
         d.purgedAt === null,
     );
 
+  /** Invoice management and authority over the logical source are independent grants. */
+  const documentSourceAllowed = (
+    session: MockSession,
+    tenantId: string,
+    documentId: string,
+  ): boolean => {
+    const document = world().documents.find(
+      (row) => row.tenantId === tenantId && row.id === documentId,
+    );
+    return (
+      document !== undefined &&
+      documentOwnerAllowed(
+        documentAuthority(api, session, tenantId, 'document.link', true),
+        document.ownerOrganizationId,
+        document.ownerPersonId,
+      )
+    );
+  };
+
+  const documentUnusable = (): Response =>
+    problem(api, 422, 'INVOICE_DOCUMENT_UNUSABLE', 'Fatura görüntüsü kullanılabilir değil', {
+      detail: "Belge bu tenant'a ait, taranmış, temiz ve belge bağlama yetkiniz kapsamında olmalı.",
+    });
+
+  /** Check the original stored projection and source, never the invoice's current document ID. */
+  const replayAllowed = (
+    session: MockSession,
+    tenantId: string,
+    saved: unknown,
+    expectedId?: string,
+  ): Response | null => {
+    if (!saved || typeof saved !== 'object') return documentUnusable();
+    const row = saved as Partial<Schemas['Invoice']>;
+    if (
+      typeof row.id !== 'string' ||
+      (expectedId !== undefined && row.id !== expectedId) ||
+      typeof row.providerOrganizationId !== 'string' ||
+      (row.documentId !== undefined &&
+        (typeof row.documentId !== 'string' || row.documentId.length === 0)) ||
+      (row.projection !== 'FINANCIAL' && row.projection !== 'CLINICAL') ||
+      !Number.isInteger(row.rowVersion) ||
+      (row.rowVersion ?? 0) < 1 ||
+      invoiceOf(tenantId, row.id)?.providerOrganizationId !== row.providerOrganizationId
+    ) {
+      return documentUnusable();
+    }
+    const scope = organizationScope(api, session, tenantId);
+    if (scope !== null && !withinScope(scope, row.providerOrganizationId)) {
+      return problem(api, 404, 'INVOICE_NOT_FOUND', 'Fatura bulunamadı');
+    }
+    if (
+      row.projection === 'CLINICAL' &&
+      !hasPermission(api, session, tenantId, PERMISSION_CLINICAL_READ)
+    ) {
+      return problem(api, 403, 'PERMISSION_DENIED', 'Bu işlem için yetkiniz yok');
+    }
+    return row.documentId && !documentSourceAllowed(session, tenantId, row.documentId)
+      ? documentUnusable()
+      : null;
+  };
+
   /** Everything a write command establishes before it acts: the row, the scope and the ETag. */
   function guardWrite(
     request: Request,
@@ -448,6 +517,72 @@ export function invoiceHandlers(api: MockApi): HttpHandler[] {
   };
 
   return [
+    http.get(`${ANY}/api/v1/invoices/payer-options`, async ({ request }) => {
+      await wait(api);
+      const g = guardTenant(api, request, PERMISSION_MANAGE, false);
+      if ('error' in g) return g.error;
+      const url = new URL(request.url);
+      const providerId = url.searchParams.get('providerOrganizationId');
+      const scope = organizationScope(api, g.session, g.tenantId);
+      if (!providerId || (scope !== null && !withinScope(scope, providerId))) {
+        return problem(api, 403, 'INVOICE_PROVIDER_SCOPE', 'Provider scope denied');
+      }
+      if (!isProvider(g.tenantId, providerId)) {
+        return problem(api, 422, 'INVOICE_PROVIDER_UNKNOWN', 'Provider unknown');
+      }
+      const limit = parseLimit(url);
+      const offset = decodeCursor(url.searchParams.get('cursor'));
+      if (limit === 'invalid' || offset === null) {
+        return problem(api, 400, 'CURSOR_INVALID', 'Invalid cursor');
+      }
+      const ids = new Set<string>();
+      for (const invoice of world().invoices) {
+        if (
+          invoice.tenantId === g.tenantId &&
+          invoice.providerOrganizationId === providerId &&
+          invoice.payerOrganizationId
+        )
+          ids.add(invoice.payerOrganizationId);
+      }
+      const profiles = new Set(
+        world()
+          .providers.filter(
+            (row) => row.tenantId === g.tenantId && row.tenantOrganizationId === providerId,
+          )
+          .map((row) => row.id),
+      );
+      for (const contract of world().contracts) {
+        if (contract.tenantId === g.tenantId && profiles.has(contract.providerProfileId))
+          ids.add(contract.payerOrganizationId);
+      }
+      const programs = new Set(
+        world()
+          .claims.filter(
+            (row) => row.tenantId === g.tenantId && row.providerOrganizationId === providerId,
+          )
+          .map((row) => row.programId),
+      );
+      for (const program of world().programs) {
+        if (program.tenantId === g.tenantId && programs.has(program.id))
+          ids.add(program.payerOrganizationId);
+      }
+      const options = [...ids]
+        .flatMap((id) => {
+          const relationship = world().relationships.find(
+            (row) => row.id === id && row.tenantId === g.tenantId,
+          );
+          const displayName = relationship && providerNameOf(g.tenantId, id);
+          return displayName ? [{ id, displayName }] : [];
+        })
+        .sort((a, b) => a.displayName.localeCompare(b.displayName) || a.id.localeCompare(b.id));
+      return HttpResponse.json(
+        {
+          items: options.slice(offset, offset + limit),
+          nextCursor: offset + limit < options.length ? encodeCursor(offset + limit) : null,
+        },
+        { headers: NO_STORE },
+      );
+    }),
     http.get(`${ANY}/api/v1/invoices`, async ({ request }) => {
       await wait(api);
       const g = guardTenant(api, request, PERMISSION_READ, false);
@@ -500,9 +635,12 @@ export function invoiceHandlers(api: MockApi): HttpHandler[] {
       if ('error' in g) return g.error;
       const missing = requireIdempotencyKey(api, request);
       if (missing) return missing;
-      const key = `${g.tenantId}:${request.headers.get('Idempotency-Key')!}`;
+      const key = `${g.tenantId}:create:${request.headers.get('Idempotency-Key')!}`;
       const replay = api.replay(key);
       if (replay) {
+        if (replay.status !== 201) return documentUnusable();
+        const denial = replayAllowed(g.session, g.tenantId, replay.body);
+        if (denial) return denial;
         return HttpResponse.json(replay.body as Schemas['Invoice'], {
           status: replay.status,
           headers: replay.etag ? { ETag: replay.etag, ...NO_STORE } : NO_STORE,
@@ -552,6 +690,20 @@ export function invoiceHandlers(api: MockApi): HttpHandler[] {
           "Bu kurum tenant'ın sağlayıcısı değil",
         );
       }
+      if (
+        draft.payerOrganizationId &&
+        !world().relationships.some(
+          (row) => row.id === draft.payerOrganizationId && row.tenantId === g.tenantId,
+        )
+      ) {
+        return validationFailed(api, [
+          {
+            field: 'payerOrganizationId',
+            code: 'REFERENCE',
+            message: 'Unknown payer organization',
+          },
+        ]);
+      }
       if (!providerHasTaxIdentity(g.tenantId, draft.providerOrganizationId)) {
         return problem(
           api,
@@ -563,15 +715,12 @@ export function invoiceHandlers(api: MockApi): HttpHandler[] {
           },
         );
       }
-      if (draft.documentId && !documentIsClean(g.tenantId, draft.documentId)) {
-        return problem(
-          api,
-          422,
-          'INVOICE_DOCUMENT_UNUSABLE',
-          'Fatura görüntüsü kullanılabilir değil',
-          { detail: "Belge bu tenant'a ait, taranmış ve temiz çıkmış olmalı." },
-        );
-      }
+      if (
+        draft.documentId &&
+        (!documentIsClean(g.tenantId, draft.documentId) ||
+          !documentSourceAllowed(g.session, g.tenantId, draft.documentId))
+      )
+        return documentUnusable();
       if (numberTaken(draft)) return numberTakenProblem();
 
       let superseded: StoredInvoice | undefined;
@@ -594,8 +743,7 @@ export function invoiceHandlers(api: MockApi): HttpHandler[] {
             'INVOICE_NOT_SUPERSEDABLE',
             'Bu fatura düzeltilebilir durumda değil',
             {
-              detail:
-                'Yalnızca iade edilmiş ya da reddedilmiş bir fatura yeni faturayla düzeltilir.',
+              detail: 'Yalnızca iade edilmiş bir fatura yeni faturayla düzeltilir.',
             },
           );
         }
@@ -622,6 +770,7 @@ export function invoiceHandlers(api: MockApi): HttpHandler[] {
 
       world().invoices.push(draft);
       if (draft.documentId) {
+        retainInvoiceDocument(world(), g.tenantId, draft.documentId, draft.id);
         world().documentLinks.push({
           tenantId: g.tenantId,
           id: world().nextId(),
@@ -689,7 +838,19 @@ export function invoiceHandlers(api: MockApi): HttpHandler[] {
       if (wrongType) return wrongType;
       const missing = requireIdempotencyKey(api, request);
       if (missing) return missing;
-      const guard = guardWrite(request, g.tenantId, g.session, pathParam(params, 'invoiceId'));
+      const invoiceId = pathParam(params, 'invoiceId');
+      const key = `${g.tenantId}:update:${request.headers.get('Idempotency-Key')!}`;
+      const replay = api.replay(key);
+      if (replay) {
+        if (replay.status !== 200) return documentUnusable();
+        const denial = replayAllowed(g.session, g.tenantId, replay.body, invoiceId);
+        if (denial) return denial;
+        return HttpResponse.json(replay.body as Schemas['Invoice'], {
+          status: replay.status,
+          headers: replay.etag ? { ETag: replay.etag, ...NO_STORE } : NO_STORE,
+        });
+      }
+      const guard = guardWrite(request, g.tenantId, g.session, invoiceId);
       if ('error' in guard) return guard.error;
       const { row } = guard;
       if (row.status !== 'DRAFT') return frozen();
@@ -731,19 +892,61 @@ export function invoiceHandlers(api: MockApi): HttpHandler[] {
       };
       const errors = validateHeader(merged);
       if (errors.length > 0) return validationFailed(api, errors);
-      if (merged.documentId && !documentIsClean(g.tenantId, merged.documentId)) {
-        return problem(
-          api,
-          422,
-          'INVOICE_DOCUMENT_UNUSABLE',
-          'Fatura görüntüsü kullanılabilir değil',
-        );
+      if (
+        merged.payerOrganizationId &&
+        !world().relationships.some(
+          (relationship) =>
+            relationship.id === merged.payerOrganizationId && relationship.tenantId === g.tenantId,
+        )
+      ) {
+        return validationFailed(api, [
+          {
+            field: 'payerOrganizationId',
+            code: 'REFERENCE',
+            message: 'Unknown payer organization',
+          },
+        ]);
       }
+      if (
+        merged.documentId &&
+        (!documentIsClean(g.tenantId, merged.documentId) ||
+          !documentSourceAllowed(g.session, g.tenantId, merged.documentId))
+      )
+        return documentUnusable();
       if (numberTaken(merged)) return numberTakenProblem();
 
+      const previousDocumentId = row.documentId;
       Object.assign(row, merged);
       row.rowVersion += 1;
-      return HttpResponse.json(invoiceView(row, projectionOf(g.session, g.tenantId)), {
+      if (previousDocumentId)
+        retainInvoiceDocument(world(), g.tenantId, previousDocumentId, row.id);
+      if (row.documentId) retainInvoiceDocument(world(), g.tenantId, row.documentId, row.id);
+      if (
+        row.documentId &&
+        !world().documentLinks.some(
+          (link) =>
+            link.tenantId === g.tenantId &&
+            link.aggregateType === 'INVOICE' &&
+            link.aggregateId === row.id &&
+            link.documentId === row.documentId,
+        )
+      ) {
+        world().documentLinks.push({
+          tenantId: g.tenantId,
+          id: world().nextId(),
+          documentId: row.documentId,
+          aggregateType: 'INVOICE',
+          aggregateId: row.id,
+          documentTypeCode: 'INVOICE',
+          purpose: null,
+          requiredPermission: PERMISSION_READ,
+          createdBy: g.session.account.actorId,
+          createdAt: new Date().toISOString(),
+        });
+      }
+      const out = invoiceView(row, projectionOf(g.session, g.tenantId));
+      api.rememberIdempotent(key, 200, out, etagOf(row.rowVersion));
+      return HttpResponse.json(out, {
         headers: { ETag: etagOf(row.rowVersion), ...NO_STORE },
       });
     }),
@@ -960,6 +1163,21 @@ export function invoiceHandlers(api: MockApi): HttpHandler[] {
         }
       }
 
+      // Match the server's guarded supersession update after the claim gates. A stale
+      // correction must leave the draft, its claims, and its parent untouched.
+      const old = row.supersedesInvoiceId
+        ? invoiceOf(g.tenantId, row.supersedesInvoiceId)
+        : undefined;
+      if (row.supersedesInvoiceId && old?.status !== 'RETURNED') {
+        return problem(
+          api,
+          409,
+          'INVOICE_NOT_SUPERSEDABLE',
+          'Bu fatura düzeltilebilir durumda değil',
+          { detail: 'Yalnızca iade edilmiş bir fatura yeni faturayla düzeltilir.' },
+        );
+      }
+
       row.status = 'SUBMITTED';
       row.submittedAt = new Date().toISOString();
       row.rowVersion += 1;
@@ -971,14 +1189,11 @@ export function invoiceHandlers(api: MockApi): HttpHandler[] {
         claim.rowVersion += 1;
       }
       // The correction takes effect now and not when it was drafted.
-      if (row.supersedesInvoiceId) {
-        const old = invoiceOf(g.tenantId, row.supersedesInvoiceId);
-        if (old) {
-          old.status = 'CANCELLED';
-          old.supersededByInvoiceId = row.id;
-          old.rowVersion += 1;
-          releaseLinks(old);
-        }
+      if (old) {
+        old.status = 'CANCELLED';
+        old.supersededByInvoiceId = row.id;
+        old.rowVersion += 1;
+        releaseLinks(old);
       }
 
       const out = invoiceView(row, projectionOf(g.session, g.tenantId));

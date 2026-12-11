@@ -6,10 +6,42 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+// EncodeBound signs a caller-owned, versioned pagination payload with the
+// existing cursor secret. The payload must contain its full scope and epoch.
+func (c *CursorCodec) EncodeBound(payload []byte) string {
+	mac := hmac.New(sha256.New, c.key)
+	mac.Write([]byte("kapsora-bound-cursor-v1|"))
+	mac.Write(payload)
+	return base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func (c *CursorCodec) DecodeBound(raw string) ([]byte, error) {
+	parts := strings.Split(raw, ".")
+	if len(parts) != 2 {
+		return nil, ErrInvalidCursor
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil || len(payload) > 4096 {
+		return nil, ErrInvalidCursor
+	}
+	signature, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, ErrInvalidCursor
+	}
+	mac := hmac.New(sha256.New, c.key)
+	mac.Write([]byte("kapsora-bound-cursor-v1|"))
+	mac.Write(payload)
+	if !hmac.Equal(signature, mac.Sum(nil)) {
+		return nil, ErrInvalidCursor
+	}
+	return payload, nil
+}
 
 // Keyset cursors (v1.2 section 17.3). A cursor names the last row of a page by
 // (created_at, id); it is opaque to clients and signed so a tampered or hand-built cursor

@@ -11,6 +11,7 @@ import (
 
 	"github.com/celikbros/kapsora/internal/claim/application"
 	"github.com/celikbros/kapsora/internal/claim/domain"
+	"github.com/celikbros/kapsora/internal/identity"
 )
 
 // The actions the fixture publishes as ADJUDICATION rules. They are written here in the JSON
@@ -19,6 +20,37 @@ const (
 	actionFinancialReview = `[{"type":"REQUIRE_FINANCIAL_REVIEW","payload":{"queueCode":"FINANCIAL_REVIEW"}}]`
 	actionMedicalReview   = `[{"type":"REQUIRE_MEDICAL_REVIEW","payload":{"queueCode":"MEDICAL_REVIEW"}}]`
 )
+
+func TestMedicalReviewerCannotDecideOwnPersonClaimAndStateIsUnchanged(t *testing.T) {
+	f := newFixture(t)
+	f.publishAdjudicationRule(t, "OWN_PERSON_MEDICAL", `serviceCode == "CONSULT"`, actionMedicalReview)
+	submitted := submitClaim(t, f, f.newClaim(t, []application.NewLineInput{f.consultLine(1)}, nil))
+	if submitted.Claim.Status != domain.StatusPendingMedical {
+		t.Fatalf("status = %s, want PENDING_MEDICAL", submitted.Claim.Status)
+	}
+	self := f.medicalRC()
+	self.SelfPersonID = uuid.NullUUID{UUID: f.person, Valid: true}
+	_, err := f.claims.DecideLines(context.Background(), self, submitted.Claim.ID,
+		application.DecideInput{ExpectedVersion: submitted.Claim.RowVersion, Decisions: []application.DecisionInput{{
+			LineNo: 1, Decision: domain.DecisionApproved, ApprovedQuantity: "1",
+			ApprovedAmount: consultPrice, PayerAmount: consultPayer,
+			MemberAmount: consultMember, ReasonCode: "MEDICALLY_NECESSARY",
+		}}}, application.AccessRequest{})
+	if !errors.Is(err, identity.ErrOwnFile) {
+		t.Fatalf("own-person decision = %v, want ErrOwnFile", err)
+	}
+	after, err := f.claims.GetClaim(context.Background(), f.medicalRC(), submitted.Claim.ID, application.AccessRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Claim.Status != submitted.Claim.Status || after.Claim.RowVersion != submitted.Claim.RowVersion {
+		t.Fatalf("own-person denial changed claim: before %s/v%d after %s/v%d", submitted.Claim.Status, submitted.Claim.RowVersion, after.Claim.Status, after.Claim.RowVersion)
+	}
+	if line := lineByNo(t, after, 1); line.Decision != nil {
+		t.Fatalf("own-person denial persisted a decision: %+v", line.Decision)
+	}
+	f.ledgerConserved(t)
+}
 
 // submitClaim submits and returns the routed view.
 func submitClaim(t *testing.T, f *fixture, view application.ClaimView) application.ClaimView {
@@ -46,7 +78,9 @@ func TestOutpatientClaimGoesFromDraftToInvoiceReady(t *testing.T) {
 	f := newFixture(t)
 	f.publishAdjudicationRule(t, "PHYSIO_FINANCIAL",
 		`serviceCode == "PHYSIO_SESSION"`, actionFinancialReview)
-	authorization := f.authorizeSessions(t, "4")
+	// One authorization for both lines: a line for a service the hold does not cover is a
+	// review question of its own (AUTHORIZATION_SERVICE_NOT_COVERED), not an auto-approval.
+	authorization := f.authorizeConsultAndSessions(t, "4")
 
 	draft := f.newClaim(t, []application.NewLineInput{
 		f.consultLine(1),
@@ -78,9 +112,10 @@ func TestOutpatientClaimGoesFromDraftToInvoiceReady(t *testing.T) {
 		t.Errorf("line 2 was decided at %s before anybody reviewed it", review.Decision.Stage)
 	}
 
-	// The hold moved by the claimed quantity and by nothing else.
-	if got := f.consumedTotal(t, authorization); got != "2" {
-		t.Errorf("authorization consumed total = %s, want 2", got)
+	// The hold moved by the claimed quantities and by nothing else: one consultation and two
+	// sessions.
+	if got := f.consumedTotal(t, authorization); got != "3" {
+		t.Errorf("authorization consumed total = %s, want 3", got)
 	}
 
 	// The financial reviewer decides the line the rule sent them.
@@ -149,8 +184,8 @@ func TestOutpatientClaimGoesFromDraftToInvoiceReady(t *testing.T) {
 
 	// The hold has not moved again: an approval consumes nothing, it only settles what the
 	// submit already drew down.
-	if got := f.consumedTotal(t, authorization); got != "2" {
-		t.Errorf("authorization consumed total after approval = %s, want 2", got)
+	if got := f.consumedTotal(t, authorization); got != "3" {
+		t.Errorf("authorization consumed total after approval = %s, want 3", got)
 	}
 	f.ledgerConserved(t)
 }
@@ -494,8 +529,8 @@ func TestMedicalReviewPrecedesFinancialAndTheFinancialReviewerSeesNoClinicalDeta
 			}},
 			ExpectedVersion: submitted.Claim.RowVersion,
 		}, application.AccessRequest{})
-	if !errors.Is(err, application.ErrStageMismatch) {
-		t.Fatalf("financial decision on a claim in medical review = %v, want ErrStageMismatch", err)
+	if !errors.Is(err, application.ErrClaimNotFound) {
+		t.Fatalf("financial decision on a claim in medical review = %v, want non-disclosing ErrClaimNotFound", err)
 	}
 
 	// The medical reviewer decides both lines, in their own clinical words.

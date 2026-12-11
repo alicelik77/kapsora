@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/platform/httpx"
 )
 
@@ -116,6 +117,7 @@ type BatchRecord struct {
 	Reference              string
 	ProviderOrganizationID uuid.UUID
 	ProviderName           string
+	PayerName              *string
 	PayerOrganizationID    *uuid.UUID
 	DomainCode             string
 	CurrencyCode           string
@@ -162,6 +164,21 @@ type BatchInvoiceRecord struct {
 // Decided reports whether the payer has answered this invoice.
 func (r BatchInvoiceRecord) Decided() bool { return r.Decision != "" }
 
+// CutAmount is what the payer took off this invoice: the submitted amount minus the approved
+// one, an exact decimal. It answers false on an invoice nobody has answered yet, or whose
+// stored figures cannot be read as exact decimals.
+func (r BatchInvoiceRecord) CutAmount() (string, bool) {
+	if !r.Decided() {
+		return "", false
+	}
+	submitted, errS := benefitdomain.ParseQuantity(r.SubmittedAmount)
+	approved, errA := benefitdomain.ParseQuantity(r.ApprovedAmount)
+	if errS != nil || errA != nil {
+		return "", false
+	}
+	return submitted.Sub(approved).String(), true
+}
+
 // BatchView is one batch with its invoices.
 type BatchView struct {
 	Batch    BatchRecord
@@ -204,6 +221,8 @@ type NewBatchRow struct {
 	PeriodFrom             time.Time
 	PeriodTo               time.Time
 	ActorID                *uuid.UUID
+	// CreatedAt is the service clock's moment of the create; nil leaves it to the database.
+	CreatedAt *time.Time
 }
 
 // NewBatchInvoiceRow is one membership row as it is written.
@@ -256,6 +275,9 @@ type BatchQuery struct {
 	CurrencyCode           *string
 	DateFrom               *time.Time
 	DateTo                 *time.Time
+	CreatedDateFrom        *time.Time
+	CreatedDateTo          *time.Time
+	CreatorID              *uuid.UUID
 	After                  *httpx.Cursor
 	PageSize               int
 }
@@ -263,6 +285,8 @@ type BatchQuery struct {
 // BatchCandidate is one invoice a `putBatchInvoices` may name, as the repository reads it.
 type BatchCandidate struct {
 	InvoiceID              uuid.UUID
+	RowVersion             int64
+	CreatedAt              time.Time
 	ProviderOrganizationID uuid.UUID
 	PayerOrganizationID    *uuid.UUID
 	Status                 string
@@ -296,6 +320,7 @@ type BatchAdjustmentLink struct {
 // more methods on Repository so that a test double for the invoice does not have to grow
 // fourteen methods it never calls.
 type BatchRepository interface {
+	PayerBelongsToTenant(ctx context.Context, tx pgx.Tx, tenantID, payerID uuid.UUID) (bool, error)
 	CreateBatch(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, in NewBatchRow) (BatchRecord, error)
 	GetBatch(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (BatchRecord, error)
 	LockBatch(ctx context.Context, tx pgx.Tx, tenantID, id uuid.UUID, scope Scope) (BatchRecord, error)

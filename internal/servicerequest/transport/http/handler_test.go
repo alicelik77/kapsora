@@ -107,6 +107,13 @@ func newServer(t *testing.T) *server {
 					Type: application.ScopeOrganization, ID: uuid.NullUUID{UUID: id, Valid: true},
 				}}
 			}
+			if len(rc.Scopes) == 0 {
+				rc.Scopes = []identity.Scope{{Type: "TENANT"}}
+			}
+			rc.PermissionScopes = make(map[string][]identity.Scope, len(rc.Permissions))
+			for permission := range rc.Permissions {
+				rc.PermissionScopes[permission] = append([]identity.Scope(nil), rc.Scopes...)
+			}
 			next.ServeHTTP(w, r.WithContext(identity.WithRequestContext(r.Context(), rc)))
 		})
 	}
@@ -360,6 +367,70 @@ func TestARequestCarriesTheNamesItsScreenNeeds(t *testing.T) {
 	}
 	if name, _ := row["providerDisplayName"].(string); name != "HTTP Provider" {
 		t.Fatalf("list providerDisplayName = %q", name)
+	}
+}
+
+// TestARequestLineNamesItsService: a reviewer who may read the request but not the catalogue
+// still sees which service each line asks for. The code and the name come from the request's
+// own tenant's catalogue, on the single read and on the list alike; a line whose definition is
+// gone carries neither.
+func TestARequestLineNamesItsService(t *testing.T) {
+	s := newServer(t)
+	requestID, _ := s.createDraft(t)
+
+	lineOf := func(body map[string]any) map[string]any {
+		t.Helper()
+		lines, _ := body["items"].([]any)
+		if len(lines) != 1 {
+			t.Fatalf("request carries %d lines, want 1: %v", len(lines), body)
+		}
+		line, _ := lines[0].(map[string]any)
+		return line
+	}
+	got := s.do(t, http.MethodGet, "/api/v1/service-requests/"+requestID, readOnly, "", nil)
+	if got.code != http.StatusOK {
+		t.Fatalf("get: %d %v", got.code, got.body)
+	}
+	line := lineOf(got.body)
+	if code, _ := line["serviceCode"].(string); code != entitlementCode {
+		t.Fatalf("serviceCode = %v, want %s", line["serviceCode"], entitlementCode)
+	}
+	if name, _ := line["serviceName"].(string); name != "Fizyoterapi seansı" {
+		t.Fatalf("serviceName = %v, want the catalogue name", line["serviceName"])
+	}
+
+	page := s.do(t, http.MethodGet, "/api/v1/service-requests?status=DRAFT", readOnly, "", nil)
+	items, _ := page.body["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("list returned %d items, want 1", len(items))
+	}
+	row, _ := items[0].(map[string]any)
+	listed := lineOf(row)
+	if code, _ := listed["serviceCode"].(string); code != entitlementCode {
+		t.Fatalf("list serviceCode = %v", listed["serviceCode"])
+	}
+	if name, _ := listed["serviceName"].(string); name != "Fizyoterapi seansı" {
+		t.Fatalf("list serviceName = %v", listed["serviceName"])
+	}
+
+	// Another tenant's catalogue entry under the same code is never read for this line.
+	ctx, cancel := s.h.Ctx()
+	defer cancel()
+	other := s.h.CreateTenant("HTTP_SR_OTHER")
+	var otherCategory uuid.UUID
+	if err := s.h.Admin.QueryRow(ctx, `
+		INSERT INTO catalog.service_category (tenant_id, code, name, domain_code)
+		VALUES ($1, 'HEALTH_ROOT', 'Sağlık', 'HEALTH') RETURNING id`, other).Scan(&otherCategory); err != nil {
+		t.Fatal(err)
+	}
+	s.h.AdminExec(`
+		INSERT INTO catalog.service_definition (tenant_id, category_id, code, name,
+		                                        fulfillment_mode, default_unit_type, requires_provider)
+		VALUES ($1, $2, $3, 'Başka kiracının hizmeti', 'SESSION', 'SESSION', false)`,
+		other, otherCategory, entitlementCode)
+	again := s.do(t, http.MethodGet, "/api/v1/service-requests/"+requestID, readOnly, "", nil)
+	if name, _ := lineOf(again.body)["serviceName"].(string); name != "Fizyoterapi seansı" {
+		t.Fatalf("serviceName after another tenant named a service the same: %v", name)
 	}
 }
 

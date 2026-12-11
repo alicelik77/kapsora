@@ -91,8 +91,8 @@ func invoiceable(row EarningClaimRecord) bool {
 // ProviderEarnings answers what a provider earned in a period, per currency.
 //
 // The caller is either the payer, who may ask about any of their providers, or the provider
-// themselves, who may ask about exactly one. `checkProviderScope` is the same function the
-// create command uses, so "may I act for this provider" has one answer in this package.
+// themselves, who may ask about exactly one. This read checks claim.read provenance
+// for the requested provider independently of claim.create grants.
 func (s *Service) ProviderEarnings(ctx context.Context, rc identity.RequestContext,
 	providerID uuid.UUID, f EarningsFilter,
 ) (ProviderEarnings, error) {
@@ -104,7 +104,7 @@ func (s *Service) ProviderEarnings(ctx context.Context, rc identity.RequestConte
 		return ProviderEarnings{}, fieldError("to", "RANGE",
 			"bitiş tarihi başlangıçtan önce olamaz")
 	}
-	if err := checkProviderScope(rc, providerID); err != nil {
+	if err := checkProviderPermission(rc, PermissionRead, providerID); err != nil {
 		return ProviderEarnings{}, err
 	}
 

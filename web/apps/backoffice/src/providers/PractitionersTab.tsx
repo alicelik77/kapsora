@@ -104,6 +104,7 @@ export function PractitionersTab({ providerId }: { providerId: string }) {
       fullName: '',
       title: '',
       branchCode: '',
+      diplomaNumber: '',
       status: 'ACTIVE',
       validFrom: '',
       validTo: '',
@@ -127,6 +128,7 @@ export function PractitionersTab({ providerId }: { providerId: string }) {
       fullName: practitioner.fullName,
       title: practitioner.title ?? '',
       branchCode: practitioner.branchCode ?? '',
+      diplomaNumber: practitioner.diplomaNumber ?? '',
       status: practitioner.status,
       validFrom: practitioner.validFrom ?? '',
       validTo: practitioner.validTo ?? '',
@@ -143,6 +145,7 @@ export function PractitionersTab({ providerId }: { providerId: string }) {
       registrationNumber: values.registrationNumber,
       ...(values.title ? { title: values.title } : {}),
       ...(values.branchCode ? { branchCode: values.branchCode } : {}),
+      ...(values.diplomaNumber ? { diplomaNumber: values.diplomaNumber } : {}),
       ...(values.validFrom ? { validFrom: values.validFrom } : {}),
       ...(values.validTo ? { validTo: values.validTo } : {}),
     };
@@ -166,6 +169,7 @@ export function PractitionersTab({ providerId }: { providerId: string }) {
       status: values.status,
       title: values.title === '' ? null : values.title,
       branchCode: values.branchCode === '' ? null : values.branchCode,
+      diplomaNumber: values.diplomaNumber === '' ? null : values.diplomaNumber,
       validFrom: values.validFrom === '' ? null : values.validFrom,
       validTo: values.validTo === '' ? null : values.validTo,
     };
@@ -386,6 +390,16 @@ export function PractitionersTab({ providerId }: { providerId: string }) {
               <Input {...createForm.register('branchCode')} className="font-mono" />
             </FormField>
             <FormField
+              label={t('practitioners.fields.diplomaNumber')}
+              error={message(createForm.formState.errors.diplomaNumber)}
+            >
+              <Input
+                {...createForm.register('diplomaNumber')}
+                className="font-mono"
+                autoComplete="off"
+              />
+            </FormField>
+            <FormField
               label={t('practitioners.fields.registrationAuthority')}
               required
               requiredLabel={t('common.requiredMark')}
@@ -478,6 +492,16 @@ export function PractitionersTab({ providerId }: { providerId: string }) {
               error={message(editForm.formState.errors.branchCode)}
             >
               <Input {...editForm.register('branchCode')} className="font-mono" />
+            </FormField>
+            <FormField
+              label={t('practitioners.fields.diplomaNumber')}
+              error={message(editForm.formState.errors.diplomaNumber)}
+            >
+              <Input
+                {...editForm.register('diplomaNumber')}
+                className="font-mono"
+                autoComplete="off"
+              />
             </FormField>
             <FormField
               label={t('practitioners.fields.status')}

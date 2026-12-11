@@ -82,6 +82,10 @@ func WriteAuthError(w http.ResponseWriter, r *http.Request, err error, logger *s
 	if logger == nil {
 		logger = slog.Default()
 	}
+	if (errors.Is(err, identity.ErrUnauthenticated) || errors.Is(err, identity.ErrSessionNotFound)) &&
+		r.Context().Value(suspendedSessionKey{}) == true {
+		err = application.ErrActorSuspended
+	}
 	switch {
 	case errors.Is(err, identity.ErrUnauthenticated), errors.Is(err, identity.ErrSessionNotFound):
 		problem(w, r, http.StatusUnauthorized, "identity/unauthenticated", "UNAUTHENTICATED", "Oturum bulunamadı", "")
