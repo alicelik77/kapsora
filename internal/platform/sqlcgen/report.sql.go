@@ -2470,3 +2470,41 @@ func (q *Queries) NextReconciliationRunNo(ctx context.Context, arg NextReconcili
 	err := row.Scan(&run_no)
 	return run_no, err
 }
+
+const openReconciliationDifferenceExists = `-- name: OpenReconciliationDifferenceExists :one
+SELECT EXISTS (
+    SELECT 1
+      FROM workflow.work_item w
+      JOIN billing.reconciliation_run r ON r.tenant_id = w.tenant_id AND r.id = w.aggregate_id
+     WHERE w.tenant_id = $1
+       AND w.aggregate_type = 'RECONCILIATION_RUN'
+       AND w.status IN ('OPEN', 'CLAIMED', 'ESCALATED')
+       AND r.scope = 'TENANT'
+       AND r.period_from = $2
+       AND r.period_to = $3
+       AND r.currency_code = $4
+) AS open_item
+`
+
+type OpenReconciliationDifferenceExistsParams struct {
+	TenantID     uuid.UUID
+	PeriodFrom   pgtype.Date
+	PeriodTo     pgtype.Date
+	CurrencyCode string
+}
+
+// Whether somebody already has the difference of this period and currency in front of them: an
+// open work item raised for an earlier tenant-wide run of the same day. A second sweep of a day
+// that still differs is recorded as run two, and the item the first one raised is still the
+// one piece of work it is.
+func (q *Queries) OpenReconciliationDifferenceExists(ctx context.Context, arg OpenReconciliationDifferenceExistsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, openReconciliationDifferenceExists,
+		arg.TenantID,
+		arg.PeriodFrom,
+		arg.PeriodTo,
+		arg.CurrencyCode,
+	)
+	var open_item bool
+	err := row.Scan(&open_item)
+	return open_item, err
+}

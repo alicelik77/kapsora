@@ -561,6 +561,10 @@ type Repository interface {
 	ReconciliationTotals(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, q RunQuery) (ReconciliationTotals, error)
 	ReconciliationDifferences(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, q RunQuery, asOf time.Time, limit int) ([]ReconciliationDifference, error)
 	NextRunNo(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, scope string, provider *uuid.UUID, from, to time.Time, currency string) (int, error)
+	// OpenDifferenceItemExists reports whether an earlier tenant-wide run of the same period and
+	// currency already has an open work item, so a second sweep does not raise the same work
+	// twice.
+	OpenDifferenceItemExists(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, from, to time.Time, currency string) (bool, error)
 	// CreateRun is the only write. There is deliberately no UpdateRun and no DeleteRun: the
 	// table is append-only in the schema, and a method that existed here would be a method
 	// somebody eventually called.

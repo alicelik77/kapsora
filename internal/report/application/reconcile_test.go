@@ -103,18 +103,77 @@ func TestReconciliationMarksWhatIsPaidAndRaisesOneItem(t *testing.T) {
 		t.Errorf("%d settlements are RECONCILED while short", n)
 	}
 
-	// **Exactly one work item per differing run**, and not one per difference.
+	// **Exactly one work item for the difference**: the tenant-wide run raises it, and the
+	// provider run, which repeats the same short settlement, is its drill-down and raises none.
 	for _, run := range page.Items {
+		want := 0
+		if run.Scope == domain.ScopeTenantWide {
+			want = 1
+		}
 		if n := f.count(t, `SELECT count(*) FROM workflow.work_item
 		                     WHERE tenant_id = $1 AND aggregate_type = $2 AND aggregate_id = $3`,
-			f.tenant, domain.AggregateReconciliationRun, run.ID); n != 1 {
-			t.Errorf("%s run raised %d work items, want exactly one", run.Scope, n)
+			f.tenant, domain.AggregateReconciliationRun, run.ID); n != want {
+			t.Errorf("%s run raised %d work items, want %d", run.Scope, n, want)
 		}
 	}
 	if n := f.count(t, `SELECT count(*) FROM workflow.work_item
 	                     WHERE tenant_id = $1 AND aggregate_type = $2`,
-		f.tenant, domain.AggregateReconciliationRun); n != 2 {
-		t.Errorf("the sweep raised %d work items altogether, want one per differing run", n)
+		f.tenant, domain.AggregateReconciliationRun); n != 1 || report.WorkItems != 1 {
+		t.Errorf("the sweep raised %d work items altogether (report says %d), want one for the "+
+			"one difference", n, report.WorkItems)
+	}
+}
+
+// **A repeat sweep of a day that still differs raises no second item.** The second sweep is
+// recorded as run two, as every sweep is, but the difference it finds is the one somebody
+// already has open in the finance queue; two items for one short payment would be the same work
+// twice in the reviewer's list.
+func TestASecondSweepOfADifferingDayRaisesNoSecondItem(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := f.ctx()
+	defer cancel()
+	f.seedDifferingDay(t)
+
+	for sweep := 1; sweep <= 2; sweep++ {
+		report, err := f.reports.Reconcile(ctx, runDay)
+		if err != nil {
+			t.Fatalf("sweep %d: %v", sweep, err)
+		}
+		want := 0
+		if sweep == 1 {
+			want = 1
+		}
+		if report.Differing != 2 || report.WorkItems != want {
+			t.Errorf("sweep %d: %d differing runs and %d work items, want 2 and %d",
+				sweep, report.Differing, report.WorkItems, want)
+		}
+	}
+	if n := f.count(t, `SELECT count(*) FROM workflow.work_item
+	                     WHERE tenant_id = $1 AND aggregate_type = $2
+	                       AND status IN ('OPEN', 'CLAIMED', 'ESCALATED')`,
+		f.tenant, domain.AggregateReconciliationRun); n != 1 {
+		t.Errorf("two sweeps of one differing day left %d open work items, want 1", n)
+	}
+	if n := f.count(t, `SELECT count(*) FROM billing.reconciliation_run
+	                     WHERE tenant_id = $1 AND run_no = 2 AND status = 'DIFFERENCES'`,
+		f.tenant); n != 2 {
+		t.Errorf("the second sweep recorded %d differing runs numbered two, want 2", n)
+	}
+
+	// Once the item is done, a later sweep that still finds the difference raises a new one:
+	// the rule is "not twice while somebody has it", not "never again".
+	if _, err := f.h.Admin.Exec(ctx, `UPDATE workflow.work_item SET status = 'COMPLETED',
+	        completed_at = now(), outcome_code = 'RESOLVED'
+	        WHERE tenant_id = $1 AND aggregate_type = $2`,
+		f.tenant, domain.AggregateReconciliationRun); err != nil {
+		t.Fatalf("complete the item: %v", err)
+	}
+	report, err := f.reports.Reconcile(ctx, runDay)
+	if err != nil {
+		t.Fatalf("third sweep: %v", err)
+	}
+	if report.WorkItems != 1 {
+		t.Errorf("a sweep after the item was completed raised %d items, want 1", report.WorkItems)
 	}
 }
 

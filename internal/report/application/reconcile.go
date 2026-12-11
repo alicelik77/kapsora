@@ -25,7 +25,8 @@ import (
 //     something twice;
 //   - **each run is one transaction.** The run, its work item and the settlements it marked commit
 //     together or not at all, which is what makes "a difference produces exactly one work item"
-//     true rather than likely.
+//     true rather than likely. The item is the tenant-wide run's; a provider run and a repeat
+//     sweep of a day whose item is still open raise none.
 //
 // A tenant whose sweep fails does not stop the others: the error is logged with the tenant and the
 // sweep carries on, because one tenant's misconfigured work queue is not a reason nobody else's
@@ -157,19 +158,34 @@ func (s *Service) runOne(ctx context.Context, tenantID uuid.UUID, provider *uuid
 		}
 		report.Runs++
 
-		// **Exactly one work item per differing run.** It is raised here, inside the run's own
-		// transaction, so it cannot exist without the run and the run cannot exist without it.
+		// **One work item per difference, not one per run.** A provider run repeats the part of
+		// the tenant-wide run that is its own, so the item is raised by the tenant-wide run and
+		// the provider runs stay the drill-down that answers "which provider is the reason". A
+		// second sweep of a day whose item is still open records its run and raises nothing:
+		// the open item is already that work. The item is raised inside the run's own
+		// transaction, so it cannot exist without the run.
 		if status == domain.RunDifferences {
 			report.Differing++
-			if err := s.workItems.Raise(ctx, tx, tenantID, RaiseWorkItem{
-				QueueCode:     domain.QueueReconciliationDifference,
-				AggregateType: domain.AggregateReconciliationRun,
-				AggregateID:   run.ID,
-				Title:         reconciliationWorkItemTitle(run),
-			}); err != nil {
-				return err
+			raise := scope == domain.ScopeTenantWide
+			if raise {
+				open, err := s.repo.OpenDifferenceItemExists(ctx, tx, tenantID, period, period,
+					currency)
+				if err != nil {
+					return err
+				}
+				raise = !open
 			}
-			report.WorkItems++
+			if raise {
+				if err := s.workItems.Raise(ctx, tx, tenantID, RaiseWorkItem{
+					QueueCode:     domain.QueueReconciliationDifference,
+					AggregateType: domain.AggregateReconciliationRun,
+					AggregateID:   run.ID,
+					Title:         reconciliationWorkItemTitle(run),
+				}); err != nil {
+					return err
+				}
+				report.WorkItems++
+			}
 		}
 
 		// **The run marks what it found settled.** A settlement is RECONCILED here and nowhere

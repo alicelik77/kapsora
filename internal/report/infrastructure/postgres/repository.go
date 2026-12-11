@@ -211,6 +211,21 @@ func (Repository) NextRunNo(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, 
 	return int(n), nil
 }
 
+// OpenDifferenceItemExists implements application.Repository.
+func (Repository) OpenDifferenceItemExists(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
+	from, to time.Time, currency string,
+) (bool, error) {
+	open, err := sqlcgen.New(tx).OpenReconciliationDifferenceExists(ctx,
+		sqlcgen.OpenReconciliationDifferenceExistsParams{
+			TenantID: tenantID, PeriodFrom: dateParam(from), PeriodTo: dateParam(to),
+			CurrencyCode: currency,
+		})
+	if err != nil {
+		return false, fmt.Errorf("report: look for an open reconciliation difference: %w", err)
+	}
+	return open, nil
+}
+
 // CreateRun implements application.Repository.
 func (Repository) CreateRun(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	in application.NewRun,

@@ -345,6 +345,24 @@ SELECT COALESCE(max(r.run_no), 0) + 1 AS run_no
    AND r.period_to = sqlc.arg('period_to')
    AND r.currency_code = sqlc.arg('currency_code');
 
+-- name: OpenReconciliationDifferenceExists :one
+-- Whether somebody already has the difference of this period and currency in front of them: an
+-- open work item raised for an earlier tenant-wide run of the same day. A second sweep of a day
+-- that still differs is recorded as run two, and the item the first one raised is still the
+-- one piece of work it is.
+SELECT EXISTS (
+    SELECT 1
+      FROM workflow.work_item w
+      JOIN billing.reconciliation_run r ON r.tenant_id = w.tenant_id AND r.id = w.aggregate_id
+     WHERE w.tenant_id = sqlc.arg('tenant_id')
+       AND w.aggregate_type = 'RECONCILIATION_RUN'
+       AND w.status IN ('OPEN', 'CLAIMED', 'ESCALATED')
+       AND r.scope = 'TENANT'
+       AND r.period_from = sqlc.arg('period_from')
+       AND r.period_to = sqlc.arg('period_to')
+       AND r.currency_code = sqlc.arg('currency_code')
+) AS open_item;
+
 -- name: CreateReconciliationRun :one
 -- `erp_total` comes back as the empty string when the ERP has not spoken, rather than as a
 -- null the generated code would have to carry as a pointer through five layers. An amount is
