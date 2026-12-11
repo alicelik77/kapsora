@@ -202,6 +202,20 @@ type AuthorizationItemRecord struct {
 	ReservationID         *uuid.UUID
 	ConsumedQuantity      string
 	RowVersion            int64
+	// EntitlementUnitType and EntitlementCurrency are those of the entitlement the line's hold
+	// is on, read through the reservation; both are empty for a line that holds nothing.
+	EntitlementUnitType string
+	EntitlementCurrency string
+}
+
+// UnitMoney is the unit type of an entitlement counted in money.
+const UnitMoney = "MONEY"
+
+// MoneyHold reports whether the line's hold is on an entitlement counted in money. Such a hold
+// was reserved as quantity × factor, the factor being an estimate of the amount per unit; a
+// claim that knows what the payer pays draws that amount instead (WP 2b).
+func (r AuthorizationItemRecord) MoneyHold() bool {
+	return r.ReservationID != nil && r.EntitlementUnitType == UnitMoney
 }
 
 // BookingOrphanEvidence is the reservation and use history behind a proposed terminal

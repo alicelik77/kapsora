@@ -12,6 +12,7 @@ import (
 
 	accommodationapp "github.com/celikbros/kapsora/internal/accommodation/application"
 	auditpg "github.com/celikbros/kapsora/internal/audit/postgres"
+	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	claimapp "github.com/celikbros/kapsora/internal/claim/application"
 	documentapp "github.com/celikbros/kapsora/internal/document/application"
 	identityapp "github.com/celikbros/kapsora/internal/identity/application"
@@ -490,8 +491,13 @@ func assertCareIsPaidFor(t *testing.T, h *dbtest.Harness, tenantA uuid.UUID) {
 	if got := balances[entitlementPhysio]; got != [2]string{"4", "6"} {
 		t.Errorf("her physiotherapy balance holds %s and has spent %s, want 4 and 6", got[0], got[1])
 	}
-	if got := balances[entitlementMoney]; got[1] != priceGPVisit {
-		t.Errorf("her health budget has spent %s, want the visit's %s", got[1], priceGPVisit)
+	// The budget pays what the payer pays for the visit, not its tariff: the member's own
+	// share is hers, and the rest of the authorization's reservation went back.
+	visit := benefitdomain.MustQuantity(priceGPVisit)
+	visitPayer := visit.Sub(visit.Percent(benefitdomain.MustQuantity(memberSharePercent))).String()
+	if got := balances[entitlementMoney]; got != [2]string{"0", visitPayer} {
+		t.Errorf("her health budget holds %s and has spent %s, want 0 and the payer's %s of the visit",
+			got[0], got[1], visitPayer)
 	}
 
 	// Every claim drew on an authorization, so every claim moved somebody's balance.

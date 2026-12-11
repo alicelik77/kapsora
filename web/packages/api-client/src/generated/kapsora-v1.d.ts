@@ -10383,6 +10383,10 @@ export interface components {
             source: components["schemas"]["ClaimCaseSource"];
         };
         ClaimCaseSourceLine: {
+            /** @description Present only with heldAmount. The currency of the money hold. */
+            currencyCode?: string;
+            /** @description Present only when the authorization holds money for this line. The amount the hold still carries, as an exact decimal string. The claim draws the payer amount for the line from it, not quantity times the reservation factor. */
+            heldAmount?: string;
             quantity: string;
             serviceCode: string;
             /** Format: uuid */

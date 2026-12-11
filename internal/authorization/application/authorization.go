@@ -577,12 +577,8 @@ func (s *Service) releaseHolds(ctx context.Context, tx pgx.Tx, tenantID, actorID
 		if err != nil {
 			return benefitdomain.Quantity{}, err
 		}
-		if !remaining.IsPositive() {
+		if !remaining.IsPositive() && !item.MoneyHold() {
 			continue
-		}
-		draw, err := entitlementConsumption(item, remaining)
-		if err != nil {
-			return benefitdomain.Quantity{}, err
 		}
 		// A discharge may already have returned part of this hold. Cancellation and
 		// expiry release only what the ledger still holds, in entitlement units.
@@ -590,7 +586,16 @@ func (s *Service) releaseHolds(ctx context.Context, tx pgx.Tx, tenantID, actorID
 		if err != nil {
 			return benefitdomain.Quantity{}, err
 		}
-		draw = draw.Min(held)
+		// A money hold drawn by amounts carries whatever the amounts left, which is not
+		// remaining × factor: everything it still carries goes back.
+		draw := held
+		if !item.MoneyHold() {
+			estimate, err := entitlementConsumption(item, remaining)
+			if err != nil {
+				return benefitdomain.Quantity{}, err
+			}
+			draw = estimate.Min(held)
+		}
 		if !draw.IsPositive() {
 			continue
 		}

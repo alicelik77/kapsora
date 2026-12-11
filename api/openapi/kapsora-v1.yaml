@@ -39814,6 +39814,15 @@ components:
           type: string
         quantity:
           type: string
+        heldAmount:
+          type: string
+          description: Present only when the authorization holds money for this line. The amount
+            the hold still carries, as an exact decimal string. The claim draws the payer amount
+            for the line from it, not quantity times the reservation factor.
+        currencyCode:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: Present only with heldAmount. The currency of the money hold.
     ClaimCaseSourceDetail:
       type: object
       additionalProperties: false

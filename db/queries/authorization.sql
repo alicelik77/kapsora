@@ -214,11 +214,28 @@ SELECT id, authorization_id, request_item_id, service_definition_id,
        entitlement_reservation_id,
        consumed_quantity::text AS consumed_quantity,
        entitlement_unit_factor::text AS entitlement_unit_factor,
-       row_version
-  FROM service.authorization_item
- WHERE tenant_id = sqlc.arg('tenant_id')
-   AND authorization_id = sqlc.arg('authorization_id')
- ORDER BY created_at, id;
+       row_version,
+       -- The unit and currency of the entitlement the hold is on. A MONEY hold is drawn by
+       -- the amount the payer pays rather than by quantity times factor; reading it from the
+       -- reservation keeps it true without a copy on the line that could disagree.
+       COALESCE((SELECT d.unit_type FROM benefit.entitlement_reservation r
+                   JOIN benefit.entitlement_account a
+                     ON a.tenant_id = r.tenant_id AND a.id = r.entitlement_account_id
+                   JOIN benefit.entitlement_definition d
+                     ON d.tenant_id = a.tenant_id AND d.id = a.entitlement_definition_id
+                  WHERE r.tenant_id = ai.tenant_id AND r.id = ai.entitlement_reservation_id),
+                '')::text AS entitlement_unit_type,
+       COALESCE((SELECT d.currency_code::text FROM benefit.entitlement_reservation r
+                   JOIN benefit.entitlement_account a
+                     ON a.tenant_id = r.tenant_id AND a.id = r.entitlement_account_id
+                   JOIN benefit.entitlement_definition d
+                     ON d.tenant_id = a.tenant_id AND d.id = a.entitlement_definition_id
+                  WHERE r.tenant_id = ai.tenant_id AND r.id = ai.entitlement_reservation_id),
+                '')::text AS entitlement_currency_code
+  FROM service.authorization_item ai
+ WHERE ai.tenant_id = sqlc.arg('tenant_id')
+   AND ai.authorization_id = sqlc.arg('authorization_id')
+ ORDER BY ai.created_at, ai.id;
 
 -- name: LockAuthorizationItems :many
 -- The line set taken FOR UPDATE, which is what a completing fulfilment reads before it
@@ -230,11 +247,28 @@ SELECT id, authorization_id, request_item_id, service_definition_id,
        entitlement_reservation_id,
        consumed_quantity::text AS consumed_quantity,
        entitlement_unit_factor::text AS entitlement_unit_factor,
-       row_version
-  FROM service.authorization_item
- WHERE tenant_id = sqlc.arg('tenant_id')
-   AND authorization_id = sqlc.arg('authorization_id')
- ORDER BY created_at, id
+       row_version,
+       -- The unit and currency of the entitlement the hold is on. A MONEY hold is drawn by
+       -- the amount the payer pays rather than by quantity times factor; reading it from the
+       -- reservation keeps it true without a copy on the line that could disagree.
+       COALESCE((SELECT d.unit_type FROM benefit.entitlement_reservation r
+                   JOIN benefit.entitlement_account a
+                     ON a.tenant_id = r.tenant_id AND a.id = r.entitlement_account_id
+                   JOIN benefit.entitlement_definition d
+                     ON d.tenant_id = a.tenant_id AND d.id = a.entitlement_definition_id
+                  WHERE r.tenant_id = ai.tenant_id AND r.id = ai.entitlement_reservation_id),
+                '')::text AS entitlement_unit_type,
+       COALESCE((SELECT d.currency_code::text FROM benefit.entitlement_reservation r
+                   JOIN benefit.entitlement_account a
+                     ON a.tenant_id = r.tenant_id AND a.id = r.entitlement_account_id
+                   JOIN benefit.entitlement_definition d
+                     ON d.tenant_id = a.tenant_id AND d.id = a.entitlement_definition_id
+                  WHERE r.tenant_id = ai.tenant_id AND r.id = ai.entitlement_reservation_id),
+                '')::text AS entitlement_currency_code
+  FROM service.authorization_item ai
+ WHERE ai.tenant_id = sqlc.arg('tenant_id')
+   AND ai.authorization_id = sqlc.arg('authorization_id')
+ ORDER BY ai.created_at, ai.id
    FOR UPDATE;
 
 -- name: AddAuthorizationItemConsumption :execrows

@@ -130,6 +130,12 @@ type SettleConsumptionInput struct {
 	// Target is the service quantity the final decision approved: zero for a rejected line, a
 	// rejected claim and a cancelled one.
 	Target benefitdomain.Quantity
+	// TargetAmount is what the payer finally pays for the line, in CurrencyCode: zero for a
+	// rejected line, a rejected claim and a cancelled one. When it is given and the line's hold
+	// is counted in money, the draw ends at this amount rather than at Target × factor, and
+	// the amount the submit drew is read from the ledger. Nil keeps the quantity settlement.
+	TargetAmount *benefitdomain.Quantity
+	CurrencyCode string
 	// ReasonCode is the decision's reason, written on the reversal (CLAIM_APPROVED,
 	// CLAIM_REJECTED, CLAIM_CANCELLED).
 	ReasonCode string
@@ -145,8 +151,11 @@ type SettleConsumptionResult struct {
 	// OverConsumed is true when the approved quantity is more than the hold can carry.
 	// Nothing was written; the caller refuses the decision.
 	OverConsumed bool
-	// Remaining is what the hold could still carry when OverConsumed is true.
+	// Remaining is what the hold could still carry when OverConsumed is true: service
+	// quantity, or the amount in entitlement units when AmountExceeded.
 	Remaining benefitdomain.Quantity
+	// AmountExceeded is true when the approved amount, not the quantity, did not fit.
+	AmountExceeded bool
 	// Kept is true when the authorization has already closed and the approved quantity is
 	// smaller than the submit's draw. A closed promise cannot take a new draw, so the
 	// original draw stays rather than being given back and lost.
@@ -184,21 +193,45 @@ func (s *Service) SettleConsumption(ctx context.Context, tx pgx.Tx, in SettleCon
 		return SettleConsumptionResult{Remaining: benefitdomain.ZeroQuantity()}, nil
 	}
 	out := SettleConsumptionResult{Matched: true, Remaining: benefitdomain.ZeroQuantity()}
+	if in.TargetAmount != nil && in.TargetAmount.IsNegative() {
+		return SettleConsumptionResult{}, ErrAmountInvalid
+	}
+	settled, settledFound, err := s.repo.FindConsumption(ctx, tx, in.TenantID, in.AuthorizationID, *item.ReservationID, settledKey(in.Key), claimConsumeReason)
+	if err != nil {
+		return SettleConsumptionResult{}, err
+	}
+	if settledFound && !settled.Reversed {
+		// This line has already been settled by its final decision: the same decision
+		// delivered again finds its own draw and moves nothing.
+		return out, nil
+	}
 	original, found, err := s.repo.FindConsumption(ctx, tx, in.TenantID, in.AuthorizationID, *item.ReservationID, in.Key, claimConsumeReason)
 	if err != nil {
 		return SettleConsumptionResult{}, err
 	}
-	drawn := benefitdomain.ZeroQuantity()
+	byAmount := in.TargetAmount != nil && item.MoneyHold()
+	drawn, drawnAmount := benefitdomain.ZeroQuantity(), benefitdomain.ZeroQuantity()
 	if found && !original.Reversed {
-		drawn = in.Drawn
+		// The ledger row is the truth about the money the submit took; the quantity is the
+		// line's, because a draw by amount does not record one.
+		drawn, drawnAmount = in.Drawn, original.Quantity
 	}
-	if drawn.Cmp(in.Target) == 0 {
+	target, targetAmount := in.Target, benefitdomain.ZeroQuantity()
+	if byAmount {
+		targetAmount = *in.TargetAmount
+		if !target.IsPositive() || !targetAmount.IsPositive() {
+			// A line the payer pays nothing for draws nothing, and a line of no quantity
+			// draws nothing whatever it is paid: both end with no draw at all.
+			target, targetAmount = benefitdomain.ZeroQuantity(), benefitdomain.ZeroQuantity()
+		}
+	}
+	if drawn.Cmp(target) == 0 && (!byAmount || drawnAmount.Cmp(targetAmount) == 0) {
 		return out, nil
 	}
 
 	live := (domain.Open(auth.Status) || auth.Status == domain.StatusUsed) && auth.ValidTo.After(s.now())
-	if !live && in.Target.IsPositive() {
-		if in.Target.Cmp(drawn) < 0 {
+	if !live && target.IsPositive() {
+		if target.Cmp(drawn) <= 0 && (!byAmount || targetAmount.Cmp(drawnAmount) <= 0) {
 			// The promise has closed: giving the draw back would release it with the hold, and
 			// the approved part could not be drawn again. Keep what the submit drew.
 			out.Kept = true
@@ -219,14 +252,18 @@ func (s *Service) SettleConsumption(ctx context.Context, tx pgx.Tx, in SettleCon
 		}
 		out.Changed = true
 	}
-	if !in.Target.IsPositive() {
+	if !target.IsPositive() {
 		return out, nil
 	}
-	answer, err := s.Consume(ctx, tx, ConsumeInput{
+	consume := ConsumeInput{
 		TenantID: in.TenantID, ActorID: in.ActorID, AuthorizationID: in.AuthorizationID,
-		ServiceDefinitionID: in.ServiceDefinitionID, Quantity: in.Target,
-		Key: in.Key + ":settled", ReasonCode: claimConsumeReason,
-	})
+		ServiceDefinitionID: in.ServiceDefinitionID, Quantity: target,
+		Key: settledKey(in.Key), ReasonCode: claimConsumeReason,
+	}
+	if byAmount {
+		consume.Amount, consume.CurrencyCode = &targetAmount, in.CurrencyCode
+	}
+	answer, err := s.Consume(ctx, tx, consume)
 	switch {
 	case errors.Is(err, ErrAuthorizationNotActive):
 		// Every unit was already drawn by something else; the hold carries nothing.
@@ -238,8 +275,14 @@ func (s *Service) SettleConsumption(ctx context.Context, tx pgx.Tx, in SettleCon
 	if answer.OverConsumed || !answer.Matched {
 		out.OverConsumed = true
 		out.Remaining = answer.Remaining
+		if answer.AmountExceeded {
+			out.AmountExceeded, out.Remaining = true, answer.RemainingAmount
+		}
 		return out, nil
 	}
 	out.Changed = true
 	return out, nil
 }
+
+// settledKey is the key a final decision's draw is posted under, beside the submit's.
+func settledKey(submitKey string) string { return submitKey + ":settled" }

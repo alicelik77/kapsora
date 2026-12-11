@@ -62,6 +62,8 @@ type authorizationItem struct {
 	ConsumedQuantity         string
 	EntitlementUnitFactor    string
 	RowVersion               int64
+	EntitlementUnitType      string
+	EntitlementCurrencyCode  string
 }
 
 func listedItemRow(r sqlcgen.ListAuthorizationItemsRow) authorizationItem {
@@ -83,6 +85,8 @@ func authorizationItemOf(r authorizationItem) application.AuthorizationItemRecor
 		ConsumedQuantity:      trimDecimal(r.ConsumedQuantity),
 		EntitlementUnitFactor: trimDecimal(r.EntitlementUnitFactor),
 		RowVersion:            r.RowVersion,
+		EntitlementUnitType:   r.EntitlementUnitType,
+		EntitlementCurrency:   r.EntitlementCurrencyCode,
 	}
 }
 

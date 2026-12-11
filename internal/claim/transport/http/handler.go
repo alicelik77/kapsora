@@ -287,7 +287,11 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 	case errors.Is(err, application.ErrAuthorizationExceeded):
 		problem(w, r, http.StatusConflict, "claims/authorization-exceeded",
 			"CLAIM_AUTHORIZATION_EXCEEDED", "Onaylanan miktar provizyonda kalan haktan fazla",
-			"Satırın onaylanan miktarını provizyonda kalan miktara indirin.")
+			"Satırın onaylanan miktarını ya da ödeyen tutarını provizyonda kalana indirin.")
+	case errors.Is(err, application.ErrAuthorizationCurrency):
+		problem(w, r, http.StatusConflict, "claims/authorization-currency",
+			"CLAIM_AUTHORIZATION_CURRENCY", "Dosyanın para birimi provizyondaki bütçenin para biriminden farklı",
+			"Tutar başka bir para birimine çevrilmez ve bütçeden düşülmez. Dosyayı bütçenin para biriminde düzenleyin.")
 	case errors.Is(err, application.ErrRequiredTreatmentReport):
 		problem(w, r, http.StatusUnprocessableEntity, "claims/required-treatment-report",
 			"REQUIRED_TREATMENT_REPORT", "Onaylı tedavi raporu gerekli", "Klinik ekipten uygun rapor seçimi veya onayı isteyin.")

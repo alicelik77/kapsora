@@ -136,10 +136,19 @@ SELECT ai.service_definition_id, sd.code AS service_code, sd.name AS service_nam
          JOIN health.medical_report_service ms ON ms.tenant_id=m.tenant_id AND ms.report_id=m.id
          WHERE m.tenant_id=ai.tenant_id AND m.case_id=$1 AND m.person_id=$2
            AND m.issuing_provider_organization_id=$3
-           AND ms.service_definition_id=ai.service_definition_id) AS has_report_candidate
+           AND ms.service_definition_id=ai.service_definition_id) AS has_report_candidate,
+       -- A hold counted in money: what it still carries and its currency. The claim draws what
+       -- the payer pays from it, so the screen shows this figure as the server holds it rather
+       -- than multiplying a unit price. Empty for any other unit.
+       COALESCE(CASE WHEN d.unit_type='MONEY'
+         THEN (r.quantity-r.consumed_quantity-r.released_quantity)::text END,'')::text AS held_amount,
+       COALESCE(CASE WHEN d.unit_type='MONEY' THEN d.currency_code::text END,'')::text AS currency_code
 FROM service.authorization_item ai
 JOIN catalog.service_definition sd ON sd.tenant_id=ai.tenant_id AND sd.id=ai.service_definition_id
 JOIN service.service_request_item ri ON ri.tenant_id=ai.tenant_id AND ri.id=ai.request_item_id
+LEFT JOIN benefit.entitlement_reservation r ON r.tenant_id=ai.tenant_id AND r.id=ai.entitlement_reservation_id
+LEFT JOIN benefit.entitlement_account a ON a.tenant_id=r.tenant_id AND a.id=r.entitlement_account_id
+LEFT JOIN benefit.entitlement_definition d ON d.tenant_id=a.tenant_id AND d.id=a.entitlement_definition_id
 WHERE ai.tenant_id=$5 AND ai.authorization_id=$6
   AND ai.approved_quantity>ai.consumed_quantity
 ORDER BY ri.line_no
@@ -162,6 +171,8 @@ type ClaimSourceLinesRow struct {
 	Quantity            string
 	ReportIds           interface{}
 	HasReportCandidate  bool
+	HeldAmount          string
+	CurrencyCode        string
 }
 
 func (q *Queries) ClaimSourceLines(ctx context.Context, arg ClaimSourceLinesParams) ([]ClaimSourceLinesRow, error) {
@@ -188,6 +199,8 @@ func (q *Queries) ClaimSourceLines(ctx context.Context, arg ClaimSourceLinesPara
 			&i.Quantity,
 			&i.ReportIds,
 			&i.HasReportCandidate,
+			&i.HeldAmount,
+			&i.CurrencyCode,
 		); err != nil {
 			return nil, err
 		}

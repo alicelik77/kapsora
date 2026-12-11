@@ -10870,6 +10870,11 @@ type ClaimCaseSourceDetail struct {
 
 // ClaimCaseSourceLine defines model for ClaimCaseSourceLine.
 type ClaimCaseSourceLine struct {
+	// CurrencyCode Present only with heldAmount. The currency of the money hold.
+	CurrencyCode *string `json:"currencyCode,omitempty"`
+
+	// HeldAmount Present only when the authorization holds money for this line. The amount the hold still carries, as an exact decimal string. The claim draws the payer amount for the line from it, not quantity times the reservation factor.
+	HeldAmount          *string              `json:"heldAmount,omitempty"`
 	Quantity            string               `json:"quantity"`
 	ServiceCode         string               `json:"serviceCode"`
 	ServiceDefinitionId openapi_types.UUID   `json:"serviceDefinitionId"`

@@ -54,6 +54,9 @@ func (h *Handler) GetCaseSource(w http.ResponseWriter, r *http.Request) {
 	out := kapsorav1.ClaimCaseSourceDetail{Source: sourceSummary(source.CaseSourceSummary), Lines: make([]kapsorav1.ClaimCaseSourceLine, 0, len(source.Lines))}
 	for _, line := range source.Lines {
 		wire := kapsorav1.ClaimCaseSourceLine{ServiceDefinitionId: line.ServiceID, ServiceCode: line.Code, ServiceName: line.Name, UnitType: line.UnitType, Quantity: line.Quantity}
+		if line.HeldAmount != "" && line.CurrencyCode != "" {
+			wire.HeldAmount, wire.CurrencyCode = &line.HeldAmount, &line.CurrencyCode
+		}
 		if e := line.StayBillingEvidence; e != nil {
 			wire.StayBillingEvidence = &kapsorav1.StayBillingEvidence{
 				StayBillableServiceId: e.StayBillableServiceID, ProfileId: e.ProfileID,

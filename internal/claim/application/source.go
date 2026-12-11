@@ -52,6 +52,9 @@ type CaseSourceLine struct {
 	// A report already associated with this case/service must resolve to exactly one usable version.
 	// This is source ambiguity evidence, not a catalog-level requirement for a report.
 	HasReportCandidate bool
+	// Set only when the authorization holds money for this line: what the hold still carries
+	// and its currency. The claim draws what the payer pays from it, not quantity times factor.
+	HeldAmount, CurrencyCode string
 }
 
 type StayBillingEvidence struct {

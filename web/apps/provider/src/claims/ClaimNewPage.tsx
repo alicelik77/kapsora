@@ -1,6 +1,6 @@
 import type { Claim, components } from '@kapsora/api-client';
 import { usePermission, useSession, useTenantId } from '@kapsora/auth';
-import { formatDate, useTranslation } from '@kapsora/i18n';
+import { formatDate, formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Breadcrumb,
   Button,
@@ -26,6 +26,7 @@ import { claimConsequence, claimDecimal, validClaimDecimal } from './numbers';
 import { useCaseSource, useCaseSources, useClaim, useCreateFromCase } from './queries';
 
 type Detail = components['schemas']['ClaimCaseSourceDetail'];
+type SourceLine = components['schemas']['ClaimCaseSourceLine'];
 type Body = components['schemas']['CreateClaimFromCase'];
 
 /** Financial handoff: service choices come from the scoped episode, not the clinical API. */
@@ -167,22 +168,26 @@ export function ClaimNewPage() {
   );
 }
 
-/** One plain sentence: what this charge takes from the authorization and what it leaves. */
-function ChargeConsequence({
-  reserved,
-  used,
-  unitType,
-}: {
-  reserved: string;
-  used: string;
-  unitType: string;
-}) {
+/**
+ * One plain sentence: what this charge takes from the authorization and what it leaves. When
+ * the authorization holds money for the line, it also names the amount held, as the server
+ * holds it, and says the claim draws only the payer amount from it. The screen computes no
+ * money: what the payer pays is decided after submit.
+ */
+function ChargeConsequence({ line, used }: { line: SourceLine; used: string }) {
   const { t, i18n } = useTranslation();
-  const figures = claimConsequence(reserved, used, i18n.language.startsWith('tr') ? ',' : '.');
+  const figures = claimConsequence(line.quantity, used, i18n.language.startsWith('tr') ? ',' : '.');
   if (!figures) return null;
+  const unit = t(`units.${line.unitType}`);
   return (
     <p className="mt-1 text-sm" data-testid="claim-charge-consequence">
-      {t('claims.handoff.consequence', { ...figures, unit: t(`units.${unitType}`) })}
+      {line.heldAmount && line.currencyCode
+        ? t('claims.handoff.consequenceMoney', {
+            ...figures,
+            unit,
+            held: formatMoney(line.heldAmount, line.currencyCode),
+          })
+        : t('claims.handoff.consequence', { ...figures, unit })}
     </p>
   );
 }
@@ -367,11 +372,7 @@ function Charges({
                 </p>
                 {/* A stay line counts nights of the stay, not what an authorization still holds. */}
                 {lines[index]!.selected && !line.stayBillingEvidence ? (
-                  <ChargeConsequence
-                    reserved={line.quantity}
-                    used={lines[index]!.quantity}
-                    unitType={line.unitType}
-                  />
+                  <ChargeConsequence line={line} used={lines[index]!.quantity} />
                 ) : null}
               </div>
               <FormField

@@ -332,9 +332,10 @@ func (s *seeder) ensureDemoProgram(ctx context.Context, sc *scenario) error {
 	// runs for every tenant. It is called again here because it is what turns "the member has
 	// 40 000 lira of health budget" into "a consultation draws on it".
 	//
-	// The money factors are the tariff prices. That stands in for amount-based consumption,
-	// which the product does not do yet: a money right is charged by quantity times factor, so
-	// a factor of 1 would make a 1 500 lira visit cost the member one lira of a 40 000 budget.
+	// The money factors are the tariff prices. On a money right the factor is what an
+	// authorization reserves per unit, an estimate: a claim on it draws what the payer actually
+	// pays for the line, so a 1 500 lira visit with the member's 20 % share takes 1 200 lira of
+	// the 40 000 budget and the 300 reserved beyond it goes back.
 	mappings := []benefitapp.MappingInput{
 		{ServiceDefinitionID: sc.services[serviceGPVisit], EntitlementCode: entitlementMoney, UnitFactor: priceGPVisit},
 		{ServiceDefinitionID: sc.services[serviceMRI], EntitlementCode: entitlementMoney, UnitFactor: priceMRI},

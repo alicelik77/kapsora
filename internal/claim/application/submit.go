@@ -654,12 +654,22 @@ func (s *Service) checkAuthorization(ctx context.Context, tx pgx.Tx, rc identity
 	if err != nil {
 		return err
 	}
-	answer, err := s.authorizations.Consume(ctx, tx, ConsumeRequest{
+	consume := ConsumeRequest{
 		TenantID: rc.TenantID, ActorID: rc.Principal.ActorID,
 		AuthorizationID:     *record.AuthorizationID,
 		ServiceDefinitionID: outcome.line.ServiceDefinitionID, Quantity: quantity,
 		Key: consumeKey(outcome.line.ID), ReasonCode: consumeReason,
-	})
+	}
+	if settlesOnDecision(record) {
+		// A hold counted in money is drawn by what the payer pays for the line. A line the
+		// ladder could not price has no such figure yet, and draws the authorization's own
+		// estimate (quantity × factor), so two claims waiting for review cannot both lean on
+		// the same money; the final decision settles it to the approved payer amount.
+		if amount, ok := outcome.submitPayerAmount(); ok {
+			consume.Amount, consume.CurrencyCode = &amount, outcome.line.CurrencyCode
+		}
+	}
+	answer, err := s.authorizations.Consume(ctx, tx, consume)
 	if err != nil {
 		return err
 	}
@@ -674,16 +684,32 @@ func (s *Service) checkAuthorization(ctx context.Context, tx pgx.Tx, rc identity
 		return nil
 	}
 	if answer.OverConsumed {
+		// The remaining quantity, exactly, so the reviewer reads "the hold had 2 left"
+		// rather than "too much" — or the money it still had, when the amount did not fit.
+		detail := answer.Remaining.String()
+		if answer.AmountExceeded {
+			detail = answer.RemainingAmount.String()
+		}
 		outcome.needsMedical = true
 		outcome.exceptions = append(outcome.exceptions, ClaimException{
 			LineNo: outcome.line.LineNo, Code: ReasonAuthorizationExceeded,
-			Stage: domain.StageMedical,
-			// The remaining quantity, exactly, so the reviewer reads "the hold had 2 left"
-			// rather than "too much".
-			Detail: answer.Remaining.String(),
+			Stage: domain.StageMedical, Detail: detail,
 		})
 	}
 	return nil
+}
+
+// submitPayerAmount is the best figure the submit knows of what the payer pays for the line:
+// a rule's cut when one decided it, otherwise the ladder's payer amount. A line the ladder
+// could not price has none.
+func (o lineOutcome) submitPayerAmount() (benefitdomain.Quantity, bool) {
+	if o.decided() {
+		return o.payerAmount, true
+	}
+	if o.contract == nil {
+		return benefitdomain.Quantity{}, false
+	}
+	return o.priced.Payer, true
 }
 
 // checkReport asks WP-I5-02 whether the claim may lean on the report a line names, and writes
@@ -806,6 +832,11 @@ func (s *Service) freezeAndRoute(ctx context.Context, tx pgx.Tx, rc identity.Req
 		return ErrVersionMismatch
 	}
 	if err := s.raiseWork(ctx, tx, rc, record, status); err != nil {
+		return err
+	}
+	// A claim the pipeline decided on its own is final now, and no later decision will give
+	// back what its money holds still carry once their every unit is drawn.
+	if err := s.releaseSpentMoney(ctx, tx, rc, record, version, status); err != nil {
 		return err
 	}
 	// A claim the pipeline settled on its own is decided, and a decision is something the
@@ -986,6 +1017,30 @@ func (s *Service) releaseHold(ctx context.Context, tx pgx.Tx, rc identity.Reques
 		AuthorizationID: *record.AuthorizationID, Quantity: maxRelease, ReasonCode: reasonCode,
 	})
 	return err
+}
+
+// releaseSpentMoney gives back the money left in the authorization's money holds whose service
+// quantity this claim drew to the end, when the submit itself decided the claim. A claim that
+// waits for a person keeps it until its final decision, which gives back everything left.
+func (s *Service) releaseSpentMoney(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	record ClaimRecord, version VersionRecord, status string,
+) error {
+	if !settlesOnDecision(record) {
+		return nil
+	}
+	reason := "CLAIM_APPROVED"
+	switch {
+	case domain.Decided(status):
+	case status == domain.StatusRejected:
+		reason = "CLAIM_REJECTED"
+	default:
+		return nil
+	}
+	return s.authorizations.ReleaseSpentMoney(ctx, tx, ReleaseSpentMoneyRequest{
+		TenantID: rc.TenantID, ActorID: rc.Principal.ActorID,
+		AuthorizationID: *record.AuthorizationID,
+		Key:             "claim-version-final:" + version.ID.String(), ReasonCode: reason,
+	})
 }
 
 // maxRelease is the ceiling a full release asks for. `ReleaseUnused` gives back what is

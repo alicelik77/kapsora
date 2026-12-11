@@ -26,9 +26,9 @@ var demoMappings = []struct {
 	UnitFactor      string
 }{
 	{ServiceCode: "PHYSIO_SESSION", EntitlementCode: "PHYSIO_SESSION", UnitFactor: "1"},
-	// The money factors are the tariff prices (priceGPVisit, priceMRI). They stand in for
-	// amount-based consumption, which the product does not do yet: a money right is charged
-	// by quantity times factor, so 1 would charge a visit as one lira.
+	// The money factors are the tariff prices (priceGPVisit, priceMRI): on a money right the
+	// factor is the amount an authorization reserves per unit. A claim draws what the payer
+	// actually pays, and the rest of the reservation goes back.
 	{ServiceCode: "GP_VISIT", EntitlementCode: "HEALTH_MONEY", UnitFactor: priceGPVisit},
 	{ServiceCode: "MRI_SCAN", EntitlementCode: "HEALTH_MONEY", UnitFactor: priceMRI},
 }

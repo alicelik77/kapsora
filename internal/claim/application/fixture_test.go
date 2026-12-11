@@ -57,6 +57,19 @@ const (
 	physioTwoContract = "500"
 )
 
+// The money-counted service (WP 2b). Its entitlement is a budget in lira and its mapping factor
+// is the amount an authorization reserves per session, 250 — deliberately not the tariff: the
+// contract prices a session at 300 with a 20 % member share, so the payer pays 240 a session.
+// A draw by quantity × factor and a draw by the payer amount therefore always differ, and the
+// difference between the 250 reserved and the 240 drawn is what must come back.
+const (
+	therapyFactor       = "250"
+	therapyUnitPrice    = "300"
+	therapyMemberShare  = "20"
+	therapyLabFactor    = "150"
+	therapyPayerPerUnit = "240"
+)
+
 // serviceDay is the day every claim in this file is for. It sits inside the plan version and
 // inside the contract version, so nothing below depends on a clock.
 var serviceDay = time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
@@ -90,6 +103,9 @@ type fixture struct {
 	diagnosisID  uuid.UUID
 	physioAcct   uuid.UUID
 	consultAcct  uuid.UUID
+	therapy      uuid.UUID
+	therapyAcct  uuid.UUID
+	labAcct      uuid.UUID
 	medicalQueue uuid.UUID
 }
 
@@ -247,6 +263,7 @@ func (f *fixture) seed(t *testing.T) { //nolint:funlen // one linear fixture rea
 	f.physio = service("PHYSIO_SESSION", "Fizyoterapi seansı", "SESSION")
 	f.lab = service("LAB_TEST", "Laboratuvar tetkiki", "COUNT")
 	f.inpatient = service("INPATIENT_DAY", "Inpatient night", "NIGHT")
+	f.therapy = service("MANUAL_THERAPY", "Manuel terapi seansı", "SESSION")
 
 	// One entitlement per service, its code matching the service's own — the convention
 	// WP-I4-02 maps an authorization line onto a balance with. The mapping table beside it
@@ -261,21 +278,27 @@ func (f *fixture) seed(t *testing.T) { //nolint:funlen // one linear fixture rea
 			f.tenant, f.planVersion, code, name, unit)
 		return id
 	}
-	consultDef := entitlement("CONSULT", "Muayene bütçesi", "MONEY")
-	physioDef := entitlement("PHYSIO_SESSION", "Fizyoterapi bütçesi", "MONEY")
+	// The consultation and the physiotherapy sessions are counted in their own units, so the
+	// draws the settlement tests pin are service quantities. The laboratory budget and the
+	// manual therapy budget are money: a claim draws what the payer pays from them (WP 2b).
+	consultDef := entitlement("CONSULT", "Muayene hakkı", "COUNT")
+	physioDef := entitlement("PHYSIO_SESSION", "Fizyoterapi seansı", "SESSION")
 	labDef := entitlement("LAB_TEST", "Laboratuvar bütçesi", "MONEY")
 	inpatientDef := entitlement("INPATIENT_DAY", "Inpatient nights", "NIGHT")
+	therapyDef := entitlement("MANUAL_THERAPY", "Manuel terapi bütçesi", "MONEY")
 	for _, pair := range []struct {
 		service, definition uuid.UUID
+		factor              string
 	}{
-		{f.consult, consultDef}, {f.physio, physioDef}, {f.lab, labDef},
-		{f.inpatient, inpatientDef},
+		{f.consult, consultDef, "1"}, {f.physio, physioDef, "1"}, {f.lab, labDef, therapyLabFactor},
+		{f.inpatient, inpatientDef, "1"}, {f.therapy, therapyDef, therapyFactor},
 	} {
 		h.AdminExec(`
 			INSERT INTO benefit.service_entitlement_mapping (tenant_id, plan_version_id,
 			                                                 service_definition_id,
-			                                                 entitlement_definition_id)
-			VALUES ($1, $2, $3, $4)`, f.tenant, f.planVersion, pair.service, pair.definition)
+			                                                 entitlement_definition_id, unit_factor)
+			VALUES ($1, $2, $3, $4, $5::text::numeric)`, f.tenant, f.planVersion, pair.service,
+			pair.definition, pair.factor)
 	}
 	h.AdminExec(`
 		UPDATE benefit.plan_version SET status = 'PUBLISHED', published_at = clock_timestamp(),
@@ -299,8 +322,9 @@ func (f *fixture) seed(t *testing.T) { //nolint:funlen // one linear fixture rea
 	}
 	f.consultAcct = account(consultDef, "consult")
 	f.physioAcct = account(physioDef, "physio")
-	account(labDef, "lab")
+	f.labAcct = account(labDef, "lab")
 	account(inpatientDef, "inpatient")
+	f.therapyAcct = account(therapyDef, "therapy")
 
 	// The contract the lines are priced against. The physiotherapy price is per unit, so a
 	// claim for two sessions is twice a claim for one; the consultation is a flat price with
@@ -332,6 +356,12 @@ func (f *fixture) seed(t *testing.T) { //nolint:funlen // one linear fixture rea
 		VALUES ($1, $2, $3, 'SESSION', 'UNIT', $4::text::numeric, 'NONE', '2026-01-01')`,
 		f.tenant, priceList, f.physio, physioUnitPrice)
 	h.AdminExec("INSERT INTO contract.price_item (tenant_id, price_list_id, service_definition_id, unit_type, pricing_method, amount, member_share_method, valid_from) VALUES ($1, $2, $3, 'NIGHT', 'UNIT', 400, 'NONE', '2026-01-01')", f.tenant, priceList, f.inpatient)
+	h.AdminExec(`
+		INSERT INTO contract.price_item (tenant_id, price_list_id, service_definition_id, unit_type,
+		                                 pricing_method, amount, member_share_method,
+		                                 member_share_percent, valid_from)
+		VALUES ($1, $2, $3, 'SESSION', 'UNIT', $4::text::numeric, 'PERCENT', $5::text::numeric, '2026-01-01')`,
+		f.tenant, priceList, f.therapy, therapyUnitPrice, therapyMemberShare)
 	// LAB_TEST is deliberately left unpriced: a line the ladder cannot price is what sends a
 	// claim to financial review with the pricing explanation attached.
 
@@ -499,6 +529,16 @@ func (f *fixture) physioLine(lineNo int, quantity, amount string) application.Ne
 		LineNo: lineNo, ServiceDefinitionID: f.physio, UnitType: "SESSION",
 		Quantity: quantity, LineAmount: amount, Description: &description,
 		DiagnosisID: &f.diagnosisID,
+	}
+}
+
+// therapyLine is a line on the money-counted service, its amount the contract's 300 a session.
+func (f *fixture) therapyLine(lineNo int, quantity string) application.NewLineInput {
+	description := "Manuel terapi seansları"
+	return application.NewLineInput{
+		LineNo: lineNo, ServiceDefinitionID: f.therapy, UnitType: "SESSION", Quantity: quantity,
+		LineAmount:  benefitdomain.MustQuantity(quantity).Mul(benefitdomain.MustQuantity(therapyUnitPrice)).String(),
+		Description: &description, DiagnosisID: &f.diagnosisID,
 	}
 }
 

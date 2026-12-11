@@ -26,7 +26,9 @@ import (
 	"github.com/celikbros/kapsora/internal/platform/objectstore"
 )
 
-const panelFixtureVersion = 2
+// panelFixtureVersion 3: a claim on the health budget draws what the payer pays (the
+// visit's 1 200 of 1 500) rather than the tariff, so the seeded balances changed.
+const panelFixtureVersion = 3
 
 // PanelOptions controls how the first installation creates demo credentials.
 // DirectLogin creates unrevealed random passwords; the explicit demo login endpoint

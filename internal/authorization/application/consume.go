@@ -26,6 +26,14 @@ type ConsumeInput struct {
 	// approves a service once.
 	ServiceDefinitionID uuid.UUID
 	Quantity            benefitdomain.Quantity
+	// Amount is what the payer pays for the line, in CurrencyCode. When it is given and the
+	// line's hold is on an entitlement counted in money, the hold is drawn by this amount
+	// rather than by Quantity × factor: the factor of a money mapping is only the estimate the
+	// authorization reserved per unit. Nil keeps Quantity × factor, which is also what every
+	// hold that is not counted in money gets whatever is passed here. The service quantity
+	// counters move by Quantity either way.
+	Amount       *benefitdomain.Quantity
+	CurrencyCode string
 	// Key makes the movement idempotent. It is derived from the thing consuming — a claim
 	// line — rather than from a clock, so a redelivered command consumes once.
 	Key        string
@@ -43,6 +51,14 @@ type ConsumeResult struct {
 	Remaining benefitdomain.Quantity
 	// Consumed is what actually moved. Zero on an over-consumption, because nothing moved.
 	Consumed benefitdomain.Quantity
+	// AmountBased is true when the hold was drawn (or would have been) by Amount.
+	AmountBased bool
+	// RemainingAmount is what the hold still carried, in entitlement units, before this call.
+	// It is set only when AmountBased.
+	RemainingAmount benefitdomain.Quantity
+	// AmountExceeded is true when the over-consumption was the amount rather than the
+	// quantity: RemainingAmount is then the figure the exception quotes.
+	AmountExceeded bool
 	// OverConsumed is true when the quantity asked for is more than the line still holds.
 	// **Nothing is written in that case.** An over-consumption is an exception a person
 	// looks at, never a silent consume of what happened to be left: a hold for four
@@ -54,6 +70,14 @@ type ConsumeResult struct {
 // ErrConsumeNoReason refuses a consume with no reason code. The reason is part of the
 // movement's idempotency key, so an empty one would make two different consumptions collide.
 var ErrConsumeNoReason = errors.New("authorization: a consume needs a reason code")
+
+// ErrAmountCurrency refuses an amount drawn from a money hold in another currency. Nothing
+// is converted and nothing is drawn: the reimbursement path likewise never takes money from a
+// purse in a currency other than the one it pays in.
+var ErrAmountCurrency = errors.New("authorization: the amount is not in the currency of the entitlement it would draw on")
+
+// ErrAmountInvalid refuses a negative amount.
+var ErrAmountInvalid = errors.New("authorization: a drawn amount cannot be negative")
 
 // Consume draws one line's quantity out of the hold its service took, inside the caller's
 // transaction, and reports exactly what it did.
@@ -106,9 +130,31 @@ func (s *Service) Consume(ctx context.Context, tx pgx.Tx, in ConsumeInput) (Cons
 		if item.ReservationID == nil {
 			return ConsumeResult{}, ErrAccountNotFound
 		}
-		draw, err := entitlementConsumption(item, in.Quantity)
-		if err != nil {
-			return ConsumeResult{}, err
+		var draw benefitdomain.Quantity
+		if in.Amount != nil && item.MoneyHold() {
+			// The amount the payer pays is what leaves the member's money right. It must fit
+			// in what this line's hold still carries, exactly as the quantity must fit in the
+			// line: an amount above it is an over-consumption and nothing is written.
+			amount, held, err := s.amountDraw(ctx, tx, in, item)
+			if err != nil {
+				return ConsumeResult{}, err
+			}
+			out.AmountBased, out.RemainingAmount = true, held
+			if amount.Cmp(held) > 0 {
+				out.OverConsumed, out.AmountExceeded = true, true
+				return out, nil
+			}
+			if !amount.IsPositive() {
+				// The payer pays nothing for this line, so nothing leaves the money right, and
+				// a ledger movement of zero is not a movement. The line draws nothing at all.
+				return out, nil
+			}
+			draw = amount
+		} else {
+			draw, err = entitlementConsumption(item, in.Quantity)
+			if err != nil {
+				return ConsumeResult{}, err
+			}
 		}
 		if _, err := s.ledger.Consume(ctx, tx, ledger.MovementInput{
 			TenantID: in.TenantID, ReservationID: *item.ReservationID, Quantity: draw,
@@ -134,4 +180,23 @@ func (s *Service) Consume(ctx context.Context, tx pgx.Tx, in ConsumeInput) (Cons
 	}
 	return ConsumeResult{Matched: false, Remaining: benefitdomain.ZeroQuantity(),
 		Consumed: benefitdomain.ZeroQuantity()}, nil
+}
+
+// amountDraw checks an amount-based draw's amount and currency and reads what the line's hold
+// still carries in the ledger, which is the ceiling the amount may not pass.
+func (s *Service) amountDraw(ctx context.Context, tx pgx.Tx, in ConsumeInput, item AuthorizationItemRecord,
+) (amount, held benefitdomain.Quantity, err error) {
+	amount = *in.Amount
+	if amount.IsNegative() {
+		return benefitdomain.Quantity{}, benefitdomain.Quantity{}, ErrAmountInvalid
+	}
+	if in.CurrencyCode != "" && item.EntitlementCurrency != "" && in.CurrencyCode != item.EntitlementCurrency {
+		return benefitdomain.Quantity{}, benefitdomain.Quantity{}, fmt.Errorf("%w: %s amount, %s entitlement",
+			ErrAmountCurrency, in.CurrencyCode, item.EntitlementCurrency)
+	}
+	held, err = s.repo.ReservationRemaining(ctx, tx, in.TenantID, *item.ReservationID)
+	if err != nil {
+		return benefitdomain.Quantity{}, benefitdomain.Quantity{}, err
+	}
+	return amount, held, nil
 }

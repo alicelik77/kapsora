@@ -255,15 +255,37 @@ func (a *Authorizations) Consume(ctx context.Context, tx pgx.Tx, in claimapp.Con
 	answer, err := a.svc.Consume(ctx, tx, authorizationapp.ConsumeInput{
 		TenantID: in.TenantID, ActorID: in.ActorID, AuthorizationID: in.AuthorizationID,
 		ServiceDefinitionID: in.ServiceDefinitionID, Quantity: in.Quantity,
+		Amount: in.Amount, CurrencyCode: in.CurrencyCode,
 		Key: in.Key, ReasonCode: in.ReasonCode,
 	})
 	if err != nil {
-		return claimapp.ConsumeAnswer{}, fmt.Errorf("claim: consume authorization: %w", err)
+		return claimapp.ConsumeAnswer{}, fmt.Errorf("claim: consume authorization: %w", currencyError(err))
 	}
 	return claimapp.ConsumeAnswer{
 		Matched: answer.Matched, Remaining: answer.Remaining, Consumed: answer.Consumed,
-		OverConsumed: answer.OverConsumed,
+		OverConsumed: answer.OverConsumed, AmountExceeded: answer.AmountExceeded,
+		RemainingAmount: answer.RemainingAmount,
 	}, nil
+}
+
+// currencyError names a currency refusal in the claim's own terms, so the transport can
+// answer it without knowing the authorization module's errors.
+func currencyError(err error) error {
+	if errors.Is(err, authorizationapp.ErrAmountCurrency) {
+		return fmt.Errorf("%w: %w", claimapp.ErrAuthorizationCurrency, err)
+	}
+	return err
+}
+
+// ReleaseSpentMoney implements claimapp.AuthorizationPort.
+func (a *Authorizations) ReleaseSpentMoney(ctx context.Context, tx pgx.Tx, in claimapp.ReleaseSpentMoneyRequest) error {
+	if _, err := a.svc.ReleaseSpentMoney(ctx, tx, authorizationapp.ReleaseSpentMoneyInput{
+		TenantID: in.TenantID, ActorID: in.ActorID, AuthorizationID: in.AuthorizationID,
+		Key: in.Key, ReasonCode: in.ReasonCode,
+	}); err != nil {
+		return fmt.Errorf("claim: release spent money: %w", err)
+	}
+	return nil
 }
 
 // ConsumeAllocations sends a complete inpatient line to the atomic authorization consumer.
@@ -424,14 +446,15 @@ func (a *Authorizations) SettleConsumption(ctx context.Context, tx pgx.Tx, in cl
 	answer, err := a.svc.SettleConsumption(ctx, tx, authorizationapp.SettleConsumptionInput{
 		TenantID: in.TenantID, ActorID: in.ActorID, AuthorizationID: in.AuthorizationID,
 		ServiceDefinitionID: in.ServiceDefinitionID, Key: in.Key, Drawn: in.Drawn,
-		Target: in.Target, ReasonCode: in.ReasonCode,
+		Target: in.Target, TargetAmount: in.TargetAmount, CurrencyCode: in.CurrencyCode,
+		ReasonCode: in.ReasonCode,
 	})
 	if err != nil {
-		return claimapp.SettleAnswer{}, fmt.Errorf("claim: settle authorization: %w", err)
+		return claimapp.SettleAnswer{}, fmt.Errorf("claim: settle authorization: %w", currencyError(err))
 	}
 	return claimapp.SettleAnswer{
 		Matched: answer.Matched, Changed: answer.Changed, OverConsumed: answer.OverConsumed,
-		Kept: answer.Kept, Remaining: answer.Remaining,
+		Kept: answer.Kept, AmountExceeded: answer.AmountExceeded, Remaining: answer.Remaining,
 	}, nil
 }
 

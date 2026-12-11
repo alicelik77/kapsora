@@ -719,6 +719,9 @@ type AuthorizationPort interface {
 	Consume(ctx context.Context, tx pgx.Tx, in ConsumeRequest) (ConsumeAnswer, error)
 	ConsumeAllocations(ctx context.Context, tx pgx.Tx, in ConsumeAllocationsRequest) (ConsumeAllocationsAnswer, error)
 	ReleaseUnused(ctx context.Context, tx pgx.Tx, in ReleaseRequest) (benefitdomain.Quantity, error)
+	// ReleaseSpentMoney gives back the money left in money holds whose quantity is all drawn,
+	// once the claim that drew the last of it is final.
+	ReleaseSpentMoney(ctx context.Context, tx pgx.Tx, in ReleaseSpentMoneyRequest) error
 }
 
 type LineAllocation struct {
@@ -777,6 +780,10 @@ type ConsumeRequest struct {
 	AuthorizationID     uuid.UUID
 	ServiceDefinitionID uuid.UUID
 	Quantity            benefitdomain.Quantity
+	// Amount is what the payer pays for the line, in CurrencyCode, when the line is priced.
+	// A hold counted in money is drawn by it; nil draws quantity × factor, the estimate.
+	Amount       *benefitdomain.Quantity
+	CurrencyCode string
 	// Key is derived from the claim line, so a redelivered submit consumes once.
 	Key        string
 	ReasonCode string
@@ -789,6 +796,10 @@ type ConsumeAnswer struct {
 	Remaining    benefitdomain.Quantity
 	Consumed     benefitdomain.Quantity
 	OverConsumed bool
+	// AmountExceeded means the amount, not the quantity, did not fit; RemainingAmount is then
+	// the money the hold still carried.
+	AmountExceeded  bool
+	RemainingAmount benefitdomain.Quantity
 }
 
 // SettleRequest asks that one outpatient claim line's draw end at the approved quantity.
@@ -801,6 +812,10 @@ type SettleRequest struct {
 	Key string
 	// Drawn is the quantity the submit asked to draw; Target is the quantity finally approved.
 	Drawn, Target benefitdomain.Quantity
+	// TargetAmount is what the payer finally pays for the line, in CurrencyCode. A hold
+	// counted in money ends drawn by exactly this amount.
+	TargetAmount *benefitdomain.Quantity
+	CurrencyCode string
 	// ReasonCode is the decision's reason (CLAIM_APPROVED, CLAIM_REJECTED, CLAIM_CANCELLED).
 	ReasonCode string
 }
@@ -809,7 +824,18 @@ type SettleRequest struct {
 // be refused; Kept means a closed promise kept the submit's larger draw.
 type SettleAnswer struct {
 	Matched, Changed, OverConsumed, Kept bool
-	Remaining                            benefitdomain.Quantity
+	// AmountExceeded means the approved amount did not fit; Remaining is then money.
+	AmountExceeded bool
+	Remaining      benefitdomain.Quantity
+}
+
+// ReleaseSpentMoneyRequest names the authorization and the movement's key and reason.
+type ReleaseSpentMoneyRequest struct {
+	TenantID        uuid.UUID
+	ActorID         uuid.UUID
+	AuthorizationID uuid.UUID
+	Key             string
+	ReasonCode      string
 }
 
 // ReleaseRequest gives back what a refused claim was holding.
@@ -927,4 +953,9 @@ func (NoAuthorizations) UndoConsumption(context.Context, pgx.Tx, ConsumeRequest)
 // SettleConsumption implements AuthorizationPort when no authorization module is configured.
 func (NoAuthorizations) SettleConsumption(context.Context, pgx.Tx, SettleRequest) (SettleAnswer, error) {
 	return SettleAnswer{Remaining: benefitdomain.ZeroQuantity()}, nil
+}
+
+// ReleaseSpentMoney implements AuthorizationPort when no authorization module is configured.
+func (NoAuthorizations) ReleaseSpentMoney(context.Context, pgx.Tx, ReleaseSpentMoneyRequest) error {
+	return nil
 }

@@ -111,3 +111,31 @@ it('says nothing about the authorization on a stay line, whose quantity is night
   expect(within(form).getByText(/Faturalandırılabilir miktar/)).toBeInTheDocument();
   expect(within(form).queryByTestId('claim-charge-consequence')).toBeNull();
 });
+
+it('names the money an authorization holds and says the claim draws only the payer amount', async () => {
+  const { user, form } = await openClaimForm((service) => [
+    {
+      serviceDefinitionId: service.id,
+      serviceCode: service.code,
+      serviceName: service.name,
+      unitType: 'SESSION',
+      quantity: '4.000000',
+      heldAmount: '1000.000000',
+      currencyCode: 'TRY',
+    },
+  ]);
+  expect(within(form).getByTestId('claim-charge-consequence')).toHaveTextContent(
+    'Bu hasar provizyondan 4 seans kullanır; provizyonda 0 seans kalır. Provizyon bu hizmet için bütçeden 1.000,00 TRY ayırdı; bütçeden yalnızca ödeyen tutarı düşer, üye payı düşmez.',
+  );
+  const quantity = form.querySelector<HTMLInputElement>('[name="lines.0.quantity"]')!;
+  await user.clear(quantity);
+  await user.type(quantity, '3');
+  // The held amount is the server's figure; the screen does not divide it by the quantity.
+  expect(within(form).getByTestId('claim-charge-consequence')).toHaveTextContent(
+    'Bu hasar provizyondan 3 seans kullanır; provizyonda 1 seans kalır. Provizyon bu hizmet için bütçeden 1.000,00 TRY ayırdı;',
+  );
+  // More sessions than the authorization still holds: no sentence that would promise them.
+  await user.clear(quantity);
+  await user.type(quantity, '5');
+  expect(within(form).queryByTestId('claim-charge-consequence')).toBeNull();
+});
