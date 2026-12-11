@@ -268,7 +268,9 @@ func (s *seeder) finishPhysioReport(ctx context.Context, sc *scenario, spec phys
 	}
 	back := s.clock.at
 	defer func() { s.clock.at = back }()
-	s.clock.at = day(spec.issued).AddDate(0, 0, 1).Add(10 * time.Hour)
+	// The afternoon of the day it was issued: the sessions it covers start the next morning,
+	// and their authorization leans on an approved report.
+	s.clock.at = at(spec.issued, 13, 0)
 	doctor := rcTenant(sc.tenant, sc.doctor, healthapp.PermissionReportReview,
 		healthapp.PermissionCaseRead, healthapp.PermissionClinicalRead)
 	if report.Status == healthdomain.ReportStatusSubmitted {

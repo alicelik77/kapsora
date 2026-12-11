@@ -26,9 +26,15 @@ import (
 	"github.com/celikbros/kapsora/internal/platform/objectstore"
 )
 
+// panelFixtureVersion 4: the story is dated in one order (each icmal bills the month before
+// the one it was decided in, and every record and work item carries the moment its step
+// happened), the receipt of the member's reimbursement is attached to its request, and the
+// administrator and the clinic desk carry the names their login cards show. The balances are
+// those of version 3.
+//
 // panelFixtureVersion 3: a claim on the health budget draws what the payer pays (the
 // visit's 1 200 of 1 500) rather than the tariff, so the seeded balances changed.
-const panelFixtureVersion = 3
+const panelFixtureVersion = 4
 
 // PanelOptions controls how the first installation creates demo credentials.
 // DirectLogin creates unrevealed random passwords; the explicit demo login endpoint

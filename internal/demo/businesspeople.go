@@ -74,7 +74,8 @@ func (s *seeder) ensureDemoPatients(ctx context.Context, sc *scenario) error {
 
 // melisStory is the dated path of the demo member's care, from the day the desk asked whether
 // she was covered to the physiotherapy the paid icmal bills. Every date is counted back from the
-// day the seed runs, so the story reads as six weeks of one person's treatment.
+// icmal that bills it: the visit eight days before the billed month ended, the six sessions on
+// the days after it, and the invoice the day after the last session.
 type melisStory struct {
 	visit        time.Time // the GP visit: eligibility, case, encounter, diagnosis, report
 	physioFrom   time.Time // the first and the last of the six sessions the paid icmal bills
@@ -93,7 +94,8 @@ const (
 )
 
 func (s *seeder) melisDates() melisStory {
-	visit := coveredDay(day(s.baseNow()).AddDate(0, 0, -44), 1)
+	_, billedTo := previousMonth(s.today().AddDate(0, 0, -decidedMelisDaysAgo))
+	visit := coveredDay(billedTo.AddDate(0, 0, -melisInvoiceDaysBeforeEnd-7), 1)
 	return melisStory{
 		visit:      visit,
 		physioFrom: visit.AddDate(0, 0, 1),
@@ -112,16 +114,18 @@ func (s *seeder) ensureMelisVisit(ctx context.Context, sc *scenario) error {
 	story := s.melisDates()
 	back := s.clock.at
 	defer func() { s.clock.at = back }()
-	s.clock.at = story.visit.Add(9 * time.Hour)
-
+	// The morning of the visit, in the order the desk works: the eligibility check, the request
+	// for the visit and its approval (ensureClaimAuthorization, 08:00 and 09:00), the case the
+	// desk opens once the visit is approved, the visit itself, the report before noon and its
+	// approval after lunch. The sessions' authorization is asked for on the morning of the
+	// first session. All of it in office hours: 07:30 UTC is 10:30 in Türkiye, which has kept
+	// UTC+3 the whole year round since 2016.
+	//
+	// The case does not name the visit's request. A case that names a request takes claims
+	// on that request's authorization alone (LockClaimAuthorizationLineage), and this one
+	// episode carries two: the visit's and the sessions'.
+	s.clock.at = at(story.visit, 7, 30)
 	if err := s.ensureMelisEligibility(ctx, sc, melis, story.visit); err != nil {
-		return err
-	}
-	if err := s.ensureDemoHealthCase(ctx, sc, story.visit.Add(9*time.Hour)); err != nil {
-		return err
-	}
-	melis.healthCase = sc.healthCase
-	if err := s.ensureMelisEncounter(ctx, sc, story.visit); err != nil {
 		return err
 	}
 	var err error
@@ -129,7 +133,15 @@ func (s *seeder) ensureMelisVisit(ctx context.Context, sc *scenario) error {
 		story.visit, "melis-gp"); err != nil {
 		return err
 	}
-	s.clock.at = story.visit.Add(11 * time.Hour)
+	s.clock.at = at(story.visit, 9, 5)
+	if err := s.ensureDemoHealthCase(ctx, sc, s.clock.at); err != nil {
+		return err
+	}
+	melis.healthCase = sc.healthCase
+	if err := s.ensureMelisEncounter(ctx, sc, story.visit); err != nil {
+		return err
+	}
+	s.clock.at = at(story.visit, 11, 0)
 	caseID := sc.healthCase
 	if story.physioReport, err = s.ensurePhysioReport(ctx, sc, physioReportSpec{
 		person: melis.person, who: melis.label, caseID: &caseID, issued: story.visit,
@@ -224,7 +236,7 @@ func (s *seeder) ensureMelisEncounter(ctx context.Context, sc *scenario, visit t
 	rc := rcOrganization(sc.tenant, sc.provider, sc.hospitalOrg,
 		healthapp.PermissionCaseRead, healthapp.PermissionCaseManage,
 		healthapp.PermissionClinicalRead)
-	started := visit.Add(9 * time.Hour)
+	started := at(visit, 9, 15)
 	ended := started.Add(30 * time.Minute)
 	encounter, err := s.biz.health.CreateEncounter(ctx, rc, healthapp.NewEncounterInput{
 		CaseID: sc.healthCase, EncounterType: "OUTPATIENT", StartedAt: started, EndedAt: &ended,
@@ -304,7 +316,10 @@ func (s *seeder) ensureClaimAuthorization(ctx context.Context, sc *scenario, who
 			who.label, serviceCode, request.Status)
 	}
 	validFrom := s.clock.at
-	validTo := day(s.baseNow()).AddDate(0, 0, 60)
+	// Sixty days on, to the end of that day in Türkiye (23:59:59 at UTC+3). The product reads
+	// valid_to as an instant - the expiry sweep compares it with now and the notification
+	// prints its date - so the last second of the day is what "valid to that day" means.
+	validTo := at(s.baseNow().AddDate(0, 0, 60), 20, 59).Add(59 * time.Second)
 	view, err := s.biz.authorizations.Create(ctx,
 		rcTenant(sc.tenant, sc.doctor, authorizationapp.PermissionManage),
 		authorizationapp.NewAuthorizationInput{

@@ -69,6 +69,25 @@ const (
 	shortPayment    = "2000"
 )
 
+// The days, counted back from today, on which the payer decided the four finished icmals. A
+// settlement falls due thirty days after its icmal is decided, so these are also what leave
+// scenario 3's settlement four days from due, and the paid and the short-paid settlements a week
+// and ten days behind: the two days the reconciliation reads.
+//
+// Each finished icmal bills the calendar month before the one it was decided in, and its
+// invoices are dated a few days before that month ended; the days differ per icmal, so no two
+// of them hand out the same service days and nothing looks like a duplicate.
+const (
+	decidedShortPaidDaysAgo = 40
+	decidedMelisDaysAgo     = 37
+	decidedSettlingDaysAgo  = 26
+	decidedApprovedDaysAgo  = 25
+
+	// melisInvoiceDaysBeforeEnd dates the invoices of the demo member's icmal the day before
+	// its month ended; her sessions end the day before that (see melisDates).
+	melisInvoiceDaysBeforeEnd = 1
+)
+
 // ensureBillingStory builds every invoice, icmal and settlement the guide opens on.
 //
 // The order matters and it is the order of the guide: the provider's side first (an unsendable
@@ -80,9 +99,9 @@ func (s *seeder) ensureBillingStory(ctx context.Context, sc *scenario) error {
 
 	// Scenario 1. The draft whose allocation is 300 short of its header, so "Gönder" is
 	// refused and says why; and the submitted invoice sitting in a draft icmal, so the next
-	// step of the same scenario has something to send. Each icmal covers the month its
-	// invoices were raised in.
-	s.clock.at = today
+	// step of the same scenario has something to send. Both were entered this morning, and
+	// the draft icmal collects the month that is still running.
+	s.clock.at = s.earlierToday(90 * time.Minute)
 	if err := s.ensureDraftInvoiceWithGap(ctx, sc); err != nil {
 		return err
 	}
@@ -90,17 +109,17 @@ func (s *seeder) ensureBillingStory(ctx context.Context, sc *scenario) error {
 		return err
 	}
 
-	// Scenario 2. An icmal already under review: three invoices, two of them answered by the
-	// financial reviewer and one still saying "Karar bekliyor".
-	s.clock.at = today.AddDate(0, 0, -5)
-	if err := s.ensureBatchUnderReview(ctx, sc, monthStart(s.clock.at)); err != nil {
+	// Scenario 2. An icmal already under review: three invoices of last month, sent this
+	// morning, two of them answered by the financial reviewer and one still saying "Karar
+	// bekliyor".
+	if err := s.ensureBatchUnderReview(ctx, sc, today); err != nil {
 		return err
 	}
 
 	// Scenario 3. An icmal decided 26 days ago, whose settlement therefore falls due in four
 	// days and is still waiting for the approver.
-	s.clock.at = today.AddDate(0, 0, -26)
 	if err := s.ensureSettledBatch(ctx, sc, settledBatchSpec{
+		Decided: today.AddDate(0, 0, -decidedSettlingDaysAgo), InvoiceDaysBeforeEnd: 0,
 		Invoices: []settledInvoice{{invoiceSettling, amountSettling,
 			claimSpec{who: "sevgi", service: serviceMRI, quantity: "1"}}},
 	}); err != nil {
@@ -112,9 +131,10 @@ func (s *seeder) ensureBillingStory(ctx context.Context, sc *scenario) error {
 	// signature sheet, approved and paid on the day it fell due a week ago. It is what makes
 	// one reconciliation day BALANCED, and it is the end of the chain her story starts at the
 	// provider desk's eligibility check.
-	s.clock.at = today.AddDate(0, 0, -37)
 	reportID := sc.melis.physioReport
 	if err := s.ensureSettledBatch(ctx, sc, settledBatchSpec{
+		Decided:              today.AddDate(0, 0, -decidedMelisDaysAgo),
+		InvoiceDaysBeforeEnd: melisInvoiceDaysBeforeEnd,
 		Invoices: []settledInvoice{
 			{invoicePaid, amountPaid, claimSpec{
 				who: "melis", service: serviceGPVisit, quantity: "1",
@@ -138,8 +158,8 @@ func (s *seeder) ensureBillingStory(ctx context.Context, sc *scenario) error {
 	// And one that the approver has released and the bank has not yet paid, due in five days.
 	// It is what puts a figure on the "ödenecek" row of the operations dashboard scenario 6
 	// opens on: that row counts APPROVED, POSTED and PARTIALLY_PAID and nothing else.
-	s.clock.at = today.AddDate(0, 0, -25)
 	if err := s.ensureSettledBatch(ctx, sc, settledBatchSpec{
+		Decided: today.AddDate(0, 0, -decidedApprovedDaysAgo), InvoiceDaysBeforeEnd: 2,
 		Invoices: []settledInvoice{{invoiceApproved, amountApproved,
 			claimSpec{who: "elif", service: serviceMRI, quantity: "1"}}},
 		Approve: true,
@@ -150,8 +170,8 @@ func (s *seeder) ensureBillingStory(ctx context.Context, sc *scenario) error {
 	// The one deliberate difference: a settlement that fell due ten days ago and that the bank
 	// paid 500 short. The reconciliation of that day catches it and raises the finance
 	// queue's work item, and it is the only thing in the demo world that is overdue.
-	s.clock.at = today.AddDate(0, 0, -40)
 	if err := s.ensureSettledBatch(ctx, sc, settledBatchSpec{
+		Decided: today.AddDate(0, 0, -decidedShortPaidDaysAgo), InvoiceDaysBeforeEnd: 3,
 		Invoices: []settledInvoice{{invoiceShortPaid, amountShortPaid,
 			claimSpec{who: "onur", service: serviceMRI, quantity: "1"}}},
 		Approve: true, Pay: true, PayAmount: shortPayment,
@@ -166,7 +186,7 @@ func (s *seeder) ensureBillingStory(ctx context.Context, sc *scenario) error {
 	// figure the provider's screen shows: a claim already allocated to a draft invoice is still
 	// APPROVED but is no longer invoiceable, so counting statuses here would leave the screen
 	// at zero while this step believed it had done its job.
-	s.clock.at = today
+	s.clock.at = s.earlierToday(30 * time.Minute)
 	invoiceable, err := s.invoiceableTotal(ctx, sc)
 	if err != nil {
 		return err
@@ -636,9 +656,15 @@ func (s *seeder) ensureDraftBatch(ctx context.Context, sc *scenario, periodFrom 
 // ensureBatchUnderReview is the state scenario 2 opens on: an icmal the provider has sent, that
 // the financial reviewer has worked partway through. Two invoices are answered and the third is
 // left alone — which is the "Karar bekliyor" row the guide asks the operator to cut by 500.
-func (s *seeder) ensureBatchUnderReview(ctx context.Context, sc *scenario,
-	periodFrom time.Time,
-) error {
+//
+// The icmal bills last month: its invoices are dated two days before that month ended, it was
+// sent this morning and the reviewer answered two of its invoices an hour later. Sent today, its
+// review item falls due well after the demo week, as an item only just raised does.
+func (s *seeder) ensureBatchUnderReview(ctx context.Context, sc *scenario, today time.Time) error {
+	periodFrom, periodTo := previousMonth(today)
+	back := s.clock.at
+	defer func() { s.clock.at = back }()
+	s.clock.at = at(periodTo.AddDate(0, 0, -2), 7, 0)
 	undecided, err := s.ensureSubmittedInvoice(ctx, sc, invoiceUndecided, amountUndecided,
 		claimSpec{who: "sevgi", service: servicePhysio, quantity: "10"})
 	if err != nil {
@@ -654,6 +680,7 @@ func (s *seeder) ensureBatchUnderReview(ctx context.Context, sc *scenario,
 	if err != nil {
 		return err
 	}
+	s.clock.at = s.earlierToday(4 * time.Hour)
 	batch, err := s.ensureBatch(ctx, sc, periodFrom,
 		[]uuid.UUID{undecided.ID, decidedA.ID, decidedB.ID})
 	if err != nil {
@@ -668,10 +695,11 @@ func (s *seeder) ensureBatchUnderReview(ctx context.Context, sc *scenario,
 	// nothing to do.
 	reviewer := rcTenant(sc.tenant, sc.reviewer, billingapp.PermissionRead,
 		billingapp.PermissionBatchReview)
-	for _, invoiceID := range []uuid.UUID{decidedA.ID, decidedB.ID} {
+	for i, invoiceID := range []uuid.UUID{decidedA.ID, decidedB.ID} {
 		if batchInvoiceDecided(batch, invoiceID) {
 			continue
 		}
+		s.clock.at = s.earlierToday(3*time.Hour - time.Duration(i)*10*time.Minute)
 		batch, err = s.biz.billing.ReviewBatchInvoice(ctx, reviewer, batch.Batch.ID, invoiceID,
 			billingapp.ReviewBatchInvoiceInput{Decision: billingdomain.DecisionApprove},
 			batch.Batch.RowVersion)
@@ -684,12 +712,17 @@ func (s *seeder) ensureBatchUnderReview(ctx context.Context, sc *scenario,
 	return nil
 }
 
-// settledBatchSpec is one whole icmal driven to a settlement: the invoices it carries, the cut
-// the reviewer takes off one of them, and whether the money was released and paid. The icmal
-// covers the month the seed's clock stands in, which is the month its invoices were raised in.
+// settledBatchSpec is one whole icmal driven to a settlement: the day the payer decided it, the
+// invoices it carries, the cut the reviewer takes off one of them, and whether the money was
+// released and paid. The icmal covers the calendar month before the one it was decided in.
 type settledBatchSpec struct {
-	Invoices []settledInvoice
-	Cut      *batchCut
+	// Decided is the day the reviewer decided the icmal; the settlement's due date follows
+	// from it.
+	Decided time.Time
+	// InvoiceDaysBeforeEnd dates the invoices that many days before the billed month ended.
+	InvoiceDaysBeforeEnd int
+	Invoices             []settledInvoice
+	Cut                  *batchCut
 	// Approve releases the money: the settlement leaves PENDING_APPROVAL for APPROVED.
 	Approve bool
 	// Pay enters the bank's reference against it, which is what marks it PAID. PayAmount is
@@ -721,11 +754,26 @@ type batchCut struct {
 // opened by the code that opens real ones — with the contract's payment term, the netted
 // recoveries and the due date that follows from the day the icmal was decided.
 //
+// The story is dated the way the work is done: the invoices a few days before the billed month
+// ended, the icmal sent once it had (two days before the decision, or on the month's first day
+// when the decision came sooner), the reviewer's answers on the morning of the decision, the
+// decision itself before noon, the approval the next morning and the payment on the due day.
+//
 //nolint:funlen,gocognit // one icmal from invoice to payment reads better whole
 func (s *seeder) ensureSettledBatch(ctx context.Context, sc *scenario, spec settledBatchSpec) error {
+	back := s.clock.at
+	defer func() { s.clock.at = back }()
+	decided := day(spec.Decided)
+	periodFrom, periodTo := previousMonth(decided)
+	sent := decided.AddDate(0, 0, -2)
+	if !sent.After(periodTo) {
+		sent = periodTo.AddDate(0, 0, 1)
+	}
+
 	first := spec.Invoices[0].Number
 	ids := make([]uuid.UUID, 0, len(spec.Invoices))
 	numbers := make(map[uuid.UUID]string, len(spec.Invoices))
+	s.clock.at = at(periodTo.AddDate(0, 0, -spec.InvoiceDaysBeforeEnd), 7, 0)
 	for _, item := range spec.Invoices {
 		invoice, err := s.ensureSubmittedInvoice(ctx, sc, item.Number, item.Amount, item.Claim)
 		if err != nil {
@@ -734,7 +782,8 @@ func (s *seeder) ensureSettledBatch(ctx context.Context, sc *scenario, spec sett
 		ids = append(ids, invoice.ID)
 		numbers[invoice.ID] = item.Number
 	}
-	batch, err := s.ensureBatch(ctx, sc, monthStart(s.clock.at), ids)
+	s.clock.at = at(sent, 7, 30)
+	batch, err := s.ensureBatch(ctx, sc, periodFrom, ids)
 	if err != nil {
 		return err
 	}
@@ -748,10 +797,12 @@ func (s *seeder) ensureSettledBatch(ctx context.Context, sc *scenario, spec sett
 	// it is the reviewer's first decision that moves it to UNDER_REVIEW.
 	if batch.Batch.Status == billingdomain.BatchSubmitted ||
 		batch.Batch.Status == billingdomain.BatchUnderReview {
+		s.clock.at = at(decided, 8, 0)
 		for _, member := range batch.Invoices {
 			if member.Decision != "" {
 				continue
 			}
+			s.clock.at = s.clock.at.Add(10 * time.Minute)
 			decision := billingapp.ReviewBatchInvoiceInput{Decision: billingdomain.DecisionApprove}
 			if spec.Cut != nil && numbers[member.InvoiceID] == spec.Cut.Invoice {
 				text := spec.Cut.ReasonText
@@ -765,12 +816,15 @@ func (s *seeder) ensureSettledBatch(ctx context.Context, sc *scenario, spec sett
 				return fmt.Errorf("decide %s: %w", numbers[member.InvoiceID], err)
 			}
 		}
+		s.clock.at = at(decided, 11, 0)
 		if batch, err = s.biz.billing.DecideBatch(ctx, reviewer, batch.Batch.ID,
 			batch.Batch.RowVersion); err != nil {
 			return fmt.Errorf("decide the icmal of %s: %w", first, err)
 		}
 	}
 
+	// The worker opens the settlement the moment the decision is published.
+	s.clock.at = at(decided, 11, 0)
 	delivery, err := s.readOutboxEvent(ctx, sc.tenant, batch.Batch.ID,
 		billingapp.BatchDecidedEvent)
 	if err != nil {
@@ -795,6 +849,7 @@ func (s *seeder) ensureSettledBatch(ctx context.Context, sc *scenario, spec sett
 		billingapp.PermissionSettlementRead, billingapp.PermissionSettlementApprove,
 		billingapp.PermissionSettlementRecordPayment)
 	if settlement.Settlement.Status == billingdomain.SettlementPendingApproval {
+		s.clock.at = at(decided.AddDate(0, 0, 1), 8, 0)
 		if settlement, err = s.biz.billing.ApproveSettlement(ctx, approver,
 			settlement.Settlement.ID, settlement.Settlement.RowVersion); err != nil {
 			return fmt.Errorf("approve the settlement of %s: %w", first, err)
@@ -810,7 +865,10 @@ func (s *seeder) ensureSettledBatch(ctx context.Context, sc *scenario, spec sett
 		if spec.PayAmount != "" {
 			amount = spec.PayAmount
 		}
-		paidAt := day(settlement.Settlement.DueDate)
+		// Paid by the bank in the morning of the due day (11:30 in Türkiye) and entered half an
+		// hour later, when the statement showed it.
+		paidAt := at(settlement.Settlement.DueDate, 8, 30)
+		s.clock.at = at(paidAt, 9, 0)
 		if settlement, err = s.biz.billing.CreatePaymentRecord(ctx, approver,
 			settlement.Settlement.ID, billingapp.CreatePaymentRecordInput{
 				ExternalReference: "EFT-" + first,
@@ -904,6 +962,11 @@ func (s *seeder) ensureDemoReimbursement(ctx context.Context, sc *scenario) erro
 		return nil
 	}
 
+	// Sent by the member this morning, as the member app sends one: the request, the receipt
+	// attached to it, then the reimbursement that wraps both.
+	back := s.clock.at
+	defer func() { s.clock.at = back }()
+	s.clock.at = s.earlierToday(2 * time.Hour)
 	requestID, err := s.ensureReimbursementRequest(ctx, sc)
 	if err != nil {
 		return err
@@ -912,6 +975,16 @@ func (s *seeder) ensureDemoReimbursement(ctx context.Context, sc *scenario) erro
 		documentdomain.ClassPersonal, "KAPSORA demo makbuzu")
 	if err != nil {
 		return err
+	}
+	// The receipt is linked to the request the way the member app links it, so the payer's
+	// screen of the reimbursement shows the receipt under the request it was sent with.
+	linker := rcPerson(sc.tenant, sc.member, sc.person, documentapp.PermissionLink)
+	linker.App = identity.AppMember
+	if _, err := s.biz.documents.LinkDocument(ctx, linker, receiptID, documentapp.NewLinkInput{
+		AggregateType: "SERVICE_REQUEST", AggregateID: requestID, DocumentTypeCode: "RECEIPT",
+		Purpose: "Ödeme makbuzu",
+	}); err != nil {
+		return fmt.Errorf("attach the receipt to the member's request: %w", err)
 	}
 	draft, err := s.biz.billing.CreateReimbursement(ctx, memberRC,
 		billingapp.CreateReimbursementInput{
@@ -977,7 +1050,10 @@ func (s *seeder) storeDemoDocument(ctx context.Context, tenantID, ownerID uuid.U
 	if ownerPersonID == nil {
 		owner = &ownerID
 	}
-	body := demoPDF(title, time.Now().UTC())
+	// The moment the file was produced, on the story's clock: the text inside the PDF is what
+	// a reviewer reads when they open it, and it must not say the paper is younger than the
+	// record it belongs to.
+	body := demoPDF(title, s.clock.at.UTC())
 	doc, err := s.biz.documents.StoreRendered(ctx, tenantID, documentapp.RenderedFile{
 		Filename: filename, ContentType: "application/pdf", Classification: classification,
 		Body: body, OwnerOrganizationID: owner, OwnerPersonID: ownerPersonID, Action: "document.seed.store",

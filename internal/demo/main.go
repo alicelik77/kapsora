@@ -434,11 +434,14 @@ func (s *seeder) demo(ctx context.Context) error {
 	// The demo people. The first five are M1's; the six below them are the ones the six
 	// scenarios of scripts/demo/KAPSORA-Demo-Rehberi.html are walked as, and their names are
 	// the guide's own so that a reader of the guide and a reader of the account table are
-	// looking at the same person.
+	// looking at the same person. The login screen's demo account cards
+	// (web/packages/ui/src/DemoAccounts.tsx) and the mock world name the same people, and a
+	// test holds the cards to these names: the header after a sign-in must say whom the card
+	// said.
 	users := []struct{ username, name string }{
-		{"admin.a", "Ayşe Admin"},
+		{"admin.a", "Ayşe Yönetici"},
 		{"reviewer.a", "Rıza Değerlendirici"},
-		{"provider.a", "Pınar Sağlayıcı"},
+		{"provider.a", "Pelin Sağlayıcı"},
 		{"admin.b", "Burak Admin"},
 		{"both.ab", "Deniz Denetçi"},
 		{"financial.reviewer", "Fuat Mali Değerlendirici"},

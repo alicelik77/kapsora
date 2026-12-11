@@ -118,8 +118,10 @@ func TestSeedDemoBuildsTheGuideScenariosAndIsIdempotent(t *testing.T) {
 			t.Fatalf("pass %d: seed demo: %v", pass, err)
 		}
 		assertDemoAccounts(t, h)
+		assertDemoCardNames(t, h)
 		assertStaffMember(t, h)
 		assertDemoScenarioStates(t, h, s)
+		assertDemoChronology(t, h)
 		counts := demoRowCounts(t, h)
 		if pass == 1 {
 			first = counts

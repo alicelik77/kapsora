@@ -175,6 +175,39 @@ func (s *seeder) baseNow() time.Time {
 	return time.Now()
 }
 
+// present is the moment the demo world is handed over: the instant today() is the day of.
+func (s *seeder) present() time.Time {
+	if s.nowFn != nil {
+		return s.nowFn().UTC()
+	}
+	return s.baseNow().UTC()
+}
+
+// earlierToday is a moment `back` before the present, but never on an earlier day: what the
+// story says happened today happened this morning, not yesterday and not after the hand-over.
+func (s *seeder) earlierToday(back time.Duration) time.Time {
+	now := s.present()
+	if at := now.Add(-back); !at.Before(day(now)) {
+		return at
+	}
+	return day(now)
+}
+
+// at is hh:mm UTC on the day of t. Past days of the story are dated in office hours
+// (07:00-14:00 UTC is 10:00-17:00 in Türkiye), so a screen never shows a decision taken at
+// three in the morning.
+func at(t time.Time, hour, minute int) time.Time {
+	return day(t).Add(time.Duration(hour)*time.Hour + time.Duration(minute)*time.Minute)
+}
+
+// previousMonth is the calendar month before the one t falls in: the period an icmal covers
+// when it is sent and decided in t's month. An icmal is decided after the month it bills has
+// ended, never inside it.
+func previousMonth(t time.Time) (from, to time.Time) {
+	to = monthStart(t).AddDate(0, 0, -1)
+	return monthStart(to), to
+}
+
 // rcTenant is a trusted tenant-wide seed caller with only the explicitly named permissions.
 // Services that consume permission provenance receive the corresponding TENANT scope.
 //
@@ -324,9 +357,11 @@ func (s *seeder) ensureBusinessScenario(ctx context.Context, tenantID uuid.UUID,
 		{"reimbursement", s.ensureDemoReimbursement},
 		{"accommodation", s.ensureDemoAccommodation},
 		{"reconciliation", s.ensureDemoReconciliation},
-		// Last, and on its own: the staff member's files belong to a second person, and none of
-		// the steps above reads anything of hers.
+		// The staff member's files belong to a second person, and none of the steps above reads
+		// anything of hers.
 		{"staff member", s.ensureStaffMemberFiles},
+		// Last: the work items every step above raised, dated by the records they are about.
+		{"work item dates", s.ensureWorkItemDates},
 	}
 	for _, st := range steps {
 		if err := st.run(ctx, sc); err != nil {

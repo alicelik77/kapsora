@@ -118,9 +118,10 @@ func (s *seeder) ensureRoomType(ctx context.Context, rc identity.RequestContext,
 	return record.ID, nil
 }
 
-// ensureDemoReconciliation runs the daily comparison for the two days the settlements above fall
-// due on: the day the paid one was due, which balances, and today, on which one settlement is
-// still unpaid and therefore a difference.
+// ensureDemoReconciliation runs the daily comparison for the two days the paid settlements above
+// fell due on: the demo member's, paid in full, which balances, and the one the bank paid 500
+// short, which is a difference. Both runs are made now, as the nightly job's catch-up would make
+// them, so they are dated today.
 //
 // It is the scheduler's own entry point — `Reconcile` is what `scheduler.BillingReconcile` calls
 // — given the work item port the scheduler gives it, so a differing run raises its item into the
@@ -135,9 +136,13 @@ func (s *seeder) ensureDemoReconciliation(ctx context.Context, sc *scenario) err
 	today := day(s.baseNow())
 	// The days the two paid settlements fell due on: the demo member's icmal, paid in full, and
 	// the one the bank paid short. They are worked out the way the settlements were dated — the
-	// contract's thirty days applied to the day each icmal was decided (37 and 40 days ago) — so
-	// a change to either figure moves both together.
-	days := []time.Time{today.AddDate(0, 0, -7), today.AddDate(0, 0, -10)}
+	// contract's thirty days applied to the day each icmal was decided — so a change to either
+	// figure moves both together.
+	const paymentTermDays = 30
+	days := []time.Time{
+		today.AddDate(0, 0, paymentTermDays-decidedMelisDaysAgo),
+		today.AddDate(0, 0, paymentTermDays-decidedShortPaidDaysAgo),
+	}
 	s.clock.at = s.baseNow().UTC()
 	for _, when := range days {
 		found := false
