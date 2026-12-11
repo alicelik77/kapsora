@@ -1,5 +1,5 @@
 import type { LedgerEntry } from '@kapsora/api-client';
-import { useTranslation } from '@kapsora/i18n';
+import { formatQuantity, useTranslation } from '@kapsora/i18n';
 
 const fields = [
   ['deltaTotal', 'entitlements.columns.total'],
@@ -9,7 +9,10 @@ const fields = [
   ['deltaExpired', 'entitlements.columns.expired'],
 ] as const;
 
-/** A movement may transfer balance between buckets without changing the total. */
+/**
+ * A movement may transfer balance between buckets without changing the total. Each delta is the
+ * server's exact decimal, grouped for reading by the shared formatter ("-1,5", not "-1.500000").
+ */
 export function LedgerDeltas({ entry }: { entry: LedgerEntry }) {
   const { t } = useTranslation();
   const changed = fields.filter(([field]) => !/^-?0+(?:\.0+)?$/.test(entry[field]));
@@ -19,7 +22,7 @@ export function LedgerDeltas({ entry }: { entry: LedgerEntry }) {
       {changed.map(([field, label]) => (
         <div key={field} className="flex flex-wrap gap-x-1.5">
           <dt className="text-fg-muted">{t(label)}:</dt>
-          <dd className="font-mono">{entry[field]}</dd>
+          <dd className="font-mono tabular-nums">{formatQuantity(entry[field]) || entry[field]}</dd>
         </div>
       ))}
     </dl>

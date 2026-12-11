@@ -327,3 +327,22 @@ it('shows first-load retry, filtered emptiness, and narrow cards without restric
   expect(people).not.toHaveBeenCalled();
   expect(organizations).not.toHaveBeenCalled();
 });
+
+it('shows the decided total a claim carries and a dash for one still undecided', async () => {
+  const decided = {
+    ...claim(1, 'APPROVED'),
+    approvedTotal: '1250.5',
+    payerTotal: '1000',
+    memberTotal: '250.5',
+    currencyCode: 'TRY',
+  } as Claim;
+  const undecided = claim(2, 'PENDING_FINANCIAL');
+  await open('/claims', (services) => {
+    vi.spyOn(services.ops.claims, 'list').mockResolvedValue(page([decided, undecided]));
+  });
+  const table = await screen.findByTestId('claim-table');
+  expect(within(table).getByRole('columnheader', { name: 'Onaylanan toplam' })).toBeInTheDocument();
+  const totals = await within(table).findAllByTestId('claim-approved-total');
+  // The figure is the server's sum, printed as sent; an undecided claim is a dash, not 0,00.
+  expect(totals.map((cell) => cell.textContent)).toEqual(['1.250,50 TRY', '—']);
+});

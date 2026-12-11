@@ -59,10 +59,16 @@ export function ReimbursementPage() {
     isSuccess: receipt.isSuccess,
     isFetching: receipt.isFetching,
   });
-  const service = definitions.data?.items.find((d) => d.id === record.serviceDefinitionId)?.name;
+  // The record names its service and provider; the catalogue read is only for a record without.
+  const service =
+    record.serviceName ??
+    definitions.data?.items.find((d) => d.id === record.serviceDefinitionId)?.name;
   const lines: ReceiptLine[] = [
     { label: t('billing.member.service'), value: service ?? '…' },
     { label: t('billing.member.serviceDate'), value: formatDate(record.serviceDate) },
+    ...(record.providerName
+      ? [{ label: t('billing.member.provider'), value: record.providerName }]
+      : []),
     {
       label: t('billing.member.requested'),
       value: money(record.requestedAmount, record.currencyCode),

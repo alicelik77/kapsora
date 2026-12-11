@@ -73,8 +73,12 @@ export function ReimbursementsPage() {
                     {t(`billing.reimbursementStatus.${r.status}`)}
                   </Badge>
                 </span>
+                {r.serviceName ? (
+                  <span className="mt-1 block text-sm font-medium">{r.serviceName}</span>
+                ) : null}
                 <span className="text-fg-muted mt-1 block text-sm">
                   {formatDate(r.serviceDate)}
+                  {r.providerName ? ` · ${r.providerName}` : ''}
                 </span>
                 <span className="mt-1 grid gap-0.5 text-sm">
                   <span className="flex flex-wrap justify-between gap-x-3">

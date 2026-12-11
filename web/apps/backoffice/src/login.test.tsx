@@ -46,7 +46,7 @@ describe('the sign-in screen', () => {
     const user = userEvent.setup();
     const list = await screen.findByTestId('demo-accounts');
     // One sign-in for all three apps: the list names every demo account, not only this app's.
-    for (const name of ['Burak Faturalama', 'Hak sahibi', 'Deniz Çalışan']) {
+    for (const name of ['Burak Faturalama', 'Melis Üye', 'Deniz Çalışan']) {
       expect(within(list).getByRole('button', { name: new RegExp(name) })).toBeInTheDocument();
     }
     await user.click(within(list).getByRole('button', { name: /Fuat Mali Değerlendirici/ }));

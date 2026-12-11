@@ -11,9 +11,9 @@ import { problemOf } from '../problems';
 
 /**
  * Statuses past the decision. The claim was decided and has moved on to an invoice, a batch
- * or a settlement; the readiness read only answers APPROVED and PARTIALLY_APPROVED claims
- * (409 CLAIM_NOT_DECIDED otherwise) and the claim itself carries no total, so the screen
- * says the claim is decided and where its amount is, and invents no figure.
+ * or a settlement. The claim carries its decided total when every line of its current version
+ * is decided; an older record without it says the claim is decided and where its amount is,
+ * and invents no figure.
  */
 const PAST_DECISION: ReadonlySet<Claim['status']> = new Set([
   'INVOICED',
@@ -23,14 +23,18 @@ const PAST_DECISION: ReadonlySet<Claim['status']> = new Set([
 ]);
 
 /**
- * What a decided claim cost, as the server summed it. The list carries lines and not totals,
- * and this screen adds nothing up: the figure is the readiness answer's approved total, read
- * once per decided claim. An undecided claim has no total yet and says so.
+ * What a decided claim cost, as the server summed it; this screen adds nothing up. The row
+ * carries `approvedTotal` once every line is decided. Only a decided row without it falls back
+ * to the readiness answer, read once per such claim. An undecided claim has no total yet and
+ * says so.
  */
 function TotalCell({ claim }: { claim: Claim }) {
   const { t } = useTranslation();
   const decided = claim.status === 'APPROVED' || claim.status === 'PARTIALLY_APPROVED';
-  const readiness = useReadiness(claim.id, decided);
+  const onRow = Boolean(claim.approvedTotal && claim.currencyCode);
+  const readiness = useReadiness(claim.id, decided && !onRow);
+  if (onRow && claim.status !== 'CANCELLED')
+    return <>{formatMoney(claim.approvedTotal!, claim.currencyCode!)}</>;
   // A rejected claim's approved total is a decided fact — nothing was approved — and a
   // cancelled one has no total at all; neither is waiting for anything.
   if (claim.status === 'REJECTED')
@@ -64,8 +68,10 @@ export function HealthTab({ personId }: { personId: string }) {
   // The claim and the case carry the provider's id, not its name, and reading the name
   // needs organization.read. A column that would be a dash for every row does not exist.
   const canReadOrganizations = usePermission('organization.read');
-  const cases = useCasesOfPerson(personId);
-  const claims = useClaimsOfPerson(personId);
+  // Each section asks only what the role may read: a refused read inside a tab is a trace id
+  // the reader can do nothing with.
+  const cases = useCasesOfPerson(personId, canReadCases);
+  const claims = useClaimsOfPerson(personId, canReadClaims);
 
   return (
     <div className="grid min-w-0 gap-6" data-testid="health-tab">

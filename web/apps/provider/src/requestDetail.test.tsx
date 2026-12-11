@@ -59,10 +59,15 @@ async function openApprovedRequest(arrange: (request: Request, template: Case) =
   return { request, next: await screen.findByTestId('request-next-action') };
 }
 
-function openCaseFor(request: Request, template: Case, serviceRequestId: string | null) {
+function openCaseFor(
+  request: Request,
+  template: Case,
+  serviceRequestId: string | null,
+  id = '0199aaaa-0000-7000-8000-00000000c0de',
+) {
   const row: Case = {
     ...template,
-    id: '0199aaaa-0000-7000-8000-00000000c0de',
+    id,
     tenantId: request.tenantId,
     personId: request.personId,
     enrollmentId: request.enrollmentId,
@@ -115,6 +120,38 @@ it('names the case opened from this very request and offers no second one', asyn
   ).toBeTruthy();
   expect(within(next).queryByRole('link', { name: 'Ayrı vaka aç' })).toBeNull();
   expect(within(next).queryByRole('link', { name: 'Vaka aç' })).toBeNull();
+});
+
+it('prefers the case opened from this request over another open case of the person', async () => {
+  let linked: { id: string } | undefined;
+  const { next } = await openApprovedRequest((request, template) => {
+    // An unrelated open case first, so a person-level match would find it before the linked one.
+    openCaseFor(request, template, null, '0199aaaa-0000-7000-8000-00000000c0d1');
+    linked = openCaseFor(request, template, request.id, '0199aaaa-0000-7000-8000-00000000c0d2');
+  });
+  const go = await within(next).findByRole('link', { name: 'Açık vakaya git' });
+  expect(go).toHaveAttribute('href', `/cases/${linked!.id}`);
+  expect(
+    within(next).getByText(
+      'Bu talep için açılmış bir vaka var. Hizmeti o vakada kaydedin veya yetkiyi inceleyin.',
+    ),
+  ).toBeTruthy();
+  expect(within(next).queryByRole('link', { name: 'Vaka aç' })).toBeNull();
+  expect(within(next).queryByRole('link', { name: 'Ayrı vaka aç' })).toBeNull();
+});
+
+it('names the requested services from the request itself', async () => {
+  let names: string[] = [];
+  await openApprovedRequest((request) => {
+    const version = api.world.serviceRequestVersions.find(
+      (v) => v.serviceRequestId === request.id && v.versionNo === request.currentVersionNo,
+    )!;
+    names = version.items.map(
+      (item) => api.world.serviceDefinitions.find((d) => d.id === item.serviceDefinitionId)!.name,
+    );
+  });
+  for (const name of names) expect((await screen.findAllByText(name)).length).toBeGreaterThan(0);
+  expect(screen.queryByText('Hizmet adı görüntülenemiyor')).toBeNull();
 });
 
 it('gives read-only staff a draft inspection step without offering edit or submit', async () => {

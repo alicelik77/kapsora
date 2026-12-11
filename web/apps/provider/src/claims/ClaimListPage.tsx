@@ -1,6 +1,6 @@
 import type { Claim, ClaimStatus } from '@kapsora/api-client';
 import { useSession, useTenantId } from '@kapsora/auth';
-import { formatDate, useTranslation } from '@kapsora/i18n';
+import { formatDate, formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Button,
@@ -83,6 +83,16 @@ const COPY = {
 function NameCell({ personId }: { personId: string }) {
   const name = usePersonName(personId);
   return <>{name === undefined ? '…' : (name ?? '—')}</>;
+}
+
+/**
+ * The claim's approved total as the server summed it, present once every line of the current
+ * version is decided. An undecided claim has no total: a dash, never a zero.
+ */
+function approvedTotalOf(claim: Claim): string {
+  return claim.approvedTotal && claim.currencyCode
+    ? formatMoney(claim.approvedTotal, claim.currencyCode)
+    : '—';
 }
 
 function ClaimLink({
@@ -261,6 +271,14 @@ export function ClaimListPage() {
                 {claim.lines.length} {t('claims.columns.lines').toLowerCase()} · v
                 {claim.currentVersionNo}
               </p>
+              {claim.approvedTotal ? (
+                <p className="flex justify-between gap-3 text-sm">
+                  <span className="text-fg-muted">{t('claims.columns.total')}</span>
+                  <span className="font-mono tabular-nums" data-testid="claim-approved-total">
+                    {approvedTotalOf(claim)}
+                  </span>
+                </p>
+              ) : null}
               <p className="text-fg-muted min-w-0 break-words text-sm">{nextStep(claim)}</p>
             </li>
           ))}
@@ -276,6 +294,7 @@ export function ClaimListPage() {
                 <TH>{t('claims.columns.serviceDates')}</TH>
                 <TH className="text-right">{t('claims.columns.lines')}</TH>
                 <TH className="text-right">{t('claims.columns.version')}</TH>
+                <TH className="text-right">{t('claims.columns.total')}</TH>
               </TR>
             </THead>
             <TBody>
@@ -297,6 +316,12 @@ export function ClaimListPage() {
                   </TD>
                   <TD className="text-right font-mono">{row.lines.length}</TD>
                   <TD className="text-right font-mono">v{row.currentVersionNo}</TD>
+                  <TD
+                    className="text-right font-mono whitespace-nowrap tabular-nums"
+                    data-testid="claim-approved-total"
+                  >
+                    {approvedTotalOf(row)}
+                  </TD>
                 </TR>
               ))}
             </TBody>

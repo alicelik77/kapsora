@@ -1,6 +1,6 @@
 import type { Claim, ClaimStatus } from '@kapsora/api-client';
 import { usePermission, useSession, useTenantId } from '@kapsora/auth';
-import { formatDate, useTranslation } from '@kapsora/i18n';
+import { formatDate, formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Button,
@@ -82,6 +82,17 @@ function PersonCell({ personId }: { personId: string }) {
   const name = usePersonName(personId);
   return <>{name === undefined ? '…' : (name ?? '—')}</>;
 }
+/**
+ * The claim's approved total as the server summed it. It is on the row only once every line of
+ * the current version is decided; until then the claim has no total and the cell says so with
+ * a dash rather than a zero that would read as a refusal.
+ */
+function approvedTotalOf(claim: Claim): string {
+  return claim.approvedTotal && claim.currencyCode
+    ? formatMoney(claim.approvedTotal, claim.currencyCode)
+    : '—';
+}
+
 function ProviderCell({ organizationId }: { organizationId: string }) {
   const name = useOrganizationName(organizationId);
   return <>{name === undefined ? '…' : (name ?? '—')}</>;
@@ -262,6 +273,14 @@ export function ClaimListPage() {
                 {formatDate(row.serviceDateFrom)} – {formatDate(row.serviceDateTo)} ·{' '}
                 {row.lines.length} {t('claims.columns.lines').toLowerCase()}
               </p>
+              {row.approvedTotal ? (
+                <p className="flex justify-between gap-3 text-sm">
+                  <span className="text-fg-muted">{t('claims.columns.total')}</span>
+                  <span className="font-mono tabular-nums" data-testid="claim-approved-total">
+                    {approvedTotalOf(row)}
+                  </span>
+                </p>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -276,6 +295,7 @@ export function ClaimListPage() {
                 {canReadOrganizations ? <TH>{t('claims.columns.provider')}</TH> : null}
                 <TH>{t('claims.columns.serviceDates')}</TH>
                 <TH className="text-right">{t('claims.columns.lines')}</TH>
+                <TH className="text-right">{t('claims.columns.total')}</TH>
               </TR>
             </THead>
             <TBody>
@@ -310,6 +330,12 @@ export function ClaimListPage() {
                     {formatDate(row.serviceDateFrom)} – {formatDate(row.serviceDateTo)}
                   </TD>
                   <TD className="text-right font-mono">{row.lines.length}</TD>
+                  <TD
+                    className="text-right font-mono whitespace-nowrap tabular-nums"
+                    data-testid="claim-approved-total"
+                  >
+                    {approvedTotalOf(row)}
+                  </TD>
                 </TR>
               ))}
             </TBody>

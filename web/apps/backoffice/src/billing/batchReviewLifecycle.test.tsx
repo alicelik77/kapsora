@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { createMockServer } from '@kapsora/api-client/mocks/node';
-import { initI18n } from '@kapsora/i18n';
+import { formatMoney, initI18n } from '@kapsora/i18n';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -119,6 +119,32 @@ describe('batch review lifecycle', () => {
     batch.payerOrganizationId = null;
     await mount();
     expect(screen.getByTestId('batch-payer')).toHaveTextContent('adı belirtilmemiş ödeyen');
+  });
+
+  it('shows the server’s cut beside an invoice approved below what was sent', async () => {
+    const { batch } = await mount();
+    const cut = api.world.batchInvoices.find(
+      (item) => item.batchId === batch.id && item.decision === 'CUT',
+    )!;
+    const number = api.world.invoices.find((item) => item.id === cut.invoiceId)!.invoiceNumber;
+    const cents = (text: string) => {
+      const [whole, fraction = ''] = text.split('.');
+      return BigInt(whole!) * 100n + BigInt((fraction + '00').slice(0, 2));
+    };
+    const difference = cents(cut.submittedAmount) - cents(cut.approvedAmount!);
+    const expected = formatMoney(
+      `${difference / 100n}.${String(difference % 100n).padStart(2, '0')}`,
+      'TRY',
+    );
+    const row = within(screen.getByTestId('review-table'))
+      .getAllByTestId('review-row')
+      .find((item) => item.textContent?.includes(number))!;
+    expect(within(row).getByTestId('row-cut')).toHaveTextContent(expected);
+    // An unanswered invoice has no cut yet: a dash, never a zero.
+    const pending = within(screen.getByTestId('review-table'))
+      .getAllByTestId('review-row')
+      .find((item) => within(item).queryByText('Karar bekliyor'))!;
+    expect(within(pending).queryByText(formatMoney('0', 'TRY'))).toBeNull();
   });
 
   it('starts unanswered decisions blank and preserves the exact cut amount', async () => {

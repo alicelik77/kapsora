@@ -2395,6 +2395,10 @@
       "createdAt": "Created",
       "total": "Approved total"
     },
+    "totals": {
+      "title": "Decided totals",
+      "note": "The sum of the latest decision on every line."
+    },
     "filters": {
       "status": "Status",
       "all": "All"
@@ -3550,6 +3554,7 @@
       "asOf": "As of",
       "claimsByStatus": "Claims by status",
       "claimAging": "Pending claim age",
+      "claimAgingEmpty": "No claim is waiting for a decision.",
       "aging": {
         "D0_1": "0–1 days",
         "D2_7": "2–7 days",

@@ -1,6 +1,6 @@
 import type { CreateInvoice, Invoice, PatchInvoiceDraft } from '@kapsora/api-client';
 import { usePermission } from '@kapsora/auth';
-import { formatDate, formatMoney, useTranslation } from '@kapsora/i18n';
+import { formatDate, formatMoney, formatQuantity, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Breadcrumb,
@@ -607,6 +607,62 @@ function HeaderFields({
   );
 }
 
+/**
+ * The header of an invoice that can no longer be edited here — sent, decided, or read by a role
+ * without `invoice.manage` — read back as labelled values: the money formatted with its
+ * currency, the date as a date, and no greyed input that looks editable and is not.
+ */
+function HeaderSummary({ record }: { record: Invoice }) {
+  const { t } = useTranslation();
+  const payer = record.payerOrganizationId
+    ? record.payerName?.trim() ||
+      `${t('billing.provider.batchPayerUnknown')} (${record.payerOrganizationId})`
+    : t('billing.provider.batchPayerUnnamed');
+  const money = (value: string | null | undefined) =>
+    value ? formatMoney(value, record.currencyCode) : '—';
+  return (
+    <div className="grid gap-4 md:grid-cols-2" data-testid="invoice-header-summary">
+      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm [&>dd]:min-w-0 [&>dd]:break-words">
+        <dt className="text-fg-muted">{t('billing.provider.number')}</dt>
+        <dd className="font-mono">{record.invoiceNumber}</dd>
+        <dt className="text-fg-muted">{t('billing.provider.date')}</dt>
+        <dd>{formatDate(record.invoiceDate)}</dd>
+        <dt className="text-fg-muted">{t('billing.provider.domain')}</dt>
+        <dd>{record.domainCode ? t(`catalog.domains.${record.domainCode}`) : '—'}</dd>
+        <dt className="text-fg-muted">{t('billing.provider.batchPayerLabel')}</dt>
+        <dd>{payer}</dd>
+        {record.vatRate ? (
+          <>
+            <dt className="text-fg-muted">{t('billing.provider.vatRate')}</dt>
+            <dd className="font-mono tabular-nums">%{formatQuantity(record.vatRate)}</dd>
+          </>
+        ) : null}
+        {record.notes ? (
+          <>
+            <dt className="text-fg-muted">{t('billing.provider.notes')}</dt>
+            <dd>{record.notes}</dd>
+          </>
+        ) : null}
+      </dl>
+      <dl className="grid max-w-sm grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
+        <dt className="text-fg-muted">{t('billing.provider.lineExtension')}</dt>
+        <dd className="text-right font-mono tabular-nums" data-testid="invoice-header-net">
+          {money(record.lineExtensionAmount)}
+        </dd>
+        <dt className="text-fg-muted">{t('billing.provider.tax')}</dt>
+        <dd className="text-right font-mono tabular-nums">{money(record.taxAmount)}</dd>
+        <dt className="font-medium">{t('billing.provider.payable')}</dt>
+        <dd
+          className="text-right font-mono font-semibold tabular-nums"
+          data-testid="invoice-header-payable"
+        >
+          {money(record.payableAmount)}
+        </dd>
+      </dl>
+    </div>
+  );
+}
+
 export function InvoicePage() {
   const { invoiceId } = useParams({ from: '/app/billing/invoices/$invoiceId' });
   const search = useSearch({ from: '/app/billing/invoices/$invoiceId' });
@@ -957,6 +1013,7 @@ function InvoiceDetailDraft({
 
       {!sourceError ? (
         <ElectronicNumberPanel
+          status={record.status}
           invoiceId={invoiceId}
           invoiceEtag={etag}
           reference={record.invoiceNumber}
@@ -966,24 +1023,28 @@ function InvoiceDetailDraft({
       <Card>
         <h2 className="text-base font-semibold">{t('billing.provider.invoice')}</h2>
         <div className="mt-3">
-          <HeaderFields
-            form={opened}
-            set={set}
-            onSubmit={saveHeader}
-            disabled={!isDraft || !canManage || busy || conflict || Boolean(sourceError)}
-            payerOptions={payerOptions}
-            payerIssue={payerIssue}
-            persistedPayer={
-              record.payerOrganizationId
-                ? {
-                    id: record.payerOrganizationId,
-                    displayName:
-                      record.payerName?.trim() ||
-                      `${t('billing.provider.batchPayerUnknown')} (${record.payerOrganizationId})`,
-                  }
-                : null
-            }
-          />
+          {!isDraft || !canManage ? (
+            <HeaderSummary record={record} />
+          ) : (
+            <HeaderFields
+              form={opened}
+              set={set}
+              onSubmit={saveHeader}
+              disabled={!isDraft || !canManage || busy || conflict || Boolean(sourceError)}
+              payerOptions={payerOptions}
+              payerIssue={payerIssue}
+              persistedPayer={
+                record.payerOrganizationId
+                  ? {
+                      id: record.payerOrganizationId,
+                      displayName:
+                        record.payerName?.trim() ||
+                        `${t('billing.provider.batchPayerUnknown')} (${record.payerOrganizationId})`,
+                    }
+                  : null
+              }
+            />
+          )}
         </div>
         <ProblemAlert problem={issue ? problemOf(issue) : null} className="mt-3" />
         {sourceError ? (

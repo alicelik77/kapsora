@@ -234,6 +234,11 @@ export function batchHandlers(api: MockApi): HttpHandler[] {
     if (member.approvedAmount !== null) {
       view.approvedAmount = amount(toMicros(member.approvedAmount));
     }
+    // What the payer took off, as the server computes it: submitted minus approved, on an
+    // answered invoice only — zero on an approval, the whole amount on a return or a reject.
+    if (member.decision && member.approvedAmount !== null) {
+      view.cutAmount = amount(toMicros(member.submittedAmount) - toMicros(member.approvedAmount));
+    }
     if (member.reasonCode) view.reasonCode = member.reasonCode;
     if (member.reasonText) view.reasonText = member.reasonText;
     if (member.decidedBy) {

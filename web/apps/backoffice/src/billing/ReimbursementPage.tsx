@@ -47,7 +47,11 @@ export function ReimbursementPage() {
   const record = reimbursement.data?.data ?? null;
   const etag = reimbursement.data?.etag ?? '';
   const person = usePersonName(record?.personId);
-  const provider = useOrganizationName(record?.providerOrganizationId);
+  // The record carries the provider's and the service's names; only a record without them
+  // (a command's answer that read the header alone) falls back to the directory and catalogue.
+  const lookedUpProvider = useOrganizationName(
+    record?.providerName ? null : record?.providerOrganizationId,
+  );
   const definitions = useDefinitionOptions();
   const [choice, setChoice] = useState<Choice>('APPROVE');
   const [approvedAmount, setApprovedAmount] = useState('');
@@ -66,12 +70,15 @@ export function ReimbursementPage() {
     record.status === 'APPROVED' ||
     record.status === 'PARTIALLY_APPROVED' ||
     record.status === 'PAYMENT_ORDERED';
+  const provider = record.providerName ?? lookedUpProvider;
   // A reviewer without the catalogue grant is told nothing rather than kept waiting.
-  const service = definitions.isError
-    ? null
-    : definitions.data
-      ? (definitions.data.find((d) => d.value === record.serviceDefinitionId)?.label ?? null)
-      : undefined;
+  const service = record.serviceName
+    ? record.serviceName
+    : definitions.isError
+      ? null
+      : definitions.data
+        ? (definitions.data.find((d) => d.value === record.serviceDefinitionId)?.label ?? null)
+        : undefined;
 
   function onDecide(e: FormEvent) {
     e.preventDefault();

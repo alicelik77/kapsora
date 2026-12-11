@@ -50,6 +50,7 @@ import {
   type StoredClaimVersion,
   type StoredHealthCase,
   type StoredPriceItem,
+  serviceLabelOf,
 } from './data';
 import type { MockApi, MockSession } from './handlers';
 import {
@@ -580,11 +581,13 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
   const projectLine = (row: StoredClaimLine, projection: Projection): Schemas['ClaimLine'] => {
     const clinical = projection === 'CLINICAL';
     const decision = decisionOf(row.id);
+    const { serviceName } = serviceLabelOf(world(), row.tenantId, row.serviceDefinitionId);
     return {
       id: row.id,
       lineNo: row.lineNo,
       serviceDefinitionId: row.serviceDefinitionId,
       serviceCode: serviceCodeOf(row.serviceDefinitionId),
+      ...(serviceName === undefined ? {} : { serviceName }),
       unitType: row.unitType,
       quantity: row.quantity,
       unitAmount: row.unitAmount,
@@ -611,10 +614,42 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
   ): Schemas['ClaimException'][] =>
     projection === 'CLINICAL' ? rows : rows.filter((e) => !CLINICAL_EXCEPTIONS.has(e.code));
 
+  /**
+   * The claim's decided totals, summed once on the way out as the server sums them: the latest
+   * decision of every line of the current version. Present only when every line is decided and
+   * the lines share one currency; a partly decided claim has no total yet.
+   */
+  const decidedTotals = (
+    version: StoredClaimVersion | undefined,
+  ): Pick<Schemas['Claim'], 'approvedTotal' | 'payerTotal' | 'memberTotal' | 'currencyCode'> => {
+    if (!version) return {};
+    const lines = linesOf(version.id);
+    if (lines.length === 0) return {};
+    const currencies = new Set(lines.map((l) => l.currencyCode));
+    if (currencies.size !== 1) return {};
+    let approved = 0n;
+    let payer = 0n;
+    let member = 0n;
+    for (const line of lines) {
+      const decision = decisionOf(line.id);
+      if (!decision) return {};
+      approved += toMicros(decision.approvedAmount);
+      payer += toMicros(decision.payerAmount);
+      member += toMicros(decision.memberAmount);
+    }
+    return {
+      approvedTotal: amount(approved),
+      payerTotal: amount(payer),
+      memberTotal: amount(member),
+      currencyCode: lines[0]!.currencyCode,
+    };
+  };
+
   const projectClaim = (row: StoredClaim, projection: Projection): Schemas['Claim'] => {
     const clinical = projection === 'CLINICAL';
     const version = versionOf(row.id, row.currentVersionNo);
     return {
+      ...decidedTotals(version),
       id: row.id,
       reference: row.reference,
       personId: row.personId,

@@ -1,5 +1,5 @@
 import type { Invoice } from '@kapsora/api-client';
-import { formatMoney, useTranslation } from '@kapsora/i18n';
+import { formatMoney, isZeroDecimal, useTranslation } from '@kapsora/i18n';
 import { Badge, Button, Card, ProblemAlert, Spinner } from '@kapsora/ui';
 import { Link } from '@tanstack/react-router';
 
@@ -14,8 +14,8 @@ import { batchTone, decisionTone } from './status';
  * under the same `invoice.read`. A cut is written as adjustments on the invoice's claims, so
  * the note under a cut says why their approved totals now read below what was allocated.
  *
- * The cut amount of one invoice is not on the wire (only the icmal's `cutTotal` is), so the
- * screen shows sent and approved side by side and never subtracts them.
+ * The cut is the server's `cutAmount` (submitted minus approved, computed there), shown only
+ * when the payer answered and took something off; the screen never subtracts the two itself.
  */
 export function InvoiceDecisionCard({ record }: { record: Invoice }) {
   const { t } = useTranslation();
@@ -74,6 +74,17 @@ export function InvoiceDecisionCard({ record }: { record: Invoice }) {
             {row.decision ? t(`billing.decision.${row.decision}`) : t('billing.decision.pending')}
           </Badge>
         </dd>
+        {row.cutAmount && !isZeroDecimal(row.cutAmount) ? (
+          <>
+            <dt className="text-fg-muted">{t('billing.totals.cut')}</dt>
+            <dd
+              className="text-right font-mono tabular-nums"
+              data-testid="invoice-decision-cut-amount"
+            >
+              {formatMoney(row.cutAmount, row.currencyCode)}
+            </dd>
+          </>
+        ) : null}
         <dt className="font-medium">{t('billing.provider.approvedAmount')}</dt>
         <dd
           className="text-right font-mono font-semibold tabular-nums"

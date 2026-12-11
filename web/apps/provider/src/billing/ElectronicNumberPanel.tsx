@@ -1,4 +1,4 @@
-import { ApiError } from '@kapsora/api-client';
+import { ApiError, type InvoiceStatus } from '@kapsora/api-client';
 import { usePermission, useTenantId } from '@kapsora/auth';
 import { useTranslation } from '@kapsora/i18n';
 import { Button, Card, Input, ProblemAlert } from '@kapsora/ui';
@@ -9,11 +9,26 @@ import { problemOf } from '../problems';
 import { useOps } from '../services';
 import { saveSummary } from './printSummary';
 
+/**
+ * The statuses in which the server records an electronic number; past them it answers
+ * ELECTRONIC_NUMBER_LOCKED, so the field and its button are absent rather than offered.
+ */
+const NUMBER_EDITABLE: ReadonlySet<InvoiceStatus> = new Set<InvoiceStatus>([
+  'DRAFT',
+  'SUBMITTED',
+  'IN_BATCH',
+  'RETURNED',
+  'APPROVED',
+  'PARTIALLY_APPROVED',
+]);
+
 export function ElectronicNumberPanel({
+  status,
   invoiceId,
   invoiceEtag,
   reference,
 }: {
+  status?: InvoiceStatus;
   invoiceId: string;
   invoiceEtag: string;
   reference: string;
@@ -22,7 +37,8 @@ export function ElectronicNumberPanel({
   const tenantId = useTenantId();
   const ops = useOps();
   const qc = useQueryClient();
-  const canManage = usePermission('invoice.manage');
+  const canManage =
+    usePermission('invoice.manage') && (status === undefined || NUMBER_EDITABLE.has(status));
   const [number, setNumber] = useState('');
   const [saving, setSaving] = useState(false);
   const [printing, setPrinting] = useState(false);

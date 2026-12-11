@@ -161,10 +161,15 @@ describe('a request read by a role without catalogue or evaluation grants', () =
     const request = api.world.serviceRequests.find((r) => r.id === version.serviceRequestId)!;
     const definitionId = version.items[0]!.serviceDefinitionId;
 
+    const definition = api.world.serviceDefinitions.find((d) => d.id === definitionId)!;
+
     await mountAs('financial.reviewer', `/requests/${request.id}`);
     const items = await screen.findByTestId('request-items');
-    // financial.reviewer has no catalog.read: the line says the name is not on this view.
-    expect(within(items).getAllByTestId('service-name-unavailable').length).toBeGreaterThan(0);
+    // financial.reviewer has no catalog.read, and the line carries the catalogue name and code
+    // anyway: the server reads them with the request, so the reviewer sees which service it was.
+    expect(within(items).getAllByText(definition.name).length).toBeGreaterThan(0);
+    expect(within(items).getAllByText(definition.code).length).toBeGreaterThan(0);
+    expect(within(items).queryByTestId('service-name-unavailable')).toBeNull();
     expect(items.textContent).not.toContain(definitionId);
     // The decision reason is a closed vocabulary and reads as words.
     expect(within(items).getByText('Plan kapsamında')).toBeInTheDocument();
@@ -172,5 +177,23 @@ describe('a request read by a role without catalogue or evaluation grants', () =
     // Neither eligibility.check nor rule.read: "what the system said" is absent, not failing.
     expect(screen.queryByTestId('request-system-section')).toBeNull();
     expect(screen.queryByText('Değerlendirme kaydına ulaşılamadı.')).toBeNull();
+  });
+  it('says the name is not on this view when the line carries none, never the id', async () => {
+    const tenant = api.world.tenants.find((t) => t.code === 'DEMO_A')!;
+    const version = api.world.serviceRequestVersions.find(
+      (v) =>
+        v.tenantId === tenant.id && v.items.some((i) => i.decisionReasonCode === 'WITHIN_PLAN'),
+    )!;
+    const request = api.world.serviceRequests.find((r) => r.id === version.serviceRequestId)!;
+    const definitionId = version.items[0]!.serviceDefinitionId;
+    // A definition the request's tenant cannot read: the line arrives without name or code.
+    api.world.serviceDefinitions.find((d) => d.id === definitionId)!.tenantId =
+      '0199ffff-0000-7000-8000-0000000000ff';
+
+    await mountAs('financial.reviewer', `/requests/${request.id}`);
+    const items = await screen.findByTestId('request-items');
+    // financial.reviewer has no catalog.read either: the line says the name is not on this view.
+    expect(within(items).getAllByTestId('service-name-unavailable').length).toBeGreaterThan(0);
+    expect(items.textContent).not.toContain(definitionId);
   });
 });

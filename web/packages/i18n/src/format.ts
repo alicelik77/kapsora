@@ -186,3 +186,35 @@ export function formatNumber(
     maximumFractionDigits: digits,
   }).format(value);
 }
+
+/**
+ * Whether a decimal string from the wire is zero ("0", "0.00", "-0.000000"). It reads the
+ * digits and nothing else, so no amount is parsed into a float to answer the question.
+ */
+export function isZeroDecimal(value: string | null | undefined): boolean {
+  if (value === null || value === undefined) return false;
+  return /^[+-]?0*(?:\.0*)?$/.test(value.trim()) && /\d/.test(value);
+}
+
+/**
+ * A deadline that is an instant: the date alone when it falls on the last minute of a day in
+ * the zone (an authorization valid "to 23:59:59" of its last day is valid to that date), and
+ * the date with its time otherwise, so an expiry somebody set to the minute is not rounded.
+ */
+export function formatDeadline(
+  value: string | Date | null | undefined,
+  ctx: FormatContext = {},
+): string {
+  if (!value) return '';
+  const d = toDate(value);
+  if (!d) return '';
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: ctx.timeZone ?? DEFAULT_TIME_ZONE,
+  }).formatToParts(d);
+  const hour = parts.find((p) => p.type === 'hour')?.value;
+  const minute = parts.find((p) => p.type === 'minute')?.value;
+  return hour === '23' && minute === '59' ? formatDate(d, ctx) : formatDateTime(d, ctx);
+}

@@ -5,7 +5,7 @@ import {
   type ServiceRequest,
 } from '@kapsora/api-client';
 import { usePermission, useSession, useTenantId } from '@kapsora/auth';
-import { formatDateTime, useTranslation } from '@kapsora/i18n';
+import { formatDateTime, formatDeadline, useTranslation } from '@kapsora/i18n';
 import { Badge, Button, Card, FormField, Input, ProblemAlert, Select, Spinner } from '@kapsora/ui';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
@@ -95,7 +95,7 @@ export function RequestAuthorization({ request }: { request: ServiceRequest }) {
               <div className="min-w-0">
                 <p className="break-words font-mono text-sm">{authorization.reference}</p>
                 <p className="text-fg-muted mt-1 text-sm">
-                  {t('authorization.validUntil', { date: formatDateTime(authorization.validTo) })}
+                  {t('authorization.validUntil', { date: formatDeadline(authorization.validTo) })}
                 </p>
               </div>
               <Badge

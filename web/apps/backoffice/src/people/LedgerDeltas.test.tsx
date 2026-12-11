@@ -2,9 +2,13 @@
 import type { LedgerEntry } from '@kapsora/api-client';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type * as I18n from '@kapsora/i18n';
 import { LedgerDeltas } from './LedgerDeltas';
 
-vi.mock('@kapsora/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('@kapsora/i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof I18n>()),
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
 afterEach(cleanup);
 
 function entry(deltas: Partial<LedgerEntry>): LedgerEntry {
@@ -42,6 +46,15 @@ describe('ledger balance changes', () => {
       expect(screen.getByText(`entitlements.columns.${label}:`)).toBeTruthy();
     }
     expect(screen.queryByText('0')).toBeNull();
+  });
+
+  it('prints each delta through the shared formatter, never the raw six-place decimal', () => {
+    render(
+      <LedgerDeltas entry={entry({ deltaTotal: '38800.000000', deltaAvailable: '-1.500000' })} />,
+    );
+    expect(screen.getByText('38.800')).toBeTruthy();
+    expect(screen.getByText('-1,5')).toBeTruthy();
+    expect(screen.queryByText('-1.500000')).toBeNull();
   });
 
   it('shows zero only when every bucket is unchanged', () => {

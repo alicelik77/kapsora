@@ -220,6 +220,26 @@ describe('the operations dashboard', () => {
     expect(history.location.search).toContain('APPROVED');
   });
 
+  it('says in a sentence that no claim waits when every aging bucket is empty', async () => {
+    // No claim is open: every waiting one is withdrawn, so each aging bucket counts zero.
+    const waiting = [
+      'SUBMITTED',
+      'AUTO_ADJUDICATED',
+      'PENDING_MEDICAL',
+      'PENDING_FINANCIAL',
+      'RETURNED',
+    ];
+    for (const claim of api.world.claims)
+      if (waiting.includes(claim.status)) claim.status = 'CANCELLED';
+    mount('/');
+    await login('financial.reviewer');
+    const aging = await screen.findByTestId('dashboard-aging');
+    expect(within(aging).getByTestId('dashboard-aging-empty')).toHaveTextContent(
+      'Karar bekleyen hasar yok.',
+    );
+    expect(aging).not.toHaveTextContent('0,00');
+  });
+
   it.each([
     [
       'financial reviewer',

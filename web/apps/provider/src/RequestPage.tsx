@@ -1,7 +1,16 @@
 import { formatDate, formatDateTime, useTranslation } from '@kapsora/i18n';
 import type { ServiceRequest } from '@kapsora/api-client';
 import { usePermission, useSession } from '@kapsora/auth';
-import { Badge, Breadcrumb, Button, Card, PageHeader, ProblemAlert, Spinner } from '@kapsora/ui';
+import {
+  Badge,
+  Breadcrumb,
+  Button,
+  Card,
+  PageHeader,
+  ProblemAlert,
+  ServiceLabel,
+  Spinner,
+} from '@kapsora/ui';
 import { Link, useParams } from '@tanstack/react-router';
 
 import { useState } from 'react';
@@ -19,11 +28,18 @@ import { useOpenCasesOfPerson } from './health/queries';
 function RequestedServiceLine({ item }: { item: ServiceRequest['items'][number] }) {
   const { t, i18n } = useTranslation();
   const copy = requestDetailCopy(i18n.resolvedLanguage ?? i18n.language);
-  const name = useServiceName(item.serviceDefinitionId);
+  // The line carries the catalogue name; a line without it falls back to the catalogue read.
+  const lookedUp = useServiceName(item.serviceName ? null : item.serviceDefinitionId);
+  const name = item.serviceName ?? lookedUp;
   return (
     <li className="min-w-0 break-words">
-      {name === undefined ? '…' : (name ?? copy.unknownService)} · {copy.quantity}:{' '}
-      {qty(item.requestedQuantity)} {t(`units.${item.unitType}`)}
+      <ServiceLabel
+        name={name}
+        code={item.serviceCode}
+        pending={name === undefined}
+        fallback={copy.unknownService}
+      />{' '}
+      · {copy.quantity}: {qty(item.requestedQuantity)} {t(`units.${item.unitType}`)}
     </li>
   );
 }
@@ -46,7 +62,11 @@ export function RequestPage() {
   );
   // The name is on the row (WP-I5-05 section 2.6); the request is read once either way.
   const personName = query.data?.data.personDisplayName;
-  const serviceName = useServiceName(query.data?.data.items[0]?.serviceDefinitionId);
+  const firstItem = query.data?.data.items[0];
+  const lookedUpService = useServiceName(
+    firstItem?.serviceName ? null : firstItem?.serviceDefinitionId,
+  );
+  const serviceName = firstItem?.serviceName ?? lookedUpService;
   const loaded = query.data?.data;
   const isApproved = loaded?.status === 'APPROVED' || loaded?.status === 'PARTIALLY_APPROVED';
   // The request carries no case reference: an approved request asks once which cases of

@@ -24,7 +24,13 @@
  */
 import { HttpResponse, http, type HttpHandler } from 'msw';
 
-import { fromMicros, toMicros, type StoredReimbursement } from './data';
+import {
+  fromMicros,
+  organizationDisplayName,
+  serviceLabelOf,
+  toMicros,
+  type StoredReimbursement,
+} from './data';
 import {
   ANY,
   decodeCursor,
@@ -139,6 +145,12 @@ export function reimbursementHandlers(api: MockApi): HttpHandler[] {
       createdAt: row.createdAt,
       rowVersion: row.rowVersion,
     };
+    // The names are read with the record, from its own tenant, so the person deciding the refund
+    // need not be allowed to browse the catalogue or the directory to know what it was for.
+    const { serviceName } = serviceLabelOf(world(), row.tenantId, row.serviceDefinitionId);
+    if (serviceName !== undefined) out.serviceName = serviceName;
+    const providerName = organizationDisplayName(world(), row.providerOrganizationId);
+    if (providerName) out.providerName = providerName;
     if (row.duplicateOfId) {
       const earlier = world().reimbursements.find((r) => r.id === row.duplicateOfId);
       if (earlier) out.duplicateOfReference = earlier.reference;

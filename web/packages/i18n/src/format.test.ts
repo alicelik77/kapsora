@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { formatDate, formatDateTime, formatMoney, formatNumber, formatQuantity } from './format';
+import {
+  formatDate,
+  formatDateTime,
+  formatDeadline,
+  formatMoney,
+  formatNumber,
+  formatQuantity,
+  isZeroDecimal,
+} from './format';
 import { fieldErrorMessage, initI18n, problemMessage } from './index';
 
 describe('formatting', () => {
@@ -13,6 +21,22 @@ describe('formatting', () => {
     // 21:30 UTC is 00:30 next day in Istanbul (UTC+3).
     expect(formatDateTime('2026-09-03T21:30:00Z')).toBe('04.09.2026 00:30');
     expect(formatDateTime('2026-09-03T21:30:00Z', { timeZone: 'UTC' })).toBe('03.09.2026 21:30');
+  });
+
+  it('prints a deadline at the end of a day as the date alone, any other as date and time', () => {
+    // 20:59:59 UTC is 23:59:59 in Istanbul.
+    expect(formatDeadline('2026-12-31T20:59:59Z')).toBe('31.12.2026');
+    expect(formatDeadline('2026-12-31T12:00:00Z')).toBe('31.12.2026 15:00');
+    expect(formatDeadline(null)).toBe('');
+  });
+
+  it('tells a decimal zero from a missing or non-zero value', () => {
+    expect(isZeroDecimal('0.00')).toBe(true);
+    expect(isZeroDecimal('-0')).toBe(true);
+    expect(isZeroDecimal('0.01')).toBe(false);
+    expect(isZeroDecimal('')).toBe(false);
+    expect(isZeroDecimal(null)).toBe(false);
+    expect(isZeroDecimal(undefined)).toBe(false);
   });
 
   it('formats money with the ISO code, never a symbol', () => {

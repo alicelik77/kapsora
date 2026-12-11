@@ -1052,6 +1052,9 @@ function DecisionsCard({ record }: { record: Batch }) {
   const { t } = useTranslation();
   const decided =
     record.status === 'DECIDED' || record.status === 'SETTLING' || record.status === 'CLOSED';
+  // The cut of each answered invoice is the server's figure; before any answer the column
+  // would be a dash in every row, so it does not exist.
+  const showCut = record.invoices.some((inv) => inv.cutAmount !== undefined);
   return (
     <Card className="min-w-0">
       <h2 className="text-base font-semibold">{t('billing.provider.decisions')}</h2>
@@ -1064,6 +1067,7 @@ function DecisionsCard({ record }: { record: Batch }) {
               <TH className="text-right">{t('billing.totals.submitted')}</TH>
               <TH>{t('billing.provider.decision')}</TH>
               <TH className="text-right">{t('billing.provider.approvedAmount')}</TH>
+              {showCut ? <TH className="text-right">{t('billing.totals.cut')}</TH> : null}
               <TH>{t('billing.provider.reason')}</TH>
             </TR>
           </THead>
@@ -1098,6 +1102,11 @@ function DecisionsCard({ record }: { record: Batch }) {
                 <TD className="text-right font-mono tabular-nums">
                   {inv.approvedAmount ? formatMoney(inv.approvedAmount, inv.currencyCode) : '—'}
                 </TD>
+                {showCut ? (
+                  <TD className="text-right font-mono tabular-nums" data-testid="decision-cut">
+                    {inv.cutAmount ? formatMoney(inv.cutAmount, inv.currencyCode) : '—'}
+                  </TD>
+                ) : null}
                 <TD className="text-sm">
                   {inv.reasonCode ? (
                     <>

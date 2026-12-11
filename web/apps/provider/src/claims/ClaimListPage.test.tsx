@@ -4,7 +4,7 @@ import type { Claim, ClaimPage } from '@kapsora/api-client';
 import { createMockServer } from '@kapsora/api-client/mocks/node';
 import { initI18n } from '@kapsora/i18n';
 import { createMemoryHistory } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -152,5 +152,24 @@ describe('provider claim list', () => {
     expect(seen[0]?.status).toBeUndefined();
     expect(seen[0]?.cursor).toBeUndefined();
     expect(screen.getByRole('link', { name: /CLM-FIRST/ })).toBeInTheDocument();
+  });
+});
+
+describe('the decided total', () => {
+  it('prints the total a decided claim carries and a dash for one still undecided', async () => {
+    const decided = {
+      ...first,
+      status: 'APPROVED',
+      approvedTotal: '2000',
+      payerTotal: '1800',
+      memberTotal: '200',
+      currencyCode: 'TRY',
+    } as unknown as Claim;
+    await open('/claims', (services) => {
+      vi.spyOn(services.ops.claims, 'list').mockResolvedValue(page([decided, second]));
+    });
+    const table = await screen.findByTestId('claim-table');
+    const totals = await within(table).findAllByTestId('claim-approved-total');
+    expect(totals.map((cell) => cell.textContent)).toEqual(['2.000,00 TRY', '—']);
   });
 });

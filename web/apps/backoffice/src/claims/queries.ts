@@ -184,21 +184,25 @@ export function useReportCommands(reportId: string) {
 
 // --- a person's health, as the sponsor's HR and the auditor see it ---------------------------
 
-export function useCasesOfPerson(personId: string) {
+/** A person's cases; `enabled` is the caller's `health.case.read`, which the endpoint requires. */
+export function useCasesOfPerson(personId: string, enabled = true) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
     queryKey: ['health', tenantId, 'cases', 'person', personId],
     queryFn: () => ops.health.listCases(tenantId, { personId, limit: 50 }),
+    enabled,
   });
 }
 
-export function useClaimsOfPerson(personId: string) {
+/** A person's claims; `enabled` is the caller's `claim.read`, which the endpoint requires. */
+export function useClaimsOfPerson(personId: string, enabled = true) {
   const ops = useOps();
   const tenantId = useTenantId();
   return useQuery({
     queryKey: ['claims', tenantId, 'list', { personId, limit: 50 }],
     queryFn: () => ops.claims.list(tenantId, { personId, limit: 50 }),
+    enabled,
   });
 }
 

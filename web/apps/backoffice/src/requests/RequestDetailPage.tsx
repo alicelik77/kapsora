@@ -20,6 +20,7 @@ import {
   PageHeader,
   ProblemAlert,
   Select,
+  ServiceLabel,
   Spinner,
   TBody,
   TD,
@@ -63,15 +64,19 @@ function money(amount: string | null | undefined, currency: string | null | unde
 }
 
 /**
- * The service by its catalogue name. A request line carries only the definition's id, and
- * the name is read from the catalogue under `catalog.read`; a role without it is told the
- * name is not on this view rather than shown an id it cannot use.
+ * The service by its catalogue name, with its code beside it. The line carries both when the
+ * server could read the definition; only a line without them falls back to a catalogue read
+ * under `catalog.read`, and a role without that grant is told the name is not on this view
+ * rather than shown an id it cannot use.
  */
-function ServiceCell({ definitionId }: { definitionId: string }) {
+function ServiceCell({ item }: { item: ServiceRequestItem }) {
   const { t } = useTranslation();
-  const name = useServiceName(definitionId);
+  const lookedUp = useServiceName(item.serviceName ? null : item.serviceDefinitionId);
+  const name = item.serviceName ?? lookedUp;
+  if (name || item.serviceCode) {
+    return <ServiceLabel name={name} code={item.serviceCode} pending={name === undefined} />;
+  }
   if (name === undefined) return <>…</>;
-  if (name) return <>{name}</>;
   return (
     <span className="text-fg-muted" data-testid="service-name-unavailable">
       {t('requests.items.serviceNameUnavailable')}
@@ -106,7 +111,7 @@ function ItemsTable({ items }: { items: ServiceRequestItem[] }) {
           <TR key={item.id}>
             <TD className="font-mono text-xs tabular-nums">{item.lineNo}</TD>
             <TD>
-              <ServiceCell definitionId={item.serviceDefinitionId} />
+              <ServiceCell item={item} />
             </TD>
             <TD>{t(`units.${item.unitType}`)}</TD>
             <TD className="text-right font-mono text-xs tabular-nums">

@@ -12,6 +12,7 @@ import {
   Input,
   PageHeader,
   ProblemAlert,
+  ServiceLabel,
   Spinner,
   TBody,
   TD,
@@ -39,17 +40,57 @@ import {
   useReadiness,
 } from './queries';
 
+/**
+ * The service by its catalogue name with the code beside it. The line carries the name when the
+ * server could read the definition; only a line without it falls back to the catalogue read.
+ */
 function ServiceCell({ line }: { line: ClaimLine }) {
-  const name = useServiceName(line.serviceDefinitionId);
-  if (line.serviceCode) {
-    return (
-      <>
-        <span className="font-mono">{line.serviceCode}</span>
-        {name ? <span className="text-fg-muted"> · {name}</span> : null}
-      </>
-    );
-  }
-  return <>{name === undefined ? '…' : (name ?? '—')}</>;
+  const lookedUp = useServiceName(line.serviceName ? null : line.serviceDefinitionId);
+  const name = line.serviceName ?? lookedUp;
+  return <ServiceLabel name={name} code={line.serviceCode} pending={name === undefined} />;
+}
+
+/**
+ * The claim's decided totals, as the server summed them over the latest decision of every line
+ * of the current version: the figures block, approved emphasised, payer and member beside it.
+ * The claim carries them only once every line is decided and in one currency; before that the
+ * block is absent, because a partial sum would read as the answer.
+ */
+function DecidedTotals({ claim }: { claim: Claim }) {
+  const { t } = useTranslation();
+  if (!claim.approvedTotal || !claim.currencyCode) return null;
+  const currency = claim.currencyCode;
+  return (
+    <div className="mt-4" data-testid="claim-decided-totals">
+      <h3 className="text-sm font-semibold">{t('claims.totals.title')}</h3>
+      <dl className="mt-2 grid max-w-sm grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
+        <dt className="font-medium">{t('claims.readiness.approvedTotal')}</dt>
+        <dd
+          className="text-right font-mono text-base font-semibold tabular-nums"
+          data-testid="claim-total-approved"
+        >
+          {formatMoney(claim.approvedTotal, currency)}
+        </dd>
+        {claim.payerTotal ? (
+          <>
+            <dt className="text-fg-muted">{t('claims.readiness.payerTotal')}</dt>
+            <dd className="text-right font-mono tabular-nums" data-testid="claim-total-payer">
+              {formatMoney(claim.payerTotal, currency)}
+            </dd>
+          </>
+        ) : null}
+        {claim.memberTotal ? (
+          <>
+            <dt className="text-fg-muted">{t('claims.readiness.memberTotal')}</dt>
+            <dd className="text-right font-mono tabular-nums" data-testid="claim-total-member">
+              {formatMoney(claim.memberTotal, currency)}
+            </dd>
+          </>
+        ) : null}
+      </dl>
+      <p className="text-fg-muted mt-1 text-xs">{t('claims.totals.note')}</p>
+    </div>
+  );
 }
 
 function SpecialtyDetails({ line }: { line: ClaimLine }) {
@@ -296,7 +337,11 @@ function DraftLines({
             ? {
                 fixedServices: claim.lines.map((line) => ({
                   value: line.serviceDefinitionId,
-                  label: line.serviceCode ?? line.serviceDefinitionId,
+                  label: line.serviceName
+                    ? line.serviceCode
+                      ? `${line.serviceName} (${line.serviceCode})`
+                      : line.serviceName
+                    : (line.serviceCode ?? line.serviceDefinitionId),
                   unitType: line.unitType,
                 })),
               }
@@ -640,6 +685,8 @@ function ClaimDetail({
             ) : (
               <LinesTable lines={claim.lines} clinical={clinical} testId="claim-lines" />
             )}
+            {/* An approved claim's totals are in the readiness card below. */}
+            {decided ? null : <DecidedTotals claim={claim} />}
           </Card>
         )}
 

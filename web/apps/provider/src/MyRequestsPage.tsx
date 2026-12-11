@@ -9,6 +9,7 @@ import {
   PageHeader,
   ProblemAlert,
   Select,
+  ServiceLabel,
   Spinner,
   TBody,
   TD,
@@ -67,8 +68,11 @@ function PersonCell({ displayName }: { displayName: string | null | undefined })
 }
 
 function ServiceCell({ request }: { request: ServiceRequest }) {
-  const name = useServiceName(request.items[0]?.serviceDefinitionId);
-  return <>{name === undefined ? '…' : (name ?? '—')}</>;
+  const item = request.items[0];
+  // The row carries the catalogue name; only a row without it asks the catalogue.
+  const lookedUp = useServiceName(item?.serviceName ? null : item?.serviceDefinitionId);
+  const name = item?.serviceName ?? lookedUp;
+  return <ServiceLabel name={name} code={item?.serviceCode} pending={name === undefined} />;
 }
 
 function OpenRequest({ request }: { request: ServiceRequest }) {

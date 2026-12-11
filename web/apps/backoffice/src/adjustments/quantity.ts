@@ -1,8 +1,10 @@
+import { formatMoney, formatQuantity } from '@kapsora/i18n';
+
 /**
  * Quantities and money cross the wire as decimal strings (`numeric(20,6)`), so nothing
- * here parses them: the text is only trimmed and read for its sign. An exact
- * "-1.500000" therefore reaches the screen exactly, and no resulting balance is ever
- * computed in the browser.
+ * here parses them into a number: the shared formatters group the exact digits for reading
+ * ("-1,5", "38.800", "1.250,00 TRY") and the sign is read from the text. No resulting balance
+ * is ever computed in the browser.
  */
 
 /** True when the decimal takes entitlement away. */
@@ -18,18 +20,19 @@ export function trimDecimal(value: string): string {
     .replace(/\.$/, '');
 }
 
-/** A balance as text, with the ISO code when the account holds money. */
+/** A balance as text: money with its ISO code, any other unit as a grouped quantity. */
 export function quantityText(
   value: string,
   unitType?: string,
   currencyCode?: string | null,
 ): string {
   const trimmed = trimDecimal(value);
-  return unitType === 'MONEY' && currencyCode ? `${trimmed} ${currencyCode}` : trimmed;
+  if (unitType === 'MONEY' && currencyCode) return formatMoney(trimmed, currencyCode) || trimmed;
+  return formatQuantity(trimmed) || trimmed;
 }
 
 /**
- * The delta with its sign spelled out, e.g. "+12" or "-1.5 TRY". The plus is prepended
+ * The delta with its sign spelled out, e.g. "+12" or "-1,50 TRY". The plus is prepended
  * as text; a minus already sits in the value the server sent.
  */
 export function signedQuantityText(
@@ -37,7 +40,7 @@ export function signedQuantityText(
   unitType?: string,
   currencyCode?: string | null,
 ): string {
-  const trimmed = trimDecimal(value);
-  const signed = trimmed.startsWith('-') || trimmed.startsWith('+') ? trimmed : `+${trimmed}`;
-  return unitType === 'MONEY' && currencyCode ? `${signed} ${currencyCode}` : signed;
+  const trimmed = trimDecimal(value).replace(/^\+/, '');
+  const text = quantityText(trimmed, unitType, currencyCode);
+  return trimmed.startsWith('-') ? text : `+${text}`;
 }

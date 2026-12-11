@@ -74,7 +74,7 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
   },
   {
     username: 'member.a',
-    name: 'Hak sahibi',
+    name: 'Melis Üye',
     role: 'Kalan haklar, konaklama, geri ödeme',
     app: 'member',
   },

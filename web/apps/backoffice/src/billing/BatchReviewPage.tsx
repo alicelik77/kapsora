@@ -1,6 +1,12 @@
 import type { BatchDecision, BatchInvoice, ReviewBatchInvoice } from '@kapsora/api-client';
 import { usePermission, useSession } from '@kapsora/auth';
-import { formatDate, formatDateTime, formatMoney, useTranslation } from '@kapsora/i18n';
+import {
+  formatDate,
+  formatDateTime,
+  formatMoney,
+  isZeroDecimal,
+  useTranslation,
+} from '@kapsora/i18n';
 import {
   Badge,
   Breadcrumb,
@@ -211,6 +217,9 @@ function BatchReviewContent({
   const storedTotals = (amount: string) =>
     decided ? formatMoney(amount, record.currencyCode) : '—';
   const opened = open ? record.invoices.find((i) => i.invoiceId === open) : undefined;
+  // Each answered invoice carries the server's cut (submitted minus approved); before any
+  // answer the column would be a dash in every row, so it does not exist.
+  const showCut = record.invoices.some((i) => i.cutAmount !== undefined);
   const lookup = invoiceSearch.trim().toLocaleLowerCase(i18n.language);
   const visibleInvoices = record.invoices.filter(
     (invoice) =>
@@ -373,6 +382,14 @@ function BatchReviewContent({
                     {inv.approvedAmount ? formatMoney(inv.approvedAmount, inv.currencyCode) : '—'}
                   </span>
                 </p>
+                {inv.cutAmount && !isZeroDecimal(inv.cutAmount) ? (
+                  <p className="text-fg-muted mt-1 flex justify-between gap-3 text-sm">
+                    <span>{t('billing.totals.cut')}</span>
+                    <span className="text-fg font-mono tabular-nums" data-testid="row-cut">
+                      {formatMoney(inv.cutAmount, inv.currencyCode)}
+                    </span>
+                  </p>
+                ) : null}
                 {inv.reasonCode ? (
                   <p className="text-fg-muted mt-1 text-xs">
                     {t(`billing.cutReasons.${inv.reasonCode}`, { defaultValue: inv.reasonCode })}
@@ -406,6 +423,7 @@ function BatchReviewContent({
                   <TH className="text-right">{t('billing.office.submitted')}</TH>
                   <TH>{t('billing.office.decide')}</TH>
                   <TH className="text-right">{t('billing.office.approvedAmount')}</TH>
+                  {showCut ? <TH className="text-right">{t('billing.totals.cut')}</TH> : null}
                   <TH>{t('billing.office.reasonCode')}</TH>
                   <TH>{t('billing.office.decidedBy')}</TH>
                   {reviewable ? <TH /> : null}
@@ -438,6 +456,11 @@ function BatchReviewContent({
                     <TD className="text-right font-mono tabular-nums">
                       {inv.approvedAmount ? formatMoney(inv.approvedAmount, inv.currencyCode) : '—'}
                     </TD>
+                    {showCut ? (
+                      <TD className="text-right font-mono tabular-nums" data-testid="row-cut">
+                        {inv.cutAmount ? formatMoney(inv.cutAmount, inv.currencyCode) : '—'}
+                      </TD>
+                    ) : null}
                     <TD className="text-sm">
                       {inv.reasonCode
                         ? t(`billing.cutReasons.${inv.reasonCode}`, {

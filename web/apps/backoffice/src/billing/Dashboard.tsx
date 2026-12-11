@@ -246,25 +246,33 @@ export function Dashboard() {
         </Card>
         <Card data-testid="dashboard-aging">
           <h3 className="text-sm font-semibold">{t('billing.report.claimAging')}</h3>
-          <ul className="mt-3 grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4">
-            <li
-              aria-hidden="true"
-              className="text-fg-muted col-span-3 grid grid-cols-subgrid border-line border-b pb-2 text-xs font-semibold uppercase"
-            >
-              <span></span>
-              <span className="text-right">{copy.count}</span>
-              <span className="text-right">{copy.amount}</span>
-            </li>
-            {d.claimAging.map((row) => (
-              <FigureRow
-                key={row.bucket}
-                filter={row.filter}
-                label={t(`billing.report.aging.${row.bucket}`)}
-                count={row.claimCount}
-                amount={row.approvedTotal}
-              />
-            ))}
-          </ul>
+          {/* A row of zeros is not a table worth reading: when no claim waits in any bucket the
+              card says so in a sentence. */}
+          {d.claimAging.every((row) => row.claimCount === 0) ? (
+            <p className="text-fg-muted mt-3 text-sm" data-testid="dashboard-aging-empty">
+              {t('billing.report.claimAgingEmpty')}
+            </p>
+          ) : (
+            <ul className="mt-3 grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-4">
+              <li
+                aria-hidden="true"
+                className="text-fg-muted col-span-3 grid grid-cols-subgrid border-line border-b pb-2 text-xs font-semibold uppercase"
+              >
+                <span></span>
+                <span className="text-right">{copy.count}</span>
+                <span className="text-right">{copy.amount}</span>
+              </li>
+              {d.claimAging.map((row) => (
+                <FigureRow
+                  key={row.bucket}
+                  filter={row.filter}
+                  label={t(`billing.report.aging.${row.bucket}`)}
+                  count={row.claimCount}
+                  amount={row.approvedTotal}
+                />
+              ))}
+            </ul>
+          )}
         </Card>
       </div>
     </section>

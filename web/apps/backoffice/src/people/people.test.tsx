@@ -172,26 +172,83 @@ describe('member detail', () => {
   });
 });
 
+/** Every request path the mock server sees while `run` is out. */
+async function pathsDuring(run: () => Promise<void>): Promise<string[]> {
+  const seen: string[] = [];
+  const listener = ({ request }: { request: Request }) => {
+    seen.push(new URL(request.url).pathname);
+  };
+  server.events.on('request:start', listener);
+  try {
+    await run();
+  } finally {
+    server.events.removeListener('request:start', listener);
+  }
+  return seen;
+}
+
+/** The decided total the claim carries, as the server sums it: the latest decision per line. */
+function decidedTotalOf(claimId: string): string {
+  const claim = api.world.claims.find((c) => c.id === claimId)!;
+  const version = api.world.claimVersions.find(
+    (v) => v.claimId === claimId && v.versionNo === claim.currentVersionNo,
+  )!;
+  let cents = 0n;
+  for (const line of api.world.claimLines.filter((l) => l.versionId === version.id)) {
+    const decisions = api.world.claimLineDecisions.filter((d) => d.lineId === line.id);
+    const [whole, fraction = ''] = decisions[decisions.length - 1]!.approvedAmount.split('.');
+    cents += BigInt(whole!) * 100n + BigInt((fraction + '00').slice(0, 2));
+  }
+  const lira = (cents / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${lira},${(cents % 100n).toString().padStart(2, '0')} TRY`;
+}
+
 describe('the Sağlık tab total of a claim past its decision', () => {
-  it('says the claim is decided and where its amount is, instead of "Karar bekliyor"', async () => {
+  it('shows the decided total the claim carries, instead of "Karar bekliyor"', async () => {
     const tenantId = api.world.tenants[0]!.id;
     const claim = api.world.claims.find((c) => c.tenantId === tenantId && c.status === 'APPROVED');
     expect(claim, 'fixture: no approved claim').toBeDefined();
-    // Invoiced is past the decision: the readiness read no longer answers it.
+    // Invoiced is past the decision: the readiness read no longer answers it, and the claim
+    // itself carries the total.
     claim!.status = 'INVOICED';
     mount(`/people/${claim!.personId}`);
     const user = await login('sponsor.hr');
-    await user.click(await screen.findByRole('tab', { name: 'Sağlık' }));
-    const table = await screen.findByTestId('person-claims');
-    const row = await waitFor(() => {
-      const found = within(table)
-        .getAllByRole('row')
-        .find((r) => r.textContent?.includes(claim!.reference));
-      expect(found).toBeDefined();
-      return found!;
+    const paths = await pathsDuring(async () => {
+      await user.click(await screen.findByRole('tab', { name: 'Sağlık' }));
+      const table = await screen.findByTestId('person-claims');
+      const row = await waitFor(() => {
+        const found = within(table)
+          .getAllByRole('row')
+          .find((r) => r.textContent?.includes(claim!.reference));
+        expect(found).toBeDefined();
+        return found!;
+      });
+      expect(within(row).getByText(decidedTotalOf(claim!.id))).toBeInTheDocument();
+      expect(within(row).queryByText('Karar bekliyor')).toBeNull();
+      expect(within(row).queryByText('Karara bağlandı; tutar dosyada')).toBeNull();
     });
-    expect(within(row).getByText('Karara bağlandı; tutar dosyada')).toBeInTheDocument();
-    expect(within(row).queryByText('Karar bekliyor')).toBeNull();
+    // The figure came with the row: no readiness read was needed for it.
+    expect(paths.some((p) => p.endsWith(`/claims/${claim!.id}/invoice-readiness`))).toBe(false);
+  });
+});
+
+describe('the Sağlık tab of a role without the case grant', () => {
+  it('lists the claims and never asks for the cases it may not read', async () => {
+    const account = api.world.accounts.find((a) => a.username === 'sponsor.hr')!;
+    account.memberships[0]!.permissions = account.memberships[0]!.permissions.filter(
+      (p) => p !== 'health.case.read',
+    );
+    const tenantId = api.world.tenants[0]!.id;
+    const claim = api.world.claims.find((c) => c.tenantId === tenantId)!;
+    mount(`/people/${claim.personId}`);
+    const user = await login('sponsor.hr');
+    const paths = await pathsDuring(async () => {
+      await user.click(await screen.findByRole('tab', { name: 'Sağlık' }));
+      await screen.findByTestId('person-claims');
+    });
+    expect(screen.queryByTestId('person-cases')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(paths.some((p) => p.endsWith('/health-cases'))).toBe(false);
   });
 });
 
@@ -202,6 +259,32 @@ describe('the reimbursements tab', () => {
     await login('admin.a');
     await screen.findByRole('tab', { name: 'Kimlik' });
     expect(screen.queryByRole('tab', { name: 'Geri ödemeler' })).toBeNull();
+  });
+
+  it('is not read even when its address names it, for a role without the grant', async () => {
+    const { person } = principal();
+    mount(`/people/${person.id}?tab=reimbursements`);
+    const paths = await pathsDuring(async () => {
+      await login('admin.a');
+      await screen.findByRole('tab', { name: 'Kimlik', selected: true });
+      // Let the identity tab's own reads settle before looking at what was asked.
+      await waitFor(() => expect(screen.queryByText('Yükleniyor')).toBeNull());
+    });
+    expect(screen.queryByTestId('reimbursements-tab')).toBeNull();
+    expect(paths.some((p) => p.endsWith('/reimbursements'))).toBe(false);
+  });
+
+  it('names the service and the provider of each request it lists', async () => {
+    const tenantId = api.world.tenants[0]!.id;
+    const row = api.world.reimbursements.find((r) => r.tenantId === tenantId)!;
+    const definition = api.world.serviceDefinitions.find((d) => d.id === row.serviceDefinitionId)!;
+    mount(`/people/${row.personId}?tab=reimbursements`);
+    await login('financial.reviewer');
+    const tab = await screen.findByTestId('reimbursements-tab');
+    await waitFor(() => expect(tab.textContent).toContain(row.reference));
+    expect(within(tab).getAllByText(definition.name).length).toBeGreaterThan(0);
+    expect(tab.textContent).not.toContain(row.serviceDefinitionId);
+    expect(tab.textContent).not.toContain(row.providerOrganizationId);
   });
 
   it('is offered to the financial reviewer, whose grant the list is read under', async () => {

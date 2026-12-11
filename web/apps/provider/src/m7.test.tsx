@@ -245,8 +245,10 @@ describe('the invoice', () => {
     const beforeIds = new Set(api.world.invoices.map((i) => i.id));
     mount(`/billing/invoices/${returned.id}`);
     const user = await login();
-    const header = await screen.findByTestId('invoice-header');
-    expect(header.querySelector('[name="domainCode"]')).toBeDisabled();
+    // A returned invoice is read, not edited: its header is a summary, not disabled inputs.
+    const summary = await screen.findByTestId('invoice-header-summary');
+    expect(within(summary).getByText('Konaklama')).toBeTruthy();
+    expect(summary.querySelector('[name="domainCode"]')).toBeNull();
     await user.click(screen.getByTestId('invoice-correct'));
     await waitFor(() =>
       expect(
@@ -380,7 +382,23 @@ describe('the invoice', () => {
       formatMoney(member.approvedAmount!, invoice.currencyCode),
     );
     expect(within(card).getByTestId('invoice-decision-badge')).toHaveTextContent('Kesinti');
+    // The cut is the server's cutAmount (submitted minus approved), printed as it came.
+    const cents = (text: string) => {
+      const [whole, fraction = ''] = text.split('.');
+      return BigInt(whole!) * 100n + BigInt((fraction + '00').slice(0, 2));
+    };
+    const cut = cents(member.submittedAmount) - cents(member.approvedAmount!);
+    expect(within(card).getByTestId('invoice-decision-cut-amount')).toHaveTextContent(
+      formatMoney(`${cut / 100n}.${String(cut % 100n).padStart(2, '0')}`, invoice.currencyCode),
+    );
     expect(within(card).getByTestId('invoice-decision-reason')).toHaveTextContent('Tarife aşımı');
+    // A decided invoice's header is read back, formatted, with no greyed input to type into.
+    const header = screen.getByTestId('invoice-header-summary');
+    expect(within(header).getByTestId('invoice-header-payable')).toHaveTextContent(
+      formatMoney(invoice.payableAmount, invoice.currencyCode),
+    );
+    expect(screen.queryByTestId('invoice-header')).toBeNull();
+    expect(document.querySelector('[name="payableAmount"]')).toBeNull();
     expect(within(card).getByTestId('invoice-decision-cut')).toHaveTextContent(
       'hasarların onaylı toplamı bu yüzden düştü',
     );
@@ -393,6 +411,19 @@ describe('the invoice', () => {
     ).toBeNull();
     // Nothing to submit, correct or cancel: no empty command card at the foot.
     expect(screen.queryByTestId('invoice-actions')).toBeNull();
+  });
+
+  it('shows no cut on an invoice the payer approved in full', async () => {
+    const member = api.world.batchInvoices.find((row) => row.decision === 'APPROVE');
+    expect(member, 'fixture: no fully approved invoice').toBeDefined();
+    const invoice = api.world.invoices.find((row) => row.id === member!.invoiceId)!;
+    mount(`/billing/invoices/${invoice.id}`);
+    await login();
+    const card = await screen.findByTestId('invoice-decision');
+    expect(within(card).getByTestId('invoice-decision-approved')).toHaveTextContent(
+      formatMoney(member!.approvedAmount!, invoice.currencyCode),
+    );
+    expect(within(card).queryByTestId('invoice-decision-cut-amount')).toBeNull();
   });
 
   it.each(['REJECTED', 'SUBMITTED'] as const)(

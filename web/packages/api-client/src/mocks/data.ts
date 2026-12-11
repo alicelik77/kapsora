@@ -8568,6 +8568,22 @@ export function organizationDisplayName(
   return world.organizations.get(rel.organizationId)?.displayName ?? null;
 }
 
+/**
+ * The catalogue code and name of a service definition, read from the record's own tenant on
+ * the way out, as the server reads them: a reader who may not browse the catalogue still sees
+ * which service a line names. Absent — not empty — when the definition cannot be read.
+ */
+export function serviceLabelOf(
+  world: MockWorld,
+  tenantId: string,
+  serviceDefinitionId: string,
+): { serviceCode?: string; serviceName?: string } {
+  const definition = world.serviceDefinitions.find(
+    (d) => d.id === serviceDefinitionId && d.tenantId === tenantId,
+  );
+  return definition ? { serviceCode: definition.code, serviceName: definition.name } : {};
+}
+
 export function toServiceRequest(
   world: MockWorld,
   request: StoredServiceRequest,
@@ -8577,7 +8593,10 @@ export function toServiceRequest(
     ...rest,
     personDisplayName: personDisplayName(world, request.personId),
     providerDisplayName: organizationDisplayName(world, request.providerOrganizationId),
-    items: currentVersionOf(world, request)?.items ?? [],
+    items: (currentVersionOf(world, request)?.items ?? []).map((item) => ({
+      ...item,
+      ...serviceLabelOf(world, request.tenantId, item.serviceDefinitionId),
+    })),
   };
 }
 

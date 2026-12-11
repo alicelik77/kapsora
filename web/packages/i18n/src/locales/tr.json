@@ -4254,6 +4254,10 @@
       "createdAt": "Oluşturma",
       "total": "Onaylanan toplam"
     },
+    "totals": {
+      "title": "Karar toplamları",
+      "note": "Tüm satırların son kararlarının toplamıdır."
+    },
     "filters": {
       "status": "Durum",
       "all": "Tümü"
@@ -5409,6 +5413,7 @@
       "asOf": "Son güncelleme",
       "claimsByStatus": "Hasarların durumu",
       "claimAging": "Hasarların bekleme süresi",
+      "claimAgingEmpty": "Karar bekleyen hasar yok.",
       "aging": {
         "D0_1": "0–1 gün",
         "D2_7": "2–7 gün",

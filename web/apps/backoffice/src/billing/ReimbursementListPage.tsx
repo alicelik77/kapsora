@@ -100,6 +100,8 @@ export function ReimbursementListPage() {
         : []
       : (reimbursements.data?.items ?? []);
   const rows = pageRows.filter((row) => row.status !== 'DRAFT');
+  // The service and provider names come with each record; a column no row carries is absent.
+  const showService = rows.some((row) => row.serviceName || row.providerName);
   const currentIndex = effectiveCursor ? cursors.indexOf(effectiveCursor) : -1;
   const previousCursor = currentIndex > 0 ? cursors[currentIndex - 1] : undefined;
 
@@ -173,6 +175,7 @@ export function ReimbursementListPage() {
                 <TH>{t('billing.office.reference')}</TH>
                 <TH>{t('billing.office.person')}</TH>
                 <TH>{t('billing.office.serviceDate')}</TH>
+                {showService ? <TH>{t('billing.member.service')}</TH> : null}
                 <TH>{t('billing.office.status')}</TH>
                 <TH className="text-right">{t('billing.office.requested')}</TH>
                 <TH className="text-right">{t('billing.office.approved')}</TH>
@@ -180,7 +183,7 @@ export function ReimbursementListPage() {
             </THead>
             <TBody>
               {rows.map((r) => (
-                <Row key={r.id} row={r} />
+                <Row key={r.id} row={r} showService={showService} />
               ))}
             </TBody>
           </Table>
@@ -255,7 +258,22 @@ interface RowProps {
     requestedAmount: string;
     approvedAmount?: string | null;
     currencyCode: string;
+    serviceName?: string;
+    providerName?: string;
   };
+  showService?: boolean;
+}
+
+/** What the refund was for and where: the service name, the provider under it. */
+function ServiceAndProvider({ row }: { row: RowProps['row'] }) {
+  return (
+    <>
+      <span className="block">{row.serviceName ?? '—'}</span>
+      {row.providerName ? (
+        <span className="text-fg-muted block text-xs">{row.providerName}</span>
+      ) : null}
+    </>
+  );
 }
 
 function StackedRow({ row }: RowProps) {
@@ -289,6 +307,11 @@ function StackedRow({ row }: RowProps) {
       </div>
       <p className="mt-1 text-sm">{name === undefined ? '…' : (name ?? '—')}</p>
       <p className="text-fg-muted mt-1 text-sm">{formatDate(row.serviceDate)}</p>
+      {row.serviceName || row.providerName ? (
+        <p className="mt-1 text-sm">
+          <ServiceAndProvider row={row} />
+        </p>
+      ) : null}
       <p className="text-fg-muted mt-1 flex justify-between text-sm">
         <span>{t('billing.office.requested')}</span>
         <span className="text-fg font-mono tabular-nums">
@@ -305,7 +328,7 @@ function StackedRow({ row }: RowProps) {
   );
 }
 
-function Row({ row }: RowProps) {
+function Row({ row, showService = false }: RowProps) {
   const { t } = useTranslation();
   const name = usePersonName(row.personId);
   return (
@@ -330,6 +353,11 @@ function Row({ row }: RowProps) {
       </TD>
       <TD>{name === undefined ? '…' : (name ?? '—')}</TD>
       <TD className="whitespace-nowrap">{formatDate(row.serviceDate)}</TD>
+      {showService ? (
+        <TD>
+          <ServiceAndProvider row={row} />
+        </TD>
+      ) : null}
       <TD>
         <Badge tone={reimbursementTone(row.status)}>
           {t(`billing.reimbursementStatus.${row.status}`)}
