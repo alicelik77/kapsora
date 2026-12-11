@@ -1742,6 +1742,7 @@
     "CLAIM_SOURCE_NOT_READY": "This case is not ready for billing. Ask the clinical team to check the records and authorization.",
     "CLAIM_INPATIENT_ALLOCATION_MISSING": "Inpatient authorization consumption is incomplete. Check the day count and approvals.",
     "CLAIM_AUTHORIZATION_EXCEEDED": "The approved quantity or payer amount is more than the authorization still holds. Reduce the line’s approved quantity or payer amount to what remains.",
+    "CLAIM_AUTHORIZATION_NOT_ACTIVE": "The authorization has expired or was cancelled, so a claim cannot be submitted against it. Ask the payer for a new authorization or an extension.",
     "CLAIM_AUTHORIZATION_CURRENCY": "The claim’s currency differs from the currency of the budget held by the authorization. The amount is not converted; prepare the claim in the budget’s currency.",
     "DIAGNOSIS_IN_USE": "This diagnosis is used by an inpatient stay or claim line. Correct the linked record before changing it.",
     "ENCOUNTER_ALREADY_ENDED": "The encounter has already ended. Reload the record.",

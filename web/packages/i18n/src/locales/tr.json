@@ -1874,6 +1874,7 @@
     "CLAIM_SOURCE_NOT_READY": "Vaka faturalamaya hazır değil. Klinik ekibin kayıtları ve provizyonu kontrol etmesini isteyin.",
     "CLAIM_INPATIENT_ALLOCATION_MISSING": "Yatış günlerinin provizyon tüketimi tamamlanmamış. Gün sayısını ve onayları kontrol edin.",
     "CLAIM_AUTHORIZATION_EXCEEDED": "Onaylanan miktar ya da ödeyen tutarı provizyonda kalandan fazla. Satırın onaylanan miktarını ya da ödeyen tutarını provizyonda kalana indirin.",
+    "CLAIM_AUTHORIZATION_NOT_ACTIVE": "Provizyonun süresi dolmuş ya da provizyon iptal edilmiş; bu provizyona hasar gönderilemez. Kurumdan yeni provizyon ya da süre uzatımı isteyin.",
     "CLAIM_AUTHORIZATION_CURRENCY": "Dosyanın para birimi provizyondaki bütçenin para biriminden farklı. Tutar başka bir para birimine çevrilmez; dosyayı bütçenin para biriminde düzenleyin.",
     "DIAGNOSIS_IN_USE": "Tanı bir yatış veya talep satırında kullanılıyor. Bağlı kaydı düzeltmeden tanıyı değiştiremezsiniz.",
     "ENCOUNTER_ALREADY_ENDED": "Muayene zaten sonlandırılmış. Kaydı yenileyiniz.",
