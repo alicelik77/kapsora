@@ -72,6 +72,7 @@ type Service struct {
 	index   crypto.BlindIndexer
 	audit   audit.Recorder
 	cursors *httpx.CursorCodec
+	now     func() time.Time
 }
 
 // Deps are the collaborators of the service.
@@ -82,6 +83,8 @@ type Deps struct {
 	Index   crypto.BlindIndexer
 	Audit   audit.Recorder
 	Cursors *httpx.CursorCodec
+	// Now defaults to time.Now; tests pin it to ask about a particular moment.
+	Now func() time.Time
 }
 
 // New validates the dependencies.
@@ -92,12 +95,21 @@ func New(d Deps) (*Service, error) {
 	if d.Audit == nil {
 		d.Audit = audit.NopRecorder{}
 	}
-	return &Service{pool: d.Pool, repo: d.Repo, cipher: d.Cipher, index: d.Index, audit: d.Audit, cursors: d.Cursors}, nil
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	return &Service{pool: d.Pool, repo: d.Repo, cipher: d.Cipher, index: d.Index, audit: d.Audit, cursors: d.Cursors, now: d.Now}, nil
+}
+
+// tenantNow is the current moment in the tenant's zone, so a birth date is "in the future"
+// only once it is after the tenant's own calendar day, not after the UTC one.
+func (s *Service) tenantNow(rc identity.RequestContext) time.Time {
+	return s.now().In(rc.TenantLocation())
 }
 
 // Create registers a person and its identifiers in one transaction with the audit row.
 func (s *Service) Create(ctx context.Context, rc identity.RequestContext, in domain.NewPerson) (Person, error) {
-	if err := domain.ValidateNew(&in, time.Now().UTC()); err != nil {
+	if err := domain.ValidateNew(&in, s.tenantNow(rc)); err != nil {
 		return Person{}, err
 	}
 	var out Person
@@ -148,7 +160,7 @@ func (s *Service) Get(ctx context.Context, rc identity.RequestContext, personID 
 // Update applies a merge-patch under optimistic concurrency. Identifier changes go through
 // the same validation as create: adding a type replaces the person's rows of that type.
 func (s *Service) Update(ctx context.Context, rc identity.RequestContext, personID uuid.UUID, patch domain.PersonPatch) (Person, error) {
-	if err := domain.ValidatePatch(&patch, time.Now().UTC()); err != nil {
+	if err := domain.ValidatePatch(&patch, s.tenantNow(rc)); err != nil {
 		return Person{}, err
 	}
 	var out Person

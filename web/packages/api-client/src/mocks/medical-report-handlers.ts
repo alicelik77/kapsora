@@ -411,6 +411,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
       clinicalSummary?: string | null;
     },
     required: boolean,
+    tenantId: string,
   ): FieldError[] => {
     const errors: FieldError[] = [];
     const type = (body.reportType ?? '').trim();
@@ -436,7 +437,11 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
         errors.push({ field, code: 'FORMAT', message: 'YYYY-AA-GG biçiminde olmalı' });
       }
     }
-    if (body.issuedAt && DATE_ONLY.test(body.issuedAt) && body.issuedAt > today()) {
+    if (
+      body.issuedAt &&
+      DATE_ONLY.test(body.issuedAt) &&
+      body.issuedAt > tenantToday(world(), tenantId)
+    ) {
       errors.push({ field: 'issuedAt', code: 'RANGE', message: 'rapor tarihi gelecekte olamaz' });
     }
     if (body.validFrom && body.validTo && body.validTo < body.validFrom) {
@@ -941,7 +946,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
         validTo: body.validTo ?? previous?.validTo ?? null,
         clinicalSummary: body.clinicalSummary ?? previous?.clinicalSummary ?? null,
       };
-      const errors = headerErrors(header, true);
+      const errors = headerErrors(header, true, g.tenantId);
       if (errors.length > 0) return validationFailed(api, errors);
 
       const personId = previous?.personId ?? body.personId;
@@ -1040,7 +1045,7 @@ export function medicalReportHandlers(api: MockApi): HttpHandler[] {
       if (!body) {
         return problem(api, 400, 'INVALID_REQUEST_BODY', 'İstek gövdesi geçersiz');
       }
-      const errors = headerErrors(body, true);
+      const errors = headerErrors(body, true, g.tenantId);
       if (errors.length > 0) return validationFailed(api, errors);
 
       const row = guard.row;
@@ -1397,6 +1402,24 @@ function mintReference(world: MockWorld): string {
   return `MR-${day}-${tail}`;
 }
 
-function today(): string {
-  return new Date().toISOString().slice(0, 10);
+/**
+ * Today's calendar day in the tenant's zone, which is what the Go rule compares an issue
+ * date with: at 00:30 in Istanbul (21:30 UTC) the 11th is today there, not tomorrow. A zone
+ * the runtime cannot resolve counts in UTC, as the server does.
+ */
+function tenantToday(world: MockWorld, tenantId: string): string {
+  const zone = world.tenants.find((tenant) => tenant.id === tenantId)?.defaultTimeZone || 'UTC';
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat('en', {
+      timeZone: zone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
 }

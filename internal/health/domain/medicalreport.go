@@ -147,7 +147,16 @@ type NewReport struct {
 	// changes; the flag exists so the message on a missing field can say which command
 	// the caller was actually giving.
 	Correction bool
-	Now        time.Time
+	// Now is the current moment in the tenant's zone. The issue date is a calendar day, so
+	// it is "in the future" only when it is after the calendar day of Now in Now's own zone:
+	// at 00:30 in Istanbul (21:30 UTC) a report issued that Istanbul day is issued today.
+	Now time.Time
+}
+
+// reportDay is the date of t in t's own zone, as midnight UTC of that date.
+func reportDay(t time.Time) time.Time {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
 // ValidateNewReport checks a create or patch command. Whether the ids it names exist, and
@@ -161,7 +170,7 @@ func ValidateNewReport(in NewReport) error {
 	switch {
 	case in.IssuedAt == nil:
 		ve.Add("issuedAt", "REQUIRED", "rapor tarihi zorunlu")
-	case in.IssuedAt.After(in.Now):
+	case reportDay(in.IssuedAt.UTC()).After(reportDay(in.Now)):
 		ve.Add("issuedAt", "RANGE", "rapor tarihi gelecekte olamaz")
 	}
 	if in.ValidFrom == nil {

@@ -176,6 +176,22 @@ type RequestContext struct {
 	StepUpValid      bool
 }
 
+// TenantLocation is the zone the tenant's calendar days are counted in. The authorizer fills
+// TimeZone from platform.tenant.default_time_zone, so "today" for a tenant in Türkiye starts
+// at Istanbul midnight, three hours before the UTC day does. A context that carries no zone
+// (a service or system context) or a name this server cannot resolve counts in UTC, which is
+// what such rules counted in before they read the tenant's zone.
+func (rc RequestContext) TenantLocation() *time.Location {
+	if rc.TimeZone == "" {
+		return time.UTC
+	}
+	loc, err := time.LoadLocation(rc.TimeZone)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}
+
 // PermissionCodes are the permissions this caller holds, sorted. It is what a query that
 // filters rows by the permission their work takes is given: the set is small, it is already
 // resolved, and passing it is what keeps that decision in one place rather than in a join.

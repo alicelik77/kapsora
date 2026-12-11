@@ -163,6 +163,46 @@ func TestValidateNewCollectsEveryProblem(t *testing.T) {
 	}
 }
 
+// A birth date is a calendar day and is compared with the calendar day of now in now's own
+// zone. At 21:30 UTC on 10 December it is already 11 December in Istanbul.
+func TestBirthDateIsComparedWithTodayOfTheGivenZone(t *testing.T) {
+	istanbul, err := time.LoadLocation("Europe/Istanbul")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, time.December, 10, 21, 30, 0, 0, time.UTC)
+	day := func(d int) *time.Time {
+		v := time.Date(2026, time.December, d, 0, 0, 0, 0, time.UTC)
+		return &v
+	}
+	birthDateRange := func(birth *time.Time, now time.Time) bool {
+		p := domain.NewPerson{FirstName: "Ali", LastName: "Veli", BirthDate: birth}
+		err := domain.ValidateNew(&p, now)
+		var ve *domain.ValidationError
+		if err != nil && !errors.As(err, &ve) {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		patch := domain.PersonPatch{BirthDate: birth}
+		patchErr := domain.ValidatePatch(&patch, now)
+		if (err != nil) != (patchErr != nil) {
+			t.Fatalf("create and patch disagree: %v / %v", err, patchErr)
+		}
+		return err != nil
+	}
+	if birthDateRange(day(11), at.In(istanbul)) {
+		t.Error("Istanbul: 2026-12-11 refused at 00:30 Istanbul time")
+	}
+	if !birthDateRange(day(12), at.In(istanbul)) {
+		t.Error("Istanbul: 2026-12-12 accepted at 00:30 Istanbul time")
+	}
+	if !birthDateRange(day(11), at.In(time.UTC)) {
+		t.Error("UTC: 2026-12-11 accepted at 21:30 UTC on 2026-12-10")
+	}
+	if birthDateRange(day(10), at.In(time.UTC)) {
+		t.Error("UTC: 2026-12-10 refused on 2026-12-10")
+	}
+}
+
 func TestValidatePatchRejectsMergedStatusAndRemoveOnCreate(t *testing.T) {
 	today := time.Now().UTC()
 	merged := domain.PersonMerged

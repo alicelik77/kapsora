@@ -347,7 +347,8 @@ func (s *Service) CreateReport(ctx context.Context, rc identity.RequestContext,
 		if err := domain.ValidateNewReport(domain.NewReport{
 			ReportType: row.ReportType, ReportSubtype: row.ReportSubtype,
 			IssuedAt: issuedAt, ValidFrom: validFrom, ValidTo: validTo,
-			Summary: row.ClinicalSummary, Correction: in.SupersedesReportID != nil, Now: now,
+			Summary: row.ClinicalSummary, Correction: in.SupersedesReportID != nil,
+			Now: now.In(rc.TenantLocation()),
 		}); err != nil {
 			return err
 		}
@@ -533,7 +534,8 @@ func (s *Service) PatchReportDraft(ctx context.Context, rc identity.RequestConte
 	now := s.now().UTC()
 	if err := domain.ValidateNewReport(domain.NewReport{
 		ReportType: in.ReportType, ReportSubtype: in.ReportSubtype, IssuedAt: in.IssuedAt,
-		ValidFrom: in.ValidFrom, ValidTo: in.ValidTo, Summary: in.ClinicalSummary, Now: now,
+		ValidFrom: in.ValidFrom, ValidTo: in.ValidTo, Summary: in.ClinicalSummary,
+		Now: now.In(rc.TenantLocation()),
 	}); err != nil {
 		return ReportView{}, err
 	}
