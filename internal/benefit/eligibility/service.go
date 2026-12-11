@@ -39,6 +39,11 @@ var (
 const (
 	// ScopeOrganization is the iam.access_grant.scope_type of provider-side roles.
 	ScopeOrganization = "ORGANIZATION"
+	// PermissionCheck runs a check and reads any evaluation in the caller's provider scope.
+	PermissionCheck = "eligibility.check"
+	// PermissionServiceRequestRead reads an evaluation only through a request that
+	// carries it (see GetEvaluation).
+	PermissionServiceRequestRead = "service_request.read"
 	// PurposeEligibilityCheck is the purpose code of the access audit rows.
 	PurposeEligibilityCheck = "ELIGIBILITY_CHECK"
 	// ResourceEvaluation is the audited resource type.
@@ -189,10 +194,17 @@ func (s *Service) Check(ctx context.Context, rc identity.RequestContext, in Chec
 // GetEvaluation returns one stored snapshot. A provider-scoped actor only sees the
 // evaluations it made for its own organization; anything else is 404, so the endpoint
 // cannot be used to probe for other providers' checks.
+//
+// A caller without eligibility.check is let in by service_request.read alone, and then
+// only to an evaluation that a service request it may read carries: a reviewer deciding
+// that request sees the check it was submitted with, and nothing else. The request's own
+// read scope decides, the rule the request read applies; any other evaluation is 404.
+// The read is audited as every evaluation read is, with the route it came by.
 func (s *Service) GetEvaluation(ctx context.Context, rc identity.RequestContext, id uuid.UUID) (EvaluationView, error) {
 	var out EvaluationView
 	err := db.WithTenantTx(ctx, s.pool, tenantCtx(rc), func(ctx context.Context, tx pgx.Tx) error {
-		row, err := sqlcgen.New(tx).GetEligibilityEvaluation(ctx, sqlcgen.GetEligibilityEvaluationParams{
+		q := sqlcgen.New(tx)
+		row, err := q.GetEligibilityEvaluation(ctx, sqlcgen.GetEligibilityEvaluationParams{
 			TenantID: rc.TenantID, ID: id,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -201,21 +213,66 @@ func (s *Service) GetEvaluation(ctx context.Context, rc identity.RequestContext,
 		if err != nil {
 			return fmt.Errorf("benefit: read eligibility evaluation: %w", err)
 		}
-		provider := uuidPtr(row.ProviderTenantOrganizationID)
-		if err := checkProviderScope(rc, provider); err != nil {
-			return ErrEvaluationNotFound
+		outcome := row.Outcome
+		if rc.Has(PermissionCheck) {
+			provider := uuidPtr(row.ProviderTenantOrganizationID)
+			if err := checkProviderScope(rc, provider); err != nil {
+				return ErrEvaluationNotFound
+			}
+		} else {
+			readable, err := q.EligibilityEvaluationReadableThroughRequest(ctx, requestReadScope(rc, row.ID))
+			if err != nil {
+				return fmt.Errorf("benefit: read the request of an eligibility evaluation: %w", err)
+			}
+			if !readable {
+				return ErrEvaluationNotFound
+			}
+			outcome += ";via=" + PermissionServiceRequestRead
 		}
 		out, err = evaluationView(row)
 		if err != nil {
 			return err
 		}
 		return s.recordAccess(ctx, tx, rc, row.PersonID, row.ID,
-			audit.Classification(row.DataClassification), row.Outcome, out.Result.HistoricalPolicy)
+			audit.Classification(row.DataClassification), outcome, out.Result.HistoricalPolicy)
 	})
 	if err != nil {
 		return EvaluationView{}, err
 	}
 	return out, nil
+}
+
+// requestReadScope is the caller's service_request.read scope in the form the request
+// read applies it: a tenant-wide grant, the provider organizations, the person a PERSON
+// grant names, and the member app's own person. With no such grant nothing matches.
+func requestReadScope(rc identity.RequestContext, evaluationID uuid.UUID) sqlcgen.EligibilityEvaluationReadableThroughRequestParams {
+	out := sqlcgen.EligibilityEvaluationReadableThroughRequestParams{
+		TenantID: rc.TenantID, EvaluationID: nullUUID(evaluationID), ScopeIds: []uuid.UUID{},
+	}
+	if rc.App == identity.AppMember {
+		person, _ := rc.PersonScope()
+		out.MemberPersonID = uuid.NullUUID{UUID: person, Valid: true}
+	}
+	if !rc.Has(PermissionServiceRequestRead) {
+		return out
+	}
+	for _, grant := range rc.PermissionScopes[PermissionServiceRequestRead] {
+		switch grant.Type {
+		case "TENANT":
+			if !grant.ID.Valid && grant.ID.UUID == uuid.Nil {
+				out.AllowTenant = true
+			}
+		case ScopeOrganization:
+			if grant.ID.Valid && grant.ID.UUID != uuid.Nil {
+				out.ScopeIds = append(out.ScopeIds, grant.ID.UUID)
+			}
+		case identity.ScopePerson:
+			if person, ok := rc.PersonScope(); ok && grant.ID.Valid && grant.ID.UUID == person {
+				out.AllowedPersonID = uuid.NullUUID{UUID: person, Valid: true}
+			}
+		}
+	}
+	return out
 }
 
 // replay answers an Idempotency-Key that has already been used. The stored request hash

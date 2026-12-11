@@ -135,6 +135,16 @@ func newServer(t *testing.T) *server {
 					Type: "ORGANIZATION", ID: uuid.NullUUID{UUID: id, Valid: true},
 				}}
 			}
+			// Each permission carries the grant scope the actor has: the organization of a
+			// provider-scoped actor, otherwise tenant-wide.
+			grant := identity.Scope{Type: "TENANT"}
+			if len(rc.Scopes) == 1 {
+				grant = rc.Scopes[0]
+			}
+			rc.PermissionScopes = map[string][]identity.Scope{}
+			for p := range rc.Permissions {
+				rc.PermissionScopes[p] = []identity.Scope{grant}
+			}
 			next.ServeHTTP(w, r.WithContext(identity.WithRequestContext(r.Context(), rc)))
 		})
 	}

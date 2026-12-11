@@ -18,7 +18,7 @@ import (
 )
 
 // PermissionEligibilityCheck guards both eligibility routes (migration 000008).
-const PermissionEligibilityCheck = "eligibility.check"
+const PermissionEligibilityCheck = eligibility.PermissionCheck
 
 // EligibilityHandler serves POST /eligibility/checks and
 // GET /eligibility/evaluations/{id}. It sits beside Handler for the same reason the
@@ -96,10 +96,16 @@ func (h *EligibilityHandler) Check(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-// GetEvaluation implements getEligibilityEvaluation.
+// GetEvaluation implements getEligibilityEvaluation. eligibility.check reads any
+// evaluation in the caller's provider scope; service_request.read alone reads only an
+// evaluation carried by a request the caller may read, which the service decides.
 func (h *EligibilityHandler) GetEvaluation(w http.ResponseWriter, r *http.Request) {
-	rc, ok := h.require(w, r, PermissionEligibilityCheck)
-	if !ok {
+	rc, err := identity.Require(r.Context(), PermissionEligibilityCheck)
+	if errors.Is(err, identity.ErrPermissionDenied) && rc.Has(eligibility.PermissionServiceRequestRead) {
+		err = nil
+	}
+	if err != nil {
+		h.deny.Deny(w, r, err, PermissionEligibilityCheck)
 		return
 	}
 	id, ok := h.pathUUID(w, r, "evaluationId", eligibility.ErrEvaluationNotFound)
