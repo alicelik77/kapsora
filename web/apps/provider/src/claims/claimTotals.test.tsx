@@ -55,6 +55,63 @@ it('reads back the decided totals the claim carries once it has moved past its d
   ).toBeInTheDocument();
 });
 
+/** Writes a CUT on the claim, as an icmal decision spreads one over the invoice's claims. */
+function cutClaim(claim: ReturnType<typeof decidedClaim>, amount: string) {
+  api.world.claimAdjustments.push({
+    id: api.world.nextId(),
+    tenantId: claim.tenantId,
+    claimId: claim.id,
+    versionNo: claim.currentVersionNo,
+    claimLineId: null,
+    adjustmentType: 'CUT',
+    amount,
+    payerAmount: amount,
+    memberAmount: '0',
+    currencyCode: 'TRY',
+    reasonCode: 'TARIFF_EXCEEDED',
+    reasonText: null,
+    sourceType: 'REVIEW',
+    sourceId: null,
+    reversesAdjustmentId: null,
+    createdBy: null,
+    createdAt: new Date().toISOString(),
+  });
+}
+
+it('reads a claim cut after its decision as lines, cut, then the net approved total', async () => {
+  const claim = decidedClaim();
+  claim.status = 'INVOICED';
+  api.world.claimAdjustments = api.world.claimAdjustments.filter((a) => a.claimId !== claim.id);
+  cutClaim(claim, '1');
+  await mount(claim.id);
+  const block = await screen.findByTestId('claim-decided-totals');
+  const terms = [...block.querySelectorAll('dt')].map((dt) => dt.textContent);
+  expect(terms.slice(0, 3)).toEqual([
+    'Satırların onaylanan toplamı',
+    expect.stringContaining('Kesinti / düzeltme'),
+    'Net onaylanan toplam',
+  ]);
+  expect(within(block).getByTestId('claim-total-adjustment').textContent).toBe('-1,00 TRY');
+  expect(within(block).getByTestId('claim-total-approved').textContent).not.toBe(
+    within(block).getByTestId('claim-total-lines').textContent,
+  );
+  expect(within(block).getByTestId('claim-total-payer').textContent).toMatch(/ TRY$/);
+  expect(within(block).getByTestId('claim-total-adjusted')).toHaveTextContent(
+    /karardan sonra .*kesinti/,
+  );
+});
+
+it('says a correction that gave money back raised the approved amount', async () => {
+  const claim = decidedClaim();
+  claim.status = 'INVOICED';
+  api.world.claimAdjustments = api.world.claimAdjustments.filter((a) => a.claimId !== claim.id);
+  cutClaim(claim, '-1');
+  await mount(claim.id);
+  const block = await screen.findByTestId('claim-decided-totals');
+  expect(within(block).getByTestId('claim-total-adjustment').textContent).toBe('+1,00 TRY');
+  expect(within(block).getByTestId('claim-total-adjusted')).toHaveTextContent(/arttı/);
+});
+
 it('leaves an approved claim’s totals to its readiness card instead of printing them twice', async () => {
   const claim = decidedClaim();
   await mount(claim.id);

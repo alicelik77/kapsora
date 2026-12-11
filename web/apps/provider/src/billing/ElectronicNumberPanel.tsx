@@ -43,12 +43,23 @@ export function ElectronicNumberPanel({
   const [saving, setSaving] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [issue, setIssue] = useState<unknown>(null);
+  // Most invoices have no electronic number yet, and the server says so with 404. That is an
+  // answer, not a failure: it settles as `null` here, so the query is not in error, nothing
+  // retries it and nothing reports it. (The browser's own network log still lists the 404;
+  // the invoice carries no field that would let the page skip the read.)
   const query = useQuery({
     queryKey: ['provider', tenantId, 'billing', 'electronic-number', invoiceId],
-    queryFn: () => ops.billing.getElectronicNumber(tenantId, invoiceId),
+    queryFn: async () => {
+      try {
+        return await ops.billing.getElectronicNumber(tenantId, invoiceId);
+      } catch (error) {
+        if (error instanceof ApiError && error.problem.status === 404) return null;
+        throw error;
+      }
+    },
     retry: false,
   });
-  const missing = query.error instanceof ApiError && query.error.problem.status === 404;
+  const missing = query.isSuccess && query.data === null;
   async function save() {
     if (saving || !number.trim() || !canManage) return;
     setSaving(true);

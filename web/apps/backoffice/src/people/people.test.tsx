@@ -119,6 +119,11 @@ describe('member detail', () => {
 
   it('lists the family, the memberships and the entitlement balances', async () => {
     const { person } = principal();
+    // The benefit period is end-exclusive on the wire; the tab prints the last covered day.
+    for (const account of api.world.entitlementAccounts) {
+      account.benefitPeriodFrom = '2026-01-01';
+      account.benefitPeriodTo = '2027-01-01';
+    }
     mount(`/people/${person.id}`);
     const user = await login();
 
@@ -139,6 +144,8 @@ describe('member detail', () => {
     expect(text).toMatch(/\d,\d{2} TRY/);
     expect(text).not.toMatch(/\d{4,}(?:\.\d+)? TRY/);
     expect(text).toMatch(/\d seans/);
+    expect(text).toContain('01.01.2026 – 31.12.2026');
+    expect(text).not.toContain('01.01.2027');
   });
 
   it('runs an eligibility check and explains the answer', async () => {

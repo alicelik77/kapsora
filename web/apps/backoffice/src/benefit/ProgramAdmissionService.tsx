@@ -4,7 +4,16 @@ import {
   type ProgramAdmissionService as AdmissionSetting,
 } from '@kapsora/api-client';
 import { usePermission, useSession, useSessionStore, useStepUp, useTenantId } from '@kapsora/auth';
-import { Button, Card, FormField, ProblemAlert, Select, Spinner, StepUpDialog } from '@kapsora/ui';
+import {
+  Button,
+  Card,
+  FormField,
+  ProblemAlert,
+  Select,
+  ServiceLabel,
+  Spinner,
+  StepUpDialog,
+} from '@kapsora/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
@@ -68,6 +77,9 @@ function ProgramAdmissionServiceContent({
         item.fulfillmentMode === 'DIRECT',
     ) ?? [];
   const current = success ?? setting.data?.data;
+  // The setting carries the code only; the name comes from the catalogue list this panel
+  // already reads for its choices, so no extra lookup is made for it.
+  const nameOf = (code: string) => services.data?.items.find((item) => item.code === code)?.name;
   const selected = choice || current?.serviceCode || '';
   const reportRequired = requireReportAdmissionDate ?? current?.requireReportAdmissionDate ?? false;
   const canSave =
@@ -146,13 +158,17 @@ function ProgramAdmissionServiceContent({
       />
       {current ? (
         <p className="mt-3 text-sm">
-          Geçerli: <strong>{current.serviceCode}</strong>
+          Geçerli:{' '}
+          <strong>
+            <ServiceLabel name={nameOf(current.serviceCode)} code={current.serviceCode} />
+          </strong>
           {current.configured ? '' : ' (varsayılan)'}
         </p>
       ) : null}
       {success ? (
         <p className="mt-2 text-sm" role="status">
-          Yatış hizmeti kaydedildi: {success.serviceCode}
+          Yatış hizmeti kaydedildi:{' '}
+          <ServiceLabel name={nameOf(success.serviceCode)} code={success.serviceCode} />
         </p>
       ) : null}
       {stale ? (

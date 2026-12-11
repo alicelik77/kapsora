@@ -536,6 +536,25 @@ function PartialApprovalDialog({
   );
 }
 
+/**
+ * Which halves of "what the system said" a role reads on this request. The coverage check the
+ * request carries is readable by anyone who may read the request — the server answers the
+ * evaluation attached to a readable request under service_request.read — while a checker
+ * (eligibility.check) also sees that a request carries none. The rule trace stays behind
+ * rule.read. A half the role cannot read is absent, not "unreachable".
+ */
+function systemSaidHalves(
+  request: ServiceRequest,
+  grants: { canReadEligibility: boolean; canReadRequest: boolean; canReadRules: boolean },
+): { eligibility: boolean; rules: boolean } {
+  return {
+    eligibility:
+      grants.canReadEligibility ||
+      (grants.canReadRequest && Boolean(request.eligibilityEvaluationId)),
+    rules: grants.canReadRules,
+  };
+}
+
 /** What the system said: the evaluation the submit was decided against, in its own words. */
 function SystemSaid({
   request,
@@ -547,8 +566,8 @@ function SystemSaid({
   canReadRules: boolean;
 }) {
   const { t } = useTranslation();
-  // A half the role cannot read is absent, not "unreachable": the evaluation is read under
-  // eligibility.check and the rule trace under rule.read, and neither is asked for without it.
+  // A half the role cannot read is never asked for. A refusal or a 404 on the evaluation is
+  // the quiet "unavailable" sentence below, never an error box with a trace id.
   const eligibility = useRequestEligibility(
     canReadEligibility ? request.eligibilityEvaluationId : null,
   );
@@ -687,10 +706,9 @@ export function RequestDetailPage() {
   const canSubmit = usePermission('service_request.submit');
   const canReview = usePermission('service_request.review');
   const canCancel = usePermission('service_request.cancel');
-  const canReadEligibility = usePermission('eligibility.check');
+  const canCheckEligibility = usePermission('eligibility.check');
+  const canReadRequest = usePermission('service_request.read');
   const canReadRules = usePermission('rule.read');
-  // What the system said is read under its own grants; with neither, the section is absent.
-  const showSystemSaid = canReadEligibility || canReadRules;
   const self = useSelfPersonId();
   const [dialog, setDialog] = useState<Command | null>(null);
 
@@ -720,6 +738,13 @@ export function RequestDetailPage() {
   // The names come with the row (WP-I5-05 section 2.6) rather than from two more reads.
   const personName = request.personDisplayName;
   const providerName = request.providerDisplayName;
+  const said = systemSaidHalves(request, {
+    canReadEligibility: canCheckEligibility,
+    canReadRequest,
+    canReadRules,
+  });
+  // With neither half readable the section is absent rather than empty.
+  const showSystemSaid = said.eligibility || said.rules;
   const allowed = allowedCommands(request.status);
   const returned = isReturned(request);
   const decided =
@@ -972,8 +997,8 @@ export function RequestDetailPage() {
               <h2 className="mb-3 text-base font-semibold">{t('requests.sections.said')}</h2>
               <SystemSaid
                 request={request}
-                canReadEligibility={canReadEligibility}
-                canReadRules={canReadRules}
+                canReadEligibility={said.eligibility}
+                canReadRules={said.rules}
               />
             </Card>
           </section>

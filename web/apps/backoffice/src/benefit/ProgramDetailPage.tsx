@@ -194,8 +194,8 @@ export function ProgramDetailPage() {
               <Table data-testid="plan-table">
                 <THead>
                   <TR>
-                    <TH>{t('plans.columns.code')}</TH>
                     <TH>{t('plans.columns.name')}</TH>
+                    <TH>{t('plans.columns.code')}</TH>
                     <TH>{t('plans.columns.versions')}</TH>
                     <TH>{t('plans.columns.status')}</TH>
                   </TR>
@@ -204,9 +204,6 @@ export function ProgramDetailPage() {
                   {planRows.map((plan) => (
                     <TR key={plan.id}>
                       <TD>
-                        <code className="font-mono text-xs">{plan.code}</code>
-                      </TD>
-                      <TD>
                         <Link
                           to="/plans/$planId"
                           params={{ planId: plan.id }}
@@ -214,6 +211,9 @@ export function ProgramDetailPage() {
                         >
                           {plan.name}
                         </Link>
+                      </TD>
+                      <TD>
+                        <code className="font-mono text-xs">{plan.code}</code>
                       </TD>
                       <TD>{plan.versions.length}</TD>
                       <TD>

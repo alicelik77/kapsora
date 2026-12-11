@@ -1,5 +1,5 @@
 import { useSession } from '@kapsora/auth';
-import { formatDate, useTranslation } from '@kapsora/i18n';
+import { formatDate, formatExclusiveEnd, useTranslation } from '@kapsora/i18n';
 import { AppIcon, Badge, Button, Card, HelpHint, ProblemAlert } from '@kapsora/ui';
 import { Link } from '@tanstack/react-router';
 
@@ -98,7 +98,9 @@ export function HomePage() {
                     <h3 className="font-semibold">{account.definition.name}</h3>
                     <p className="text-fg-muted mt-1 text-xs leading-5">
                       {t('lodging.home.period')}: {formatDate(account.benefitPeriodFrom)}
-                      {account.benefitPeriodTo ? ` – ${formatDate(account.benefitPeriodTo)}` : ''}
+                      {account.benefitPeriodTo
+                        ? ` – ${formatExclusiveEnd(account.benefitPeriodTo)}`
+                        : ''}
                       {account.shared ? ` · ${t('lodging.home.shared')}` : ''}
                     </p>
                     <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4">

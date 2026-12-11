@@ -6,11 +6,22 @@ import type {
 } from 'react';
 import { cn } from './cn';
 
-/** Table primitives; data wiring (TanStack Table) stays in the app. */
-export function Table({ className, ...rest }: TableHTMLAttributes<HTMLTableElement>) {
+/**
+ * Table primitives; data wiring (TanStack Table) stays in the app.
+ *
+ * `compact` narrows the cells' side padding from 16px to 12px. It is for a money-dense table —
+ * five or more amount columns, or a row action at the end — that would otherwise need its own
+ * horizontal scroll on a 1366px laptop (DESIGN.md, Layout).
+ */
+export function Table({
+  className,
+  compact,
+  ...rest
+}: TableHTMLAttributes<HTMLTableElement> & { compact?: boolean }) {
   return (
     <div className="border-line bg-surface-raised relative max-w-full overflow-x-auto rounded-xl border">
-      <table className={cn('k-table', className)} {...rest} />
+      {/* The descendant selectors outrank the cells' own px-4 inside the utilities layer. */}
+      <table className={cn('k-table', compact && '[&_td]:px-3 [&_th]:px-3', className)} {...rest} />
     </div>
   );
 }

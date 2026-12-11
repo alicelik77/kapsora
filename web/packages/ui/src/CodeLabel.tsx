@@ -3,7 +3,7 @@ import { useTranslation } from '@kapsora/i18n';
 import { cn } from './cn';
 
 /** The closed product vocabularies whose codes have words under `codes.<vocabulary>`. */
-export type CodeVocabulary = 'decisionReasons' | 'documentTypes' | 'reportTypes';
+export type CodeVocabulary = 'decisionReasons' | 'documentTypes' | 'reportTypes' | 'networkTiers';
 
 /**
  * A code from a closed vocabulary, read as words: "MEDICALLY_NECESSARY" is "Tıbbi gereklilik".

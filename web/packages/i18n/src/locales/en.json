@@ -36,6 +36,11 @@
     },
     "reportTypes": {
       "FIZIK_TEDAVI": "Physiotherapy report"
+    },
+    "networkTiers": {
+      "STANDARD": "Standard",
+      "PREMIUM": "Premium",
+      "BASIC": "Basic"
     }
   },
   "nav": {
@@ -2397,7 +2402,12 @@
     },
     "totals": {
       "title": "Decided totals",
-      "note": "The sum of the latest decision on every line."
+      "note": "The sum of the latest decision on every line.",
+      "lineTotal": "Approved total of the lines",
+      "adjustment": "Cut / correction",
+      "netTotal": "Net approved total",
+      "reduced": "The approved amount went down after the decision, through a cut applied to the invoice in icmal review or a correction written on the claim.",
+      "increased": "The approved amount went up after the decision: a correction giving money back was written on the claim."
     },
     "filters": {
       "status": "Status",
@@ -3555,6 +3565,10 @@
       "claimsByStatus": "Claims by status",
       "claimAging": "Pending claim age",
       "claimAgingEmpty": "No claim is waiting for a decision.",
+      "runInvoiced": "Invoices dated in the period",
+      "runApproved": "Approved in icmals decided in the period",
+      "runSettled": "Settlements due in the period",
+      "runPaid": "Paid of those settlements",
       "aging": {
         "D0_1": "0–1 days",
         "D2_7": "2–7 days",

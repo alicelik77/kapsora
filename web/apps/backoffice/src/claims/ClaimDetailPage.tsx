@@ -8,7 +8,14 @@ import type {
   Diagnosis,
 } from '@kapsora/api-client';
 import { usePermission, useSelfPersonId } from '@kapsora/auth';
-import { formatDate, formatDateTime, formatMoney, useTranslation } from '@kapsora/i18n';
+import {
+  formatDate,
+  formatDateTime,
+  formatDeduction,
+  formatMoney,
+  isZeroDecimal,
+  useTranslation,
+} from '@kapsora/i18n';
 import {
   Badge,
   Breadcrumb,
@@ -75,22 +82,48 @@ function ServiceCell({ line }: { line: ClaimLine }) {
 }
 
 /**
- * The claim's decided totals, as the server summed them over the latest decision of every line
- * of the current version: the figures block, approved emphasised, payer and member beside it.
- * The claim carries them only once every line is decided and in one currency; before that the
- * block is absent, because a partial sum would read as the answer.
+ * The claim's decided totals, as the server summed them: the figures block, approved
+ * emphasised, payer and member beside it. The claim carries them only once every line is
+ * decided and in one currency; before that the block is absent, because a partial sum would
+ * read as the answer.
+ *
+ * When something was taken off (or given back) after the decision — an icmal cut spread over
+ * the invoice's claims, a recovery, a correction — the block reads as a small sum, every figure
+ * the server's: the lines' approved total, the adjustment as a deduction, then the net approved
+ * total emphasised and the shares after it, with the sentence that says why the two differ.
  */
 function DecidedTotals({ claim }: { claim: Claim }) {
   const { t } = useTranslation();
   if (!claim.approvedTotal || !claim.currencyCode) return null;
   const currency = claim.currencyCode;
+  const adjusted = Boolean(
+    claim.lineTotal && claim.adjustmentTotal && !isZeroDecimal(claim.adjustmentTotal),
+  );
+  const rule = adjusted ? 'border-border border-t pt-1' : '';
   return (
     <div className="mt-4" data-testid="claim-decided-totals">
       <h3 className="text-sm font-semibold">{t('claims.totals.title')}</h3>
       <dl className="mt-2 grid max-w-sm grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
-        <dt className="font-medium">{t('claims.readiness.approvedTotal')}</dt>
+        {adjusted ? (
+          <>
+            <dt className="text-fg-muted">{t('claims.totals.lineTotal')}</dt>
+            <dd className="text-right font-mono tabular-nums" data-testid="claim-total-lines">
+              {formatMoney(claim.lineTotal, currency)}
+            </dd>
+            <dt className="text-fg-muted inline-flex items-center gap-1.5">
+              {t('claims.totals.adjustment')}
+              <HelpHint term="kesinti" />
+            </dt>
+            <dd className="text-right font-mono tabular-nums" data-testid="claim-total-adjustment">
+              {formatDeduction(claim.adjustmentTotal, currency)}
+            </dd>
+          </>
+        ) : null}
+        <dt className={`font-medium ${rule}`}>
+          {adjusted ? t('claims.totals.netTotal') : t('claims.readiness.approvedTotal')}
+        </dt>
         <dd
-          className="text-right font-mono text-base font-semibold tabular-nums"
+          className={`text-right font-mono text-base font-semibold tabular-nums ${rule}`}
           data-testid="claim-total-approved"
         >
           {formatMoney(claim.approvedTotal, currency)}
@@ -112,7 +145,17 @@ function DecidedTotals({ claim }: { claim: Claim }) {
           </>
         ) : null}
       </dl>
-      <p className="text-fg-muted mt-1 text-xs">{t('claims.totals.note')}</p>
+      {adjusted ? (
+        <>
+          <p className="text-fg-muted mt-2 max-w-prose text-sm" data-testid="claim-total-adjusted">
+            {claim.adjustmentTotal!.trim().startsWith('-')
+              ? t('claims.totals.increased')
+              : t('claims.totals.reduced')}
+          </p>
+        </>
+      ) : (
+        <p className="text-fg-muted mt-1 text-xs">{t('claims.totals.note')}</p>
+      )}
     </div>
   );
 }
@@ -471,7 +514,7 @@ function Lines({
     stage ? decisionBlock(line) : <DecisionSummary line={line} />;
 
   const table = (
-    <Table data-testid="claim-lines" data-projection={claim.projection}>
+    <Table compact data-testid="claim-lines" data-projection={claim.projection}>
       <THead>
         <TR>
           <TH>{t('claims.lines.line')}</TH>
@@ -1046,6 +1089,23 @@ function ClaimDetailContent({ claimId }: { claimId: string }) {
                     : t('claims.readiness.notReady')}
                 </p>
                 <dl className="mt-3 grid gap-x-6 gap-y-1 text-sm md:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+                  {/* An adjustment written after the decision is why the approved total is not
+                      the lines' total; the readiness answer carries both, so both are shown. */}
+                  {isZeroDecimal(readiness.data.adjustmentTotal) ? null : (
+                    <>
+                      <dt className="text-fg-muted">{t('claims.totals.lineTotal')}</dt>
+                      <dd className="font-mono" data-testid="readiness-line-total">
+                        {formatMoney(readiness.data.lineTotal, readiness.data.currencyCode)}
+                      </dd>
+                      <dt className="text-fg-muted">{t('claims.totals.adjustment')}</dt>
+                      <dd className="font-mono" data-testid="readiness-adjustment">
+                        {formatDeduction(
+                          readiness.data.adjustmentTotal,
+                          readiness.data.currencyCode,
+                        )}
+                      </dd>
+                    </>
+                  )}
                   <dt className="text-fg-muted">{t('claims.readiness.approvedTotal')}</dt>
                   <dd className="font-mono">
                     {formatMoney(readiness.data.approvedTotal, readiness.data.currencyCode)}

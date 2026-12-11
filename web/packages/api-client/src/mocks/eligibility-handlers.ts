@@ -21,7 +21,8 @@ import type {
   EligibilityItemResult,
 } from '../decimals';
 import type { MockApi } from './handlers';
-import { ANY, guardTenant, pathParam, problem, readJson, wait } from './handlers';
+import { ANY, guardTenant, hasPermission, pathParam, problem, readJson, wait } from './handlers';
+import { requestAuthorityAllows } from './request-authority';
 
 // The mock speaks the wire format: quantities are decimal strings (see ../decimals.ts).
 type Result = DecimalResult;
@@ -387,10 +388,39 @@ export function eligibilityHandlers(api: MockApi): HttpHandler[] {
 
     http.get(`${ANY}/api/v1/eligibility/evaluations/:evaluationId`, async ({ request, params }) => {
       await wait(api);
-      const g = guardTenant(api, request, 'eligibility.check', false);
+      // A checker reads any evaluation of the tenant. A request reader reads the evaluation a
+      // request it may read carries, and nothing else: any other id is 404, so a reviewer
+      // without eligibility.check cannot walk the tenant's checks by id.
+      const session = api.session;
+      const checker =
+        session && session.activeTenantId
+          ? hasPermission(api, session, session.activeTenantId, 'eligibility.check')
+          : false;
+      const g = guardTenant(
+        api,
+        request,
+        checker ? 'eligibility.check' : 'service_request.read',
+        false,
+      );
       if ('error' in g) return g.error;
-      const stored = world().evaluations.get(pathParam(params, 'evaluationId'));
-      if (!stored || stored.tenantId !== g.tenantId) {
+      const evaluationId = pathParam(params, 'evaluationId');
+      const stored = world().evaluations.get(evaluationId);
+      const attached =
+        checker ||
+        world().serviceRequests.some(
+          (r) =>
+            r.tenantId === g.tenantId &&
+            r.eligibilityEvaluationId === evaluationId &&
+            requestAuthorityAllows(
+              api,
+              g.session,
+              g.tenantId,
+              ['service_request.read'],
+              r.personId,
+              r.providerOrganizationId,
+            ),
+        );
+      if (!stored || stored.tenantId !== g.tenantId || !attached) {
         return problem(api, 404, 'RESOURCE_NOT_FOUND', 'Kaynak bulunamadı');
       }
       const out: DecimalEvaluation = {

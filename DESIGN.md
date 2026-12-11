@@ -264,7 +264,11 @@ it. Cards separate concerns, never nest, and may shrink (`min-w-0`), because a g
 that cannot shrink makes its widest line the page's width. Tables are the primary reading
 surface: 11px tracked uppercase headers on `surface-2`, 12px/16px cell padding, hover fill
 `primary-soft`, no zebra stripes. A table scrolls inside its own container, and
-that container is positioned, so an sr-only header label cannot widen the document.
+that container is positioned, so an sr-only header label cannot widen the document. A
+money-dense table — the financial claim lines, the icmal review with its row action — is
+`compact` (12px side padding) and folds a secondary fact under its neighbour (who decided,
+under the decision) so it fits a 1366px laptop without its own scroll; the row action is
+never what the scroller hides.
 
 Member app: no sidebar. A 64px header carries the wordmark, the tenant badge and the exit;
 the three tabs stand in that header on ≥768px and are a fixed bottom bar below it, inside

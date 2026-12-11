@@ -174,9 +174,88 @@ describe('a request read by a role without catalogue or evaluation grants', () =
     // The decision reason is a closed vocabulary and reads as words.
     expect(within(items).getByText('Plan kapsamında')).toBeInTheDocument();
     expect(items.textContent).not.toContain('WITHIN_PLAN');
-    // Neither eligibility.check nor rule.read: "what the system said" is absent, not failing.
+  });
+
+  type StoredEvaluation = Parameters<typeof api.world.evaluations.set>[1];
+
+  /** Stores the coverage check a submitted request carries, as the submit pipeline would. */
+  function storeEvaluation(request: (typeof api.world.serviceRequests)[number]) {
+    const id = request.eligibilityEvaluationId!;
+    const evaluatedAt = new Date().toISOString();
+    api.world.evaluations.set(id, {
+      id,
+      tenantId: request.tenantId,
+      personId: request.personId,
+      programId: null,
+      planVersionId: null,
+      enrollmentId: null,
+      serviceDate: request.serviceDate,
+      evaluatedAt,
+      evaluatedBy: null,
+      outcome: 'ELIGIBLE',
+      request: { personId: request.personId, serviceDate: request.serviceDate, items: [] },
+      result: {
+        evaluationId: id,
+        eligible: true,
+        outcome: 'ELIGIBLE',
+        evaluatedAt,
+        explanations: [
+          { code: 'WITHIN_PLAN', message: 'Hizmet planın kapsamında.', severity: 'INFO' },
+        ],
+      },
+    } as unknown as StoredEvaluation);
+  }
+
+  function pendingWithEvaluation() {
+    const request = reviewRequest();
+    expect(
+      request.eligibilityEvaluationId,
+      'fixture: a submitted request carries a check',
+    ).toBeTruthy();
+    return request;
+  }
+
+  it('shows a request reader the coverage check the request carries, without the rule trace', async () => {
+    // financial.reviewer holds service_request.read and neither eligibility.check nor rule.read.
+    const request = pendingWithEvaluation();
+    storeEvaluation(request);
+    await mountAs('financial.reviewer', `/requests/${request.id}`);
+    const section = await screen.findByTestId('request-system-section');
+    expect(within(section).getByRole('heading', { name: 'Sistem ne dedi' })).toBeInTheDocument();
+    expect(await within(section).findByText('Hizmet planın kapsamında.')).toBeInTheDocument();
+    expect(within(section).getByText('Uygun')).toBeInTheDocument();
+    // The rule half is rule.read's, and it is absent rather than "unreachable".
+    expect(within(section).queryByText('Kural değerlendirmesine ulaşılamadı.')).toBeNull();
+    // The next-step list now offers the section it points to.
+    expect(
+      within(screen.getByTestId('request-next-step')).getByRole('link', {
+        name: 'Sistem sonuçları',
+      }),
+    ).toHaveAttribute('href', '#request-system-section');
+  });
+
+  it('says quietly that the check cannot be read when the server answers 404', async () => {
+    // The seeded check id is not stored, so the server's answer is 404.
+    const request = pendingWithEvaluation();
+    api.world.evaluations.delete(request.eligibilityEvaluationId!);
+    await mountAs('doctor.a', `/requests/${request.id}`);
+    const section = await screen.findByTestId('request-system-section');
+    expect(
+      await within(section).findByText('Değerlendirme kaydına ulaşılamadı.'),
+    ).toBeInTheDocument();
+    expect(within(section).queryByRole('alert')).toBeNull();
+    expect(within(section).queryByText(/^[0-9a-f]{32}$/)).toBeNull();
+  });
+
+  it('leaves the section out for a reader when the request carries no check', async () => {
+    const tenant = api.world.tenants.find((t) => t.code === 'DEMO_A')!;
+    const draft = api.world.serviceRequests.find(
+      (r) => r.tenantId === tenant.id && r.status === 'DRAFT' && !r.eligibilityEvaluationId,
+    )!;
+    expect(draft).toBeDefined();
+    await mountAs('financial.reviewer', `/requests/${draft.id}`);
+    await screen.findByTestId('request-items-section');
     expect(screen.queryByTestId('request-system-section')).toBeNull();
-    expect(screen.queryByText('Değerlendirme kaydına ulaşılamadı.')).toBeNull();
   });
   it('says the name is not on this view when the line carries none, never the id', async () => {
     const tenant = api.world.tenants.find((t) => t.code === 'DEMO_A')!;

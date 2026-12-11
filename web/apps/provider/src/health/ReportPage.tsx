@@ -11,6 +11,7 @@ import {
   Input,
   PageHeader,
   ProblemAlert,
+  ServiceLabel,
   Select,
   Spinner,
   TBody,
@@ -914,8 +915,7 @@ function ReportDetail({ reportId }: { reportId: string }) {
                 {report.services.map((s) => (
                   <TR key={s.id}>
                     <TD>
-                      <span className="font-mono">{s.serviceCode}</span>
-                      <span className="text-fg-muted"> · {s.serviceName}</span>
+                      <ServiceLabel name={s.serviceName} code={s.serviceCode} />
                     </TD>
                     <TD className="text-right font-mono">{qty(s.coveredQuantity)}</TD>
                     <TD className="text-right font-mono">

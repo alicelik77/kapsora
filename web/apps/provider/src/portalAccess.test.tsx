@@ -91,9 +91,17 @@ describe('provider portal route access', () => {
     // A group heading stands only over links the role has.
     const headings = { 'provider.a': true, 'billing.a': false, 'reservation.a': false }[username];
     expect(within(nav).queryByText('Çalışma alanı') !== null).toBe(headings);
-    expect(within(nav).queryByText('Klinik ve hasarlar') !== null).toBe(
-      username !== 'reservation.a',
-    );
+    // And it names only what stands under it: cases alone are "Klinik", claims alone
+    // "Hasar takibi", never "Klinik ve hasarlar" over half of it.
+    const clinicalHeading = {
+      // provider.a opens cases and has no claim grant.
+      'provider.a': 'Klinik',
+      'billing.a': 'Hasar takibi',
+      'reservation.a': null,
+    }[username];
+    for (const heading of ['Klinik ve hasarlar', 'Klinik', 'Hasar takibi']) {
+      expect(within(nav).queryByText(heading) !== null).toBe(heading === clinicalHeading);
+    }
   });
 
   it('blocks a denied direct route before its list hook runs, even with a cached old answer', async () => {

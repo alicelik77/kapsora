@@ -152,6 +152,45 @@ export function formatMoney(
 }
 
 /**
+ * An amount taken off a total, printed as the deduction row of a small sum reads it: a cut of
+ * "400" is "-400,00 TRY", and a negative amount — a correction that gives money back — is
+ * "+400,00 TRY". Only the sign character of the wire string is read; the digits are
+ * `formatMoney`'s, so nothing is parsed, added or rounded here. Zero is printed as zero. The
+ * minus is the same hyphen-minus `formatMoney` prints for a negative amount.
+ */
+export function formatDeduction(
+  amount: string | null | undefined,
+  currencyCode: string,
+  ctx: FormatContext = {},
+): string {
+  if (amount === null || amount === undefined) return '';
+  const text = amount.trim();
+  if (isZeroDecimal(text)) return formatMoney(text.replace(/^[+-]/, ''), currencyCode, ctx);
+  const givesBack = text.startsWith('-');
+  const money = formatMoney(text.replace(/^[+-]/, ''), currencyCode, ctx);
+  if (money === '') return '';
+  return `${givesBack ? '+' : '-'}${money}`;
+}
+
+/**
+ * The last day a period with an exclusive end covers: an entitlement valid from 2026-01-01 to
+ * 2027-01-01 (exclusive) is printed "31.12.2026", which is what a reader means by "until".
+ * Only a calendar date (`YYYY-MM-DD`) is stepped back, in UTC like `formatDate` reads it, so no
+ * time zone can move it; anything else is printed as `formatDate` would print it.
+ */
+export function formatExclusiveEnd(
+  value: string | null | undefined,
+  ctx: FormatContext = {},
+): string {
+  if (!value) return '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return formatDate(value, ctx);
+  const d = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return '';
+  d.setUTCDate(d.getUTCDate() - 1);
+  return formatDate(d.toISOString().slice(0, 10), ctx);
+}
+
+/**
  * A quantity as the server sent it — a decimal string or a whole number — grouped for
  * reading ("38.800", "2,5"). The digits are never parsed into a float or rounded; trailing
  * fraction zeros are dropped and `minimumFractionDigits` pads them back where a unit wants it.

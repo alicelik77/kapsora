@@ -47,6 +47,9 @@ it('shows every returned account in API order with separate exact balances and b
           {
             ...base,
             id: 'money',
+            // End-exclusive on the wire: the account covers 2026 and nothing of 2027.
+            benefitPeriodFrom: '2026-01-01',
+            benefitPeriodTo: '2027-01-01',
             definition: {
               ...base.definition,
               name: 'Sağlık bütçesi',
@@ -94,7 +97,8 @@ it('shows every returned account in API order with separate exact balances and b
   expect(within(rows[0]!).getByTestId('balance-reserved')).toHaveTextContent('0,000001 TRY');
   expect(within(rows[0]!).getByTestId('balance-consumed')).toHaveTextContent('125,50 TRY');
   expect(rows[0]).toHaveTextContent('Aile ile paylaşımlı');
-  expect(rows[0]).toHaveTextContent('Dönem');
+  expect(rows[0]).toHaveTextContent('Dönem: 01.01.2026 – 31.12.2026');
+  expect(rows[0]).not.toHaveTextContent('01.01.2027');
   expect(within(rows[1]!).getByTestId('balance-available')).toHaveTextContent('1,25 seans');
   expect(within(rows[2]!).getByTestId('balance-available')).toHaveTextContent('0 gece');
   expect(screen.getByTestId('home-reimbursements')).toHaveAttribute('href', '/reimbursements');

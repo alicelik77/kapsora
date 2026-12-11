@@ -47,6 +47,78 @@ it('shows the decided totals the claim carries under its lines once it is invoic
   expect(within(block).getByTestId('claim-total-member').textContent).toMatch(/ TRY$/);
 });
 
+/** Writes a CUT on the claim, as an icmal decision spreads one over the invoice's claims. */
+function cutClaim(claim: ReturnType<typeof approvedClaim>, amount: string) {
+  api.world.claimAdjustments.push({
+    id: api.world.nextId(),
+    tenantId: claim.tenantId,
+    claimId: claim.id,
+    versionNo: claim.currentVersionNo,
+    claimLineId: null,
+    adjustmentType: 'CUT',
+    amount,
+    payerAmount: amount,
+    memberAmount: '0',
+    currencyCode: 'TRY',
+    reasonCode: 'TARIFF_EXCEEDED',
+    reasonText: null,
+    sourceType: 'REVIEW',
+    sourceId: null,
+    reversesAdjustmentId: null,
+    createdBy: null,
+    createdAt: new Date().toISOString(),
+  });
+}
+
+it('reads a claim cut after its decision as a small sum ending on the net figure', async () => {
+  const claim = approvedClaim();
+  claim.status = 'INVOICED';
+  // Whatever an earlier fixture wrote, this claim's only adjustment is the cut below.
+  api.world.claimAdjustments = api.world.claimAdjustments.filter((a) => a.claimId !== claim.id);
+  cutClaim(claim, '1');
+  await mount(`/claims/${claim.id}`);
+  const block = await screen.findByTestId('claim-decided-totals');
+  expect(within(block).getByText('Satırların onaylanan toplamı')).toBeInTheDocument();
+  expect(within(block).getByText('Kesinti / düzeltme')).toBeInTheDocument();
+  expect(within(block).getByText('Net onaylanan toplam')).toBeInTheDocument();
+  expect(within(block).getByTestId('claim-total-adjustment').textContent).toBe('-1,00 TRY');
+  const lines = within(block).getByTestId('claim-total-lines').textContent!;
+  const net = within(block).getByTestId('claim-total-approved').textContent!;
+  expect(lines).toMatch(/^[\d.]+,\d{2} TRY$/);
+  expect(net).toMatch(/^[\d.]+,\d{2} TRY$/);
+  expect(net).not.toBe(lines);
+  expect(within(block).getByTestId('claim-total-adjusted').textContent).toMatch(
+    /karardan sonra .*kesinti/,
+  );
+  // The plain block's note says the total is the lines' sum, which is no longer true here.
+  expect(within(block).queryByText('Tüm satırların son kararlarının toplamıdır.')).toBeNull();
+});
+
+it('keeps the plain block when the adjustments net to zero', async () => {
+  const claim = approvedClaim();
+  claim.status = 'INVOICED';
+  api.world.claimAdjustments = api.world.claimAdjustments.filter((a) => a.claimId !== claim.id);
+  cutClaim(claim, '1');
+  cutClaim(claim, '-1');
+  await mount(`/claims/${claim.id}`);
+  const block = await screen.findByTestId('claim-decided-totals');
+  expect(within(block).queryByTestId('claim-total-adjustment')).toBeNull();
+  expect(within(block).getByText('Onaylanan toplam')).toBeInTheDocument();
+  expect(
+    within(block).getByText('Tüm satırların son kararlarının toplamıdır.'),
+  ).toBeInTheDocument();
+});
+
+it('shows the lines total and the cut on an approved claim’s readiness card', async () => {
+  const claim = approvedClaim();
+  api.world.claimAdjustments = api.world.claimAdjustments.filter((a) => a.claimId !== claim.id);
+  cutClaim(claim, '1');
+  await mount(`/claims/${claim.id}`);
+  const card = await screen.findByTestId('readiness');
+  expect((await within(card).findByTestId('readiness-adjustment')).textContent).toBe('-1,00 TRY');
+  expect(within(card).getByTestId('readiness-line-total').textContent).toMatch(/ TRY$/);
+});
+
 it('names the service of each line from the claim, with its code beside it', async () => {
   const claim = approvedClaim();
   const version = api.world.claimVersions.find(

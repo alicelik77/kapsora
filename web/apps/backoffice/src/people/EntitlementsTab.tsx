@@ -3,6 +3,7 @@ import { usePermission } from '@kapsora/auth';
 import {
   formatDate,
   formatDateTime,
+  formatExclusiveEnd,
   formatMoney,
   formatQuantity,
   localToday,
@@ -186,7 +187,9 @@ export function EntitlementsTab({ personId }: { personId: string }) {
                     <dt className="text-fg-muted">{t('entitlements.columns.period')}</dt>
                     <dd>
                       {formatDate(account.benefitPeriodFrom)}
-                      {account.benefitPeriodTo ? ` – ${formatDate(account.benefitPeriodTo)}` : ''}
+                      {account.benefitPeriodTo
+                        ? ` – ${formatExclusiveEnd(account.benefitPeriodTo)}`
+                        : ''}
                     </dd>
                   </div>
                 </dl>
@@ -244,7 +247,9 @@ export function EntitlementsTab({ personId }: { personId: string }) {
                     </TD>
                     <TD>
                       {formatDate(account.benefitPeriodFrom)}
-                      {account.benefitPeriodTo ? ` – ${formatDate(account.benefitPeriodTo)}` : ''}
+                      {account.benefitPeriodTo
+                        ? ` – ${formatExclusiveEnd(account.benefitPeriodTo)}`
+                        : ''}
                     </TD>
                     <TD className="font-mono">
                       {balance(

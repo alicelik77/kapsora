@@ -73,19 +73,19 @@ export function ReconciliationRunPage() {
           className="grid max-w-sm grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm"
           data-testid="run-figures"
         >
-          <dt className="text-fg-muted">{t('billing.report.totals.invoiced')}</dt>
+          <dt className="text-fg-muted">{t('billing.report.runInvoiced')}</dt>
           <dd className="text-right font-mono tabular-nums">
             {formatMoney(r.invoicedTotal, r.currencyCode)}
           </dd>
-          <dt className="text-fg-muted">{t('billing.report.totals.approved')}</dt>
+          <dt className="text-fg-muted">{t('billing.report.runApproved')}</dt>
           <dd className="text-right font-mono tabular-nums">
             {formatMoney(r.approvedTotal, r.currencyCode)}
           </dd>
-          <dt className="text-fg-muted">{t('billing.report.totals.settled')}</dt>
+          <dt className="text-fg-muted">{t('billing.report.runSettled')}</dt>
           <dd className="text-right font-mono tabular-nums" data-testid="run-settled">
             {formatMoney(r.settledTotal, r.currencyCode)}
           </dd>
-          <dt className="text-fg-muted">{t('billing.report.totals.paid')}</dt>
+          <dt className="text-fg-muted">{t('billing.report.runPaid')}</dt>
           <dd className="text-right font-mono tabular-nums" data-testid="run-paid">
             {formatMoney(r.paidTotal, r.currencyCode)}
           </dd>

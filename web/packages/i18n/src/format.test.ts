@@ -3,6 +3,8 @@ import {
   formatDate,
   formatDateTime,
   formatDeadline,
+  formatDeduction,
+  formatExclusiveEnd,
   formatMoney,
   formatNumber,
   formatQuantity,
@@ -28,6 +30,23 @@ describe('formatting', () => {
     expect(formatDeadline('2026-12-31T20:59:59Z')).toBe('31.12.2026');
     expect(formatDeadline('2026-12-31T12:00:00Z')).toBe('31.12.2026 15:00');
     expect(formatDeadline(null)).toBe('');
+  });
+
+  it('prints the last covered day of a period whose end is exclusive', () => {
+    expect(formatExclusiveEnd('2027-01-01')).toBe('31.12.2026');
+    expect(formatExclusiveEnd('2026-03-01')).toBe('28.02.2026');
+    expect(formatExclusiveEnd('2028-03-01')).toBe('29.02.2028');
+    expect(formatExclusiveEnd(null)).toBe('');
+    expect(formatExclusiveEnd('not a date')).toBe('');
+  });
+
+  it('prints a deduction with the sign it takes off the total, never re-computing it', () => {
+    expect(formatDeduction('400', 'TRY')).toBe('-400,00 TRY');
+    expect(formatDeduction('62.5', 'TRY')).toBe('-62,50 TRY');
+    expect(formatDeduction('-120', 'TRY')).toBe('+120,00 TRY');
+    expect(formatDeduction('0', 'TRY')).toBe('0,00 TRY');
+    expect(formatDeduction(undefined, 'TRY')).toBe('');
+    expect(formatDeduction('nonsense', 'TRY')).toBe('');
   });
 
   it('tells a decimal zero from a missing or non-zero value', () => {

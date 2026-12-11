@@ -488,8 +488,14 @@ function Shell() {
       ) : null}
       {visible.has('cases') || visible.has('claims') ? (
         <div className={group}>
+          {/* The heading names what the role actually gets under it: a clinic desk without
+              claims sees "Klinik", a billing desk without cases "Hasar takibi". */}
           <p className="text-nav-muted px-3 pb-2 text-xs font-semibold tracking-[0.16em] uppercase">
-            {groupLabel('Clinical & claims', 'Klinik ve hasarlar')}
+            {visible.has('cases') && visible.has('claims')
+              ? groupLabel('Clinical & claims', 'Klinik ve hasarlar')
+              : visible.has('cases')
+                ? groupLabel('Clinical', 'Klinik')
+                : groupLabel('Claim tracking', 'Hasar takibi')}
           </p>
           {visible.has('cases') ? (
             <Link to="/cases" className={item}>

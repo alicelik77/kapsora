@@ -616,31 +616,53 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
 
   /**
    * The claim's decided totals, summed once on the way out as the server sums them: the latest
-   * decision of every line of the current version. Present only when every line is decided and
-   * the lines share one currency; a partly decided claim has no total yet.
+   * decision of every line of the current version is `lineTotal`, the claim's adjustments (an
+   * icmal cut, a recovery, their reversals) are `adjustmentTotal`, and `approvedTotal` with its
+   * payer and member shares is what is left after them — the figure `claimTotals` gives the
+   * readiness endpoint. Present only when every line is decided and the lines share one
+   * currency; a partly decided claim has no total yet.
    */
   const decidedTotals = (
+    claimId: string,
     version: StoredClaimVersion | undefined,
-  ): Pick<Schemas['Claim'], 'approvedTotal' | 'payerTotal' | 'memberTotal' | 'currencyCode'> => {
+  ): Pick<
+    Schemas['Claim'],
+    | 'lineTotal'
+    | 'adjustmentTotal'
+    | 'approvedTotal'
+    | 'payerTotal'
+    | 'memberTotal'
+    | 'currencyCode'
+  > => {
     if (!version) return {};
     const lines = linesOf(version.id);
     if (lines.length === 0) return {};
     const currencies = new Set(lines.map((l) => l.currencyCode));
     if (currencies.size !== 1) return {};
-    let approved = 0n;
+    let lineTotal = 0n;
     let payer = 0n;
     let member = 0n;
     for (const line of lines) {
       const decision = decisionOf(line.id);
       if (!decision) return {};
-      approved += toMicros(decision.approvedAmount);
+      lineTotal += toMicros(decision.approvedAmount);
       payer += toMicros(decision.payerAmount);
       member += toMicros(decision.memberAmount);
     }
+    let adjustment = 0n;
+    let adjustedPayer = 0n;
+    let adjustedMember = 0n;
+    for (const row of world().claimAdjustments.filter((a) => a.claimId === claimId)) {
+      adjustment += toMicros(row.amount);
+      adjustedPayer += toMicros(row.payerAmount);
+      adjustedMember += toMicros(row.memberAmount);
+    }
     return {
-      approvedTotal: amount(approved),
-      payerTotal: amount(payer),
-      memberTotal: amount(member),
+      lineTotal: amount(lineTotal),
+      adjustmentTotal: amount(adjustment),
+      approvedTotal: amount(lineTotal - adjustment),
+      payerTotal: amount(payer - adjustedPayer),
+      memberTotal: amount(member - adjustedMember),
       currencyCode: lines[0]!.currencyCode,
     };
   };
@@ -649,7 +671,7 @@ export function claimHandlers(api: MockApi): HttpHandler[] {
     const clinical = projection === 'CLINICAL';
     const version = versionOf(row.id, row.currentVersionNo);
     return {
-      ...decidedTotals(version),
+      ...decidedTotals(row.id, version),
       id: row.id,
       reference: row.reference,
       personId: row.personId,

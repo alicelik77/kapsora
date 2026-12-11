@@ -6,6 +6,7 @@ import {
   Breadcrumb,
   Button,
   Card,
+  CodeLabel,
   Dialog,
   FormField,
   Input,
@@ -20,7 +21,7 @@ import {
 } from '@kapsora/ui';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useParams } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
 
 import { problemOf } from '../problems';
@@ -327,7 +328,14 @@ function ProfileTab({ providerId, provider, etag }: CommandProps) {
           />
           <Field
             label={t('providers.fields.networkTier')}
-            value={provider.networkTier ?? t('common.none')}
+            value={
+              provider.networkTier ? (
+                // The tenant's own tier code; known tiers read as words, any other stays as typed.
+                <CodeLabel vocabulary="networkTiers" code={provider.networkTier} />
+              ) : (
+                t('common.none')
+              )
+            }
           />
           <Field
             label={t('providers.fields.status')}
@@ -417,7 +425,7 @@ function ProfileTab({ providerId, provider, etag }: CommandProps) {
   );
 }
 
-function Field({ label, value }: { label: string; value: string }) {
+function Field({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="grid gap-1">
       <dt className="text-fg-muted text-xs font-medium">{label}</dt>

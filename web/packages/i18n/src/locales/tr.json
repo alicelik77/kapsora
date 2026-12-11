@@ -3856,6 +3856,11 @@
     },
     "reportTypes": {
       "FIZIK_TEDAVI": "Fizik tedavi raporu"
+    },
+    "networkTiers": {
+      "STANDARD": "Standart",
+      "PREMIUM": "Premium",
+      "BASIC": "Temel"
     }
   },
   "units": {
@@ -4256,7 +4261,12 @@
     },
     "totals": {
       "title": "Karar toplamları",
-      "note": "Tüm satırların son kararlarının toplamıdır."
+      "note": "Tüm satırların son kararlarının toplamıdır.",
+      "lineTotal": "Satırların onaylanan toplamı",
+      "adjustment": "Kesinti / düzeltme",
+      "netTotal": "Net onaylanan toplam",
+      "reduced": "Onaylanan tutar, karardan sonra icmal incelemesinde faturaya uygulanan kesinti ya da hasara yazılan bir düzeltme nedeniyle düştü.",
+      "increased": "Onaylanan tutar karardan sonra arttı: hasara tutar iade eden bir düzeltme yazıldı."
     },
     "filters": {
       "status": "Durum",
@@ -5414,6 +5424,10 @@
       "claimsByStatus": "Hasarların durumu",
       "claimAging": "Hasarların bekleme süresi",
       "claimAgingEmpty": "Karar bekleyen hasar yok.",
+      "runInvoiced": "Dönemde kesilen faturalar",
+      "runApproved": "Dönemde karara bağlanan icmallerde onaylanan",
+      "runSettled": "Vadesi dönemde olan ödemeler",
+      "runPaid": "Bu ödemelerden ödenen",
       "aging": {
         "D0_1": "0–1 gün",
         "D2_7": "2–7 gün",

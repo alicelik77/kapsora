@@ -415,7 +415,7 @@ function BatchReviewContent({
           </ul>
         ) : (
           <div className="relative mt-3 overflow-x-auto">
-            <Table data-testid="review-table">
+            <Table compact data-testid="review-table">
               <THead>
                 <TR>
                   <TH>{t('billing.office.invoice')}</TH>
@@ -425,7 +425,6 @@ function BatchReviewContent({
                   <TH className="text-right">{t('billing.office.approvedAmount')}</TH>
                   {showCut ? <TH className="text-right">{t('billing.totals.cut')}</TH> : null}
                   <TH>{t('billing.office.reasonCode')}</TH>
-                  <TH>{t('billing.office.decidedBy')}</TH>
                   {reviewable ? <TH /> : null}
                 </TR>
               </THead>
@@ -452,6 +451,17 @@ function BatchReviewContent({
                           ? t(`billing.decision.${inv.decision}`)
                           : t('billing.decision.pending')}
                       </Badge>
+                      {/* Who decided sits under the decision rather than in a column of its own:
+                          at 1366 px the extra column pushed "Fatura kararı" past the edge. */}
+                      {inv.decidedByDisplayName ? (
+                        <span
+                          className="text-fg-muted mt-1 block text-xs"
+                          data-testid="row-decided-by"
+                        >
+                          <span className="sr-only">{t('billing.office.decidedBy')}: </span>
+                          {inv.decidedByDisplayName}
+                        </span>
+                      ) : null}
                     </TD>
                     <TD className="text-right font-mono tabular-nums">
                       {inv.approvedAmount ? formatMoney(inv.approvedAmount, inv.currencyCode) : '—'}
@@ -471,7 +481,6 @@ function BatchReviewContent({
                         <span className="text-fg-muted block text-xs">{inv.reasonText}</span>
                       ) : null}
                     </TD>
-                    <TD className="text-sm">{inv.decidedByDisplayName ?? '—'}</TD>
                     {reviewable ? (
                       <TD>
                         <Button
@@ -528,7 +537,13 @@ function BatchReviewContent({
             </Button>
           </div>
         ) : summary.data && !summary.isFetching ? (
-          <div className="mt-3 grid gap-4 md:grid-cols-2" data-testid="batch-totals">
+          // The figures block is capped at 24rem, so its column is too; the breakdown table takes
+          // the rest. Below xl the two stack and the table has the card's whole width, rather
+          // than half of it and an edge it runs into.
+          <div
+            className="mt-3 grid gap-4 xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]"
+            data-testid="batch-totals"
+          >
             <div className="self-start">
               <dl className="max-w-sm grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
                 <dt className="text-fg-muted">{t('billing.totals.submitted')}</dt>
