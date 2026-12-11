@@ -1,5 +1,7 @@
 ﻿# Müşteri demosu: programdan güvenli mali incelemeye
 
+> **Not (11.12.2026):** Bu belge önceki yerel demoyu anlatır. Barındırılan demo (https://bioindex.net) için güncel sunum rehberi `scripts/demo/KAPSORA-Demo-Rehberi.html` dosyasıdır.
+
 Bu 10–15 dakikalık akış, sentetik sağlık programı örneğini ve mevcut mali ekranları tek sunumda birleştirir. Kayıtlı klinik örnek, İş Bankası claim'i, genel fatura ve icmal örnekleri farklı kayıtlardır. Örnek tarife ve kişiler sözleşme şartı değildir; sunumdan önce ekrandaki bakiyeleri kontrol edin.
 
 > **Otomatik erişim kontrolü (2026-10-16): BAŞARILI.** Beş demo hesabıyla sunum kayıtlarına erişim doğrulandı; mevcut demo kayıtları değişmedi. Bu kontrolde ekranların görsel incelemesi yapılmadı. [Kontrol raporu](../delegation/I10-04-customer-demo-readiness-report.md).
