@@ -61,7 +61,8 @@ func (p *Pricing) PriceLines(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	// "what does it cost" sends one object to both, and the claim speaks the same vocabulary
 	// rather than inventing a second one.
 	codes := make([]any, 0, len(in.Items))
-	for _, item := range in.Items {
+	var held []*pricingapp.HeldEntitlement
+	for i, item := range in.Items {
 		definition := item.ServiceDefinitionID
 		requested := item.RequestedAmount
 		items = append(items, pricingapp.QuoteItemInput{
@@ -69,6 +70,14 @@ func (p *Pricing) PriceLines(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 			RequestedAmount:  &requested,
 			SurgicalCriteria: item.SurgicalCriteria,
 		})
+		if item.Held != nil {
+			if held == nil {
+				held = make([]*pricingapp.HeldEntitlement, len(in.Items))
+			}
+			held[i] = &pricingapp.HeldEntitlement{
+				AccountID: item.Held.AccountID, Quantity: item.Held.Quantity, Key: item.Held.Key,
+			}
+		}
 		if item.EntitlementCode == "" {
 			codes = append(codes, nil)
 			continue
@@ -79,7 +88,7 @@ func (p *Pricing) PriceLines(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 	priced, err := p.svc.PriceLines(ctx, tx, tenantID, pricingapp.LinePricingInput{
 		PersonID: in.PersonID, ProgramID: &program,
 		ProviderProfileID: in.ProviderProfileID, ServiceDate: in.ServiceDate, Items: items,
-		Context: map[string]any{"entitlementCodes": codes},
+		Context: map[string]any{"entitlementCodes": codes}, Held: held,
 	})
 	if err != nil {
 		return claimapp.PricingResult{}, fmt.Errorf("claim: price lines: %w", err)
@@ -268,11 +277,15 @@ func (a *Authorizations) Consume(ctx context.Context, tx pgx.Tx, in claimapp.Con
 	}, nil
 }
 
-// currencyError names a currency refusal in the claim's own terms, so the transport can
-// answer it without knowing the authorization module's errors.
+// currencyError names the refusals a provider can act on in the claim's own terms, so the
+// transport can answer them without knowing the authorization module's errors: an amount in
+// another currency than the budget's, and an authorization that has expired or was cancelled.
 func currencyError(err error) error {
-	if errors.Is(err, authorizationapp.ErrAmountCurrency) {
+	switch {
+	case errors.Is(err, authorizationapp.ErrAmountCurrency):
 		return fmt.Errorf("%w: %w", claimapp.ErrAuthorizationCurrency, err)
+	case errors.Is(err, authorizationapp.ErrAuthorizationNotActive):
+		return fmt.Errorf("%w: %w", claimapp.ErrAuthorizationNotActive, err)
 	}
 	return err
 }
@@ -286,6 +299,23 @@ func (a *Authorizations) ReleaseSpentMoney(ctx context.Context, tx pgx.Tx, in cl
 		return fmt.Errorf("claim: release spent money: %w", err)
 	}
 	return nil
+}
+
+// Holds implements claimapp.AuthorizationPort.
+func (a *Authorizations) Holds(ctx context.Context, tx pgx.Tx, tenantID, authorizationID uuid.UUID,
+) ([]claimapp.AuthorizationHold, error) {
+	holds, err := a.svc.HeldEntitlement(ctx, tx, tenantID, authorizationID)
+	if err != nil {
+		return nil, fmt.Errorf("claim: read authorization holds: %w", err)
+	}
+	out := make([]claimapp.AuthorizationHold, 0, len(holds))
+	for _, hold := range holds {
+		out = append(out, claimapp.AuthorizationHold{
+			ServiceDefinitionID: hold.ServiceDefinitionID, ReservationID: hold.ReservationID,
+			AccountID: hold.AccountID, Remaining: hold.Remaining,
+		})
+	}
+	return out, nil
 }
 
 // ConsumeAllocations sends a complete inpatient line to the atomic authorization consumer.

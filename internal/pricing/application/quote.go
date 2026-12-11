@@ -89,7 +89,8 @@ func (s *Service) CreateQuote(ctx context.Context, rc identity.RequestContext, i
 			return err
 		}
 
-		computed, err := s.price(ctx, tx, rc.TenantID, in, hints)
+		// A quote answers a new question, so nothing is held for it yet.
+		computed, err := s.price(ctx, tx, rc.TenantID, in, hints, nil)
 		if err != nil {
 			return err
 		}
@@ -238,12 +239,15 @@ type lineIdentity struct {
 // compares against; the second pass is the answer, with the rule adjustments and any
 // formula the rules resolved. Running it twice is how the rules see a real contract amount
 // without a second, drifting copy of the arithmetic living in this package.
+//
+// held is indexed like in.Items and is nil for everything but a claim bound to an
+// authorization: what each line's own authorization still holds for it (WP 2c).
 func (s *Service) price(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
-	in QuoteInput, hints contextHints,
+	in QuoteInput, hints contextHints, held []*HeldEntitlement,
 ) (computation, error) {
 	day := benefitdomain.DateOnly(in.ServiceDate)
 
-	coverage, planVersionID, err := s.resolveEligibility(ctx, tx, tenantID, in, hints, day)
+	coverage, planVersionID, err := s.resolveEligibility(ctx, tx, tenantID, in, hints, day, held)
 	if err != nil {
 		return computation{}, err
 	}
@@ -261,6 +265,7 @@ func (s *Service) price(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 		item := pricing.Item{
 			LineNo: i + 1, Quantity: requested.Quantity,
 			Available: coverage[i].available, AccountKey: coverage[i].accountKey,
+			Held: coverage[i].held, HoldKey: coverage[i].holdKey,
 			Eligible: coverage[i].eligible, QuantityCover: coverage[i].quantityCover,
 		}
 		if requested.RequestedAmount != nil {
@@ -338,9 +343,13 @@ func (s *Service) price(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
 }
 
 type quoteCoverage struct {
-	eligible      bool
-	available     benefitdomain.Quantity
-	accountKey    string
+	eligible   bool
+	available  benefitdomain.Quantity
+	accountKey string
+	// held and holdKey are the line's own authorization hold, set only when it is on the
+	// account eligibility resolved the line to.
+	held          benefitdomain.Quantity
+	holdKey       string
 	code          string
 	quantityCover *pricing.QuantityCover
 }
@@ -350,8 +359,13 @@ type quoteCoverage struct {
 // balance here, and the line is priced with nothing available rather than with an account
 // this quote created. That is the whole reason the eligibility service is not called —
 // its own check opens accounts lazily, and opening one posts a GRANT ledger entry.
+//
+// A line with a hold of its own (held[i]) is judged against the unreserved balance plus that
+// hold, and only when the line resolves to the account the hold is on: the hold is the
+// entitlement set aside for this very line, and leaving it out would refuse the line for
+// spending what it is holding.
 func (s *Service) resolveEligibility(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID,
-	in QuoteInput, hints contextHints, day time.Time,
+	in QuoteInput, hints contextHints, day time.Time, held []*HeldEntitlement,
 ) (coverage []quoteCoverage, planVersionID *uuid.UUID, err error) {
 	loaded, err := s.repo.LoadEligibility(ctx, tx, tenantID, in.PersonID, in.ProgramID, day)
 	if err != nil {
@@ -370,9 +384,13 @@ func (s *Service) resolveEligibility(ctx context.Context, tx pgx.Tx, tenantID uu
 		if item.ServiceDefinitionID != nil {
 			serviceID = *item.ServiceDefinitionID
 		}
-		resolverInput.Items = append(resolverInput.Items, eligibility.Item{
+		line := eligibility.Item{
 			Index: i, ServiceDefinitionID: serviceID, EntitlementCode: hints.codeFor(i), Quantity: item.Quantity,
-		})
+		}
+		if hold := heldFor(held, i); hold != nil {
+			line.AlreadyHeld, line.HeldOn = hold.Quantity, hold.AccountID
+		}
+		resolverInput.Items = append(resolverInput.Items, line)
 	}
 	result := eligibility.Resolve(resolverInput)
 
@@ -395,12 +413,24 @@ func (s *Service) resolveEligibility(ctx context.Context, tx pgx.Tx, tenantID uu
 					Required: item.DrawQuantity, AllowOverdraft: item.AllowOverdraft,
 				}
 			}
+			if hold := heldFor(held, item.Index); hold != nil && hold.AccountID == item.AccountID &&
+				hold.Key != "" && hold.Quantity.IsPositive() {
+				c.held, c.holdKey = hold.Quantity, hold.Key
+			}
 		}
 	}
 	if result.PlanVersionID != uuid.Nil {
 		planVersionID = uuidPtr(result.PlanVersionID)
 	}
 	return coverage, planVersionID, nil
+}
+
+// heldFor is line i's own hold, or nil when it has none.
+func heldFor(held []*HeldEntitlement, i int) *HeldEntitlement {
+	if i < 0 || i >= len(held) || held[i] == nil || held[i].AccountID == uuid.Nil {
+		return nil
+	}
+	return held[i]
 }
 
 // selectPrice asks the deterministic selection of WP-I3-03 which contracted price applies

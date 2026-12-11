@@ -21,6 +21,11 @@ var ErrAuthorizationExceeded = errors.New("claim: the approved quantity exceeds 
 // another currency. Nothing is converted and nothing moves, as in the reimbursement path.
 var ErrAuthorizationCurrency = errors.New("claim: the claim is not in the currency of the money entitlement its authorization holds")
 
+// ErrAuthorizationNotActive refuses a claim whose authorization has expired or was cancelled.
+// Such a promise was withdrawn, not spent: nothing can be drawn on it, and the provider needs a
+// new authorization or an extension rather than a reviewer's exception.
+var ErrAuthorizationNotActive = errors.New("claim: the claim's authorization has expired or was cancelled")
+
 // Decision-time settlement (WP-I5-04 §3: "the authorization's consumed total moved by exactly
 // the approved quantity"; WP-I7-04: "rejection consumes nothing"; v1.2 8.1 step 14).
 //

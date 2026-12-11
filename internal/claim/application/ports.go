@@ -638,6 +638,18 @@ type PricingItem struct {
 	// entitlement nobody named has no balance to be capped by, and the member would be told
 	// they owe the whole bill.
 	EntitlementCode string
+	// Held is what the claim's own authorization still holds for this line's service, or nil.
+	// The ladder adds it to the unreserved balance when it is on the account the line
+	// resolves to, and counts it once across the lines sharing it.
+	Held *PricingHold
+}
+
+// PricingHold is the part of an authorization hold the ladder needs: where it is, how much is
+// left in the entitlement's unit, and a key that says which lines share it.
+type PricingHold struct {
+	AccountID uuid.UUID
+	Quantity  benefitdomain.Quantity
+	Key       string
 }
 
 // PricingResult is what the ladder answered, one LineResult per item in order.
@@ -722,6 +734,20 @@ type AuthorizationPort interface {
 	// ReleaseSpentMoney gives back the money left in money holds whose quantity is all drawn,
 	// once the claim that drew the last of it is final.
 	ReleaseSpentMoney(ctx context.Context, tx pgx.Tx, in ReleaseSpentMoneyRequest) error
+	// Holds reads, without a lock, what the authorization still holds for each service it
+	// approved. Pricing adds it to the line's ceiling (WP 2c); Consume re-checks every draw
+	// against the hold under its own lock, so a hold that shrank in between ends in the
+	// over-consumption exception rather than in a second draw.
+	Holds(ctx context.Context, tx pgx.Tx, tenantID, authorizationID uuid.UUID) ([]AuthorizationHold, error)
+}
+
+// AuthorizationHold is one authorization line's open ledger reservation: the account it is on
+// and what it still holds, in the entitlement's unit.
+type AuthorizationHold struct {
+	ServiceDefinitionID uuid.UUID
+	ReservationID       uuid.UUID
+	AccountID           uuid.UUID
+	Remaining           benefitdomain.Quantity
 }
 
 type LineAllocation struct {
@@ -958,4 +984,10 @@ func (NoAuthorizations) SettleConsumption(context.Context, pgx.Tx, SettleRequest
 // ReleaseSpentMoney implements AuthorizationPort when no authorization module is configured.
 func (NoAuthorizations) ReleaseSpentMoney(context.Context, pgx.Tx, ReleaseSpentMoneyRequest) error {
 	return nil
+}
+
+// Holds implements AuthorizationPort when no authorization module is configured: nothing is
+// held, so every line is priced against the unreserved balance.
+func (NoAuthorizations) Holds(context.Context, pgx.Tx, uuid.UUID, uuid.UUID) ([]AuthorizationHold, error) {
+	return nil, nil
 }

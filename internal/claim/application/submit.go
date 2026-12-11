@@ -455,6 +455,10 @@ func (s *Service) priceLines(ctx context.Context, tx pgx.Tx, rc identity.Request
 	if err != nil {
 		return PricingResult{}, err
 	}
+	held, err := s.heldForPricing(ctx, tx, rc, record)
+	if err != nil {
+		return PricingResult{}, err
+	}
 	items := make([]PricingItem, 0, len(lines))
 	for _, line := range lines {
 		quantity, err := quantityOf(line.Quantity, "quantity")
@@ -468,13 +472,52 @@ func (s *Service) priceLines(ctx context.Context, tx pgx.Tx, rc identity.Request
 		items = append(items, PricingItem{
 			ServiceDefinitionID: line.ServiceDefinitionID, Quantity: quantity,
 			RequestedAmount: requested, EntitlementCode: codes[line.ServiceDefinitionID],
-			SurgicalCriteria: surgeryCriteria(line),
+			SurgicalCriteria: surgeryCriteria(line), Held: held[line.ServiceDefinitionID],
 		})
 	}
 	return s.pricing.PriceLines(ctx, tx, rc.TenantID, PricingRequest{
 		PersonID: record.PersonID, ProgramID: record.ProgramID,
 		ProviderProfileID: profile.ID, ServiceDate: record.ServiceDateFrom, Items: items,
 	})
+}
+
+// heldForPricing is what the claim's own authorization still holds, per service, for the
+// ladder to add to each line's ceiling (WP 2c).
+//
+// The member's available balance leaves out every reservation, the one this claim's
+// authorization took for this very service included. Priced against it alone, a claim on a
+// nearly spent budget is told the money or the sessions set aside for it are not there, and the
+// payer's share comes out short or the line not eligible at all.
+//
+// Only a claim that draws on its authorization line by line at submit is priced this way: an
+// outpatient health claim bound to one authorization, which is exactly the claim that settles
+// on its decision. Inpatient stays keep their per-night allocation, lodging claims were drawn by
+// the booking, and a claim with no authorization has no hold of its own. A service the
+// authorization approved twice is matched to its first line, as Consume matches it.
+//
+// The holds are read in the submit's transaction without a lock. Consume, a few steps later in
+// the same transaction, locks the authorization and its lines and checks every draw against the
+// hold again, so a hold another transaction drew on in between answers an over-consumption.
+func (s *Service) heldForPricing(ctx context.Context, tx pgx.Tx, rc identity.RequestContext,
+	record ClaimRecord,
+) (map[uuid.UUID]*PricingHold, error) {
+	if !settlesOnDecision(record) {
+		return nil, nil
+	}
+	holds, err := s.authorizations.Holds(ctx, tx, rc.TenantID, *record.AuthorizationID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]*PricingHold, len(holds))
+	for _, hold := range holds {
+		if _, seen := out[hold.ServiceDefinitionID]; seen {
+			continue
+		}
+		out[hold.ServiceDefinitionID] = &PricingHold{
+			AccountID: hold.AccountID, Quantity: hold.Remaining, Key: hold.ReservationID.String(),
+		}
+	}
+	return out, nil
 }
 
 // applyRules evaluates the published ADJUDICATION rule sets once per line and folds what they

@@ -146,6 +146,16 @@ type Item struct {
 	// share one balance: two services drawing on the same account cannot each be told the
 	// whole of it. An empty key means the line has a balance of its own.
 	AccountKey string
+	// Held is what the line's own authorization still holds for it on the account behind
+	// AccountKey, in Available's unit. Available leaves every reservation out, this one
+	// included, so a line priced against Available alone would be told the money or the
+	// sessions set aside for it were not there. The line's ceiling is Available plus Held.
+	// It is zero for every caller but a claim bound to an authorization.
+	Held Money
+	// HoldKey identifies the hold behind Held. Lines sharing a key share one hold, so it is
+	// counted once however many lines draw on it. Held counts only when both HoldKey and
+	// AccountKey are set.
+	HoldKey string
 	// Eligible is the eligibility answer for this line.
 	Eligible bool
 	// Adjustments are the rule actions that bear on this line.
@@ -185,6 +195,10 @@ func Calculate(items []Item, minorUnits int) Result {
 	// two lines against a 300 balance would each be quoted 300 of cover and the member
 	// would be told they owe nothing for 600 of services.
 	pools := make(map[string]Money, len(items))
+	// One pool per hold, beside the account's. A line draws on its own hold first and on the
+	// unreserved balance only for the rest, so a hold is counted once across the lines that
+	// share it, and what one service's hold has left is never offered to another service.
+	holds := make(map[string]Money, len(items))
 	for _, item := range items {
 		if item.AccountKey != "" {
 			if remaining, seen := pools[item.AccountKey]; seen {
@@ -192,6 +206,19 @@ func Calculate(items []Item, minorUnits int) Result {
 			} else {
 				pools[item.AccountKey] = item.Available
 			}
+		}
+		held, holdKey := domain.ZeroQuantity(), ""
+		if item.AccountKey != "" && item.HoldKey != "" {
+			holdKey = item.HoldKey
+			if remaining, seen := holds[holdKey]; seen {
+				held = remaining
+			} else {
+				if item.Held.IsPositive() {
+					held = item.Held
+				}
+				holds[holdKey] = held
+			}
+			item.Available = item.Available.Add(held)
 		}
 		quantityShort := item.QuantityCover != nil &&
 			!item.QuantityCover.AllowOverdraft && item.QuantityCover.Required.Cmp(item.Available) > 0
@@ -210,6 +237,11 @@ func Calculate(items []Item, minorUnits int) Result {
 				if item.Eligible && line.Outcome != OutcomeReviewRequired {
 					draw = item.QuantityCover.Required
 				}
+			}
+			if holdKey != "" {
+				fromHold := draw.Min(held)
+				holds[holdKey] = held.Sub(fromHold)
+				draw = draw.Sub(fromHold)
 			}
 			left := pools[item.AccountKey].Sub(draw)
 			if left.IsNegative() {

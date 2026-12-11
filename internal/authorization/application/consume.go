@@ -93,6 +93,13 @@ var ErrAmountInvalid = errors.New("authorization: a drawn amount cannot be negat
 // A caller that was told "no" would have to guess whether to raise an exception line or to
 // refuse the claim; the result says which line, how much was left and that nothing moved, so
 // the exception the claim writes can quote a figure.
+//
+// A USED authorization is answered the same way rather than refused. USED means every unit it
+// approved has been drawn (ApplyAuthorizationConsumption moves it there once the consumed total
+// reaches the reserved total, and no line may consume more than it approved), so a line asking
+// for more of it is an over-consumption with a remainder of nothing — a second line of the same
+// claim, or a second claim, that the hold cannot carry. An expired or cancelled authorization
+// is still refused: it was withdrawn, not spent.
 func (s *Service) Consume(ctx context.Context, tx pgx.Tx, in ConsumeInput) (ConsumeResult, error) {
 	if in.ReasonCode == "" {
 		return ConsumeResult{}, ErrConsumeNoReason
@@ -104,7 +111,8 @@ func (s *Service) Consume(ctx context.Context, tx pgx.Tx, in ConsumeInput) (Cons
 	if err != nil {
 		return ConsumeResult{}, err
 	}
-	if !domain.Open(authorization.Status) {
+	used := authorization.Status == domain.StatusUsed
+	if !domain.Open(authorization.Status) && !used {
 		return ConsumeResult{}, ErrAuthorizationNotActive
 	}
 	// FOR UPDATE, so the remainder computed here is one nobody else can change before this
@@ -126,6 +134,11 @@ func (s *Service) Consume(ctx context.Context, tx pgx.Tx, in ConsumeInput) (Cons
 			// Nothing is written. The claim raises an exception line and a person decides.
 			out.OverConsumed = true
 			return out, nil
+		}
+		if used {
+			// Unreachable while the counters agree: a USED authorization has no unit left on
+			// any line. Should one ever appear, a promise that has ended is still not drawn on.
+			return ConsumeResult{}, ErrAuthorizationNotActive
 		}
 		if item.ReservationID == nil {
 			return ConsumeResult{}, ErrAccountNotFound
@@ -180,6 +193,65 @@ func (s *Service) Consume(ctx context.Context, tx pgx.Tx, in ConsumeInput) (Cons
 	}
 	return ConsumeResult{Matched: false, Remaining: benefitdomain.ZeroQuantity(),
 		Consumed: benefitdomain.ZeroQuantity()}, nil
+}
+
+// HeldEntitlement is what one authorization line's ledger reservation still holds.
+type HeldEntitlement struct {
+	ServiceDefinitionID uuid.UUID
+	ReservationID       uuid.UUID
+	// AccountID is the entitlement account the reservation is on.
+	AccountID uuid.UUID
+	// Remaining is what the reservation still holds, neither consumed nor released, in the
+	// entitlement's unit: money for a money budget, units × factor for anything else.
+	Remaining benefitdomain.Quantity
+}
+
+// HeldEntitlement reads what an authorization still holds, one entry per service it approved,
+// so a claim bound to it can be priced against the balance plus its own hold (WP 2c).
+//
+// It takes no lock and writes nothing. It is a reading for pricing, not a promise: the claim's
+// Consume, later in the same transaction, locks the authorization and its lines and checks the
+// draw against the hold again, so a hold that changed in between answers an over-consumption
+// instead of being drawn twice. An authorization that no longer holds entitlement answers
+// nothing, as Consume refuses to draw on it. A service approved on two lines answers for its
+// first, which is the one Consume draws on.
+func (s *Service) HeldEntitlement(ctx context.Context, tx pgx.Tx, tenantID, authorizationID uuid.UUID,
+) ([]HeldEntitlement, error) {
+	authorization, err := s.repo.GetAuthorization(ctx, tx, tenantID, authorizationID, systemScope())
+	if err != nil {
+		return nil, err
+	}
+	if !domain.Open(authorization.Status) {
+		return nil, nil
+	}
+	items, err := s.repo.ListAuthorizationItems(ctx, tx, tenantID, authorizationID, false)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]HeldEntitlement, 0, len(items))
+	seen := make(map[uuid.UUID]bool, len(items))
+	for _, item := range items {
+		if seen[item.ServiceDefinitionID] {
+			continue
+		}
+		seen[item.ServiceDefinitionID] = true
+		if item.ReservationID == nil {
+			continue
+		}
+		reservation, err := s.ledger.ReadReservation(ctx, tx, tenantID, *item.ReservationID)
+		if err != nil {
+			return nil, fmt.Errorf("authorization: read hold: %w", err)
+		}
+		remaining := reservation.Remaining()
+		if !reservation.Open() || !remaining.IsPositive() {
+			continue
+		}
+		out = append(out, HeldEntitlement{
+			ServiceDefinitionID: item.ServiceDefinitionID, ReservationID: reservation.ID,
+			AccountID: reservation.AccountID, Remaining: remaining,
+		})
+	}
+	return out, nil
 }
 
 // amountDraw checks an amount-based draw's amount and currency and reads what the line's hold

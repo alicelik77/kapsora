@@ -292,6 +292,10 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) 
 		problem(w, r, http.StatusConflict, "claims/authorization-currency",
 			"CLAIM_AUTHORIZATION_CURRENCY", "Dosyanın para birimi provizyondaki bütçenin para biriminden farklı",
 			"Tutar başka bir para birimine çevrilmez ve bütçeden düşülmez. Dosyayı bütçenin para biriminde düzenleyin.")
+	case errors.Is(err, application.ErrAuthorizationNotActive):
+		problem(w, r, http.StatusConflict, "claims/authorization-not-active",
+			"CLAIM_AUTHORIZATION_NOT_ACTIVE", "Provizyonun süresi dolmuş ya da provizyon iptal edilmiş",
+			"Bu provizyona hasar gönderilemez. Kurumdan yeni provizyon ya da süre uzatımı isteyin.")
 	case errors.Is(err, application.ErrRequiredTreatmentReport):
 		problem(w, r, http.StatusUnprocessableEntity, "claims/required-treatment-report",
 			"REQUIRED_TREATMENT_REPORT", "Onaylı tedavi raporu gerekli", "Klinik ekipten uygun rapor seçimi veya onayı isteyin.")

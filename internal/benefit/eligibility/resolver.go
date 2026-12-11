@@ -181,7 +181,8 @@ type Account struct {
 // AlreadyHeld is entitlement this line has *already* reserved on the account it draws from,
 // in the entitlement's own unit. It is added back before the balance is compared, so a
 // request that took its hold before it was raised is not refused for spending what it is
-// holding. It is the zero value everywhere except WP-I6-02's booking confirmation.
+// holding. It is the zero value everywhere except WP-I6-02's booking confirmation and the
+// pricing of a claim bound to an authorization (WP 2c).
 type Item struct {
 	Index               int
 	ServiceDefinitionID uuid.UUID
@@ -189,6 +190,11 @@ type Item struct {
 	Quantity            domain.Quantity
 	// AlreadyHeld is what this line has already reserved on the entitlement it draws from.
 	AlreadyHeld domain.Quantity
+	// HeldOn names the account AlreadyHeld is reserved on. When it is set, AlreadyHeld is
+	// added back only if the line resolves to that very account: a hold on another account
+	// is not money or sessions this line can spend. uuid.Nil adds it back whatever the account,
+	// which is what the booking confirmation has always done.
+	HeldOn uuid.UUID
 }
 
 // Mapping is one row of benefit.service_entitlement_mapping as the resolution reads it:
@@ -453,8 +459,12 @@ func resolveItem(item Item, accounts map[string]Account, mappings map[uuid.UUID]
 	// what it is holding. WP-I6-02's booking is exactly that shape: the room and the nights
 	// are taken at the hold, minutes before the reservation request reaches this gate, and a
 	// member whose plan covers precisely the stay they held would be told they are
-	// ineligible for it. AlreadyHeld is zero for every other caller, so nothing else moves.
-	effective := available.Add(item.AlreadyHeld)
+	// ineligible for it. A claim priced on its authorization's hold is the same shape. Every
+	// other caller leaves AlreadyHeld zero, so nothing else moves.
+	effective := available
+	if item.HeldOn == uuid.Nil || item.HeldOn == account.ID {
+		effective = available.Add(item.AlreadyHeld)
+	}
 	out.AvailableQuantity = &available
 	switch {
 	case drawn.Cmp(effective) <= 0:
