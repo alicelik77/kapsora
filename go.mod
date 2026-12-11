@@ -1,10 +1,10 @@
 module github.com/celikbros/kapsora
 
-go 1.27.4
+go 1.27.5
 
 require (
 	cel.dev/cel-go v0.32.0
-	github.com/beevik/etree v1.7.0
+	github.com/beevik/etree v1.7.1
 	github.com/getkin/kin-openapi v0.149.0
 	github.com/go-chi/chi/v5 v5.3.2
 	github.com/go-pdf/fpdf v0.9.0
