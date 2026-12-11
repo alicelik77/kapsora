@@ -211,7 +211,7 @@ test('hosted synthetic health request, clinical report, scanned evidence and cla
       await providerPage.goto(`${origin}/portal/cases/${healthCase.id}`);
     } else {
       await providerPage.goto(`${origin}/portal/requests/${request.id}`);
-      await providerPage.getByRole('link', { name: 'Vaka aç', exact: true }).click();
+      await providerPage.getByRole('link', { name: /^(Vaka aç|Ayrı vaka aç)$/ }).click();
       const opened = providerPage.waitForResponse(
         (r) =>
           new URL(r.url()).pathname === '/api/v1/health-cases' && r.request().method() === 'POST',

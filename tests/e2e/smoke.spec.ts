@@ -28,7 +28,7 @@ test('anonymous visit redirects to login and back after signing in', async ({ pa
   await expect(page).toHaveURL(/\/organizations\?role=PROVIDER$/);
   await expect(page.getByRole('heading', { name: 'Kurumlar' })).toBeVisible();
   // Tenant badge shows the active tenant.
-  await expect(page.getByText('Demo Banka A.Ş. · DEMO_A')).toBeVisible();
+  await expect(page.getByTitle('Aktif kurum: Demo Banka A.Ş. (DEMO_A)')).toBeVisible();
 });
 
 test('multi-tenant user sees the picker, then the list renders 50 rows and paginates', async ({
@@ -41,7 +41,7 @@ test('multi-tenant user sees the picker, then the list renders 50 rows and pagin
   const rows = page.getByRole('listitem').filter({ hasText: 'DEMO_B' });
   await rows.getByRole('button', { name: 'Seç' }).click();
   await dismissIntroduction(page);
-  await expect(page.getByText('Demo Sigorta A.Ş. · DEMO_B')).toBeVisible();
+  await expect(page.getByTitle('Aktif kurum: Demo Sigorta A.Ş. (DEMO_B)')).toBeVisible();
 
   await page
     .getByRole('navigation', { name: 'Ana menü' })

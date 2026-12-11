@@ -1,6 +1,6 @@
 import type { Settlement, SettlementStatus } from '@kapsora/api-client';
 import { usePermission, useSession, useTenantId } from '@kapsora/auth';
-import { formatDate, formatMoney, useTranslation } from '@kapsora/i18n';
+import { formatMoney, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Button,
@@ -26,6 +26,7 @@ import { problemOf } from '../problems';
 import { BillingNav } from './BillingNav';
 import { canRetainListRows, SETTLEMENT_STATUSES } from './listSearch';
 import { useSettlements } from './queries';
+import { DueDate } from './SettlementDue';
 import { settlementTone } from './status';
 
 const COPY = {
@@ -177,9 +178,7 @@ export function SettlementListPage() {
               </div>
               <p className="mt-1 text-sm">{s.providerName ?? '…'}</p>
               <p className="text-fg-muted mt-1 flex justify-between text-sm">
-                <span>
-                  {t('billing.office.due')} {formatDate(s.dueDate)}
-                </span>
+                <DueDate settlement={s} withLabel />
                 <span className="text-fg font-mono tabular-nums">
                   {formatMoney(s.payableAmount, s.currencyCode)}
                 </span>
@@ -225,7 +224,9 @@ export function SettlementListPage() {
                       {t(`billing.settlementStatus.${s.status}`)}
                     </Badge>
                   </TD>
-                  <TD className="whitespace-nowrap">{formatDate(s.dueDate)}</TD>
+                  <TD className="whitespace-nowrap">
+                    <DueDate settlement={s} />
+                  </TD>
                   <TD className="text-right font-mono tabular-nums">
                     {formatMoney(s.payableAmount, s.currencyCode)}
                   </TD>

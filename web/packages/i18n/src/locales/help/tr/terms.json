@@ -9,7 +9,7 @@
   },
   "hakedis": {
     "title": "Hakediş",
-    "body": "Hakediş, bir dönemde karara bağlanan claim'lerin toplamı ile bunların henüz faturalanmamış kısmıdır. Sağlayıcı faturasını bu rakama karşı düzenler; claim dağıtımı onaylı toplamın üstüne çıkamaz."
+    "body": "Hakediş, bir dönemde karara bağlanan hasarların toplamı ile bunların henüz faturalanmamış kısmıdır. Sağlayıcı faturasını bu rakama karşı düzenler; hasarlara dağıtım onaylı toplamın üstüne çıkamaz."
   },
   "kesinti": {
     "title": "Kesinti",
@@ -44,12 +44,12 @@
     "body": "Talep, bir hak sahibi için bir hizmetin istenmesidir: ne istendi, sistem ne dedi, kim ne karar verdi, hâlâ ne eksik. Gönderilen sürüm değiştirilemez; düzeltme için talebin iade edilmesi gerekir ve o zaman yeni bir sürüm açılır. Kararı ödeyen kurumun incelemesi verir."
   },
   "claim": {
-    "title": "Claim",
-    "body": "Claim, sağlayıcının teslim ettiği hizmetlerin beyanı ve ödeyenin satır satır cevabıdır; her satır kendi kararını ve gerekçesini taşır. Tıbbi aşama yalnızca onay ya da red der, tutarlar mali aşamada belirlenir. Karara bağlanan claim'ler hakedişe girer ve oradan faturalanır."
+    "title": "Hasar",
+    "body": "Hasar, sağlayıcının teslim ettiği hizmetlerin beyanı ve ödeyenin satır satır cevabıdır; her satır kendi kararını ve gerekçesini taşır. Tıbbi aşama yalnızca onay ya da red der, tutarlar mali aşamada belirlenir. Karara bağlanan hasarlar hakedişe girer ve oradan faturalanır."
   },
   "fatura": {
     "title": "Fatura",
-    "body": "Fatura, sağlayıcının karara bağlanmış claim'leri için düzenlediği belgedir; claim dağıtımı fatura toplamıyla tenant toleransı içinde eşleşmelidir. Gönderilen fatura bir icmale alınır ve orada onay, kesinti, iade ya da red kararını görür."
+    "body": "Fatura, sağlayıcının karara bağlanmış hasarları için düzenlediği belgedir; hasarlara dağıtım fatura toplamıyla kurumun toleransı içinde eşleşmelidir. Gönderilen fatura bir icmale alınır ve orada onay, kesinti, iade ya da red kararını görür."
   },
   "cariEkstre": {
     "title": "Cari ekstre",
@@ -85,11 +85,11 @@
   },
   "tibbiRapor": {
     "title": "Tedavi raporu",
-    "body": "Tedavi raporu, sağlayıcının düzenlediği ve raporun kapsadığı hizmetlerle limitleri taşıyan belgedir; claim'ler bu satırlara karşı kontrol edilir. Gönderilen rapor tıbbi inceleme kuyruğuna girer ve onaylanan sürüme claim'ler dayanabilir. Karara bağlanan sürüm değişmez; düzeltme yeni bir sürümdür."
+    "body": "Tedavi raporu, sağlayıcının düzenlediği ve raporun kapsadığı hizmetlerle limitleri taşıyan belgedir; hasarlar bu satırlara karşı kontrol edilir. Gönderilen rapor tıbbi inceleme kuyruğuna girer ve onaylanan sürüme hasarlar dayanabilir. Karara bağlanan sürüm değişmez; düzeltme yeni bir sürümdür."
   },
   "vaka": {
     "title": "Vaka",
-    "body": "Vaka, bir hak sahibinin bir sağlayıcıdaki dosyasıdır; muayeneler, tanılar, tedavi raporları, yatış ve claim'ler ona bağlı yürür. Vaka bir plan kaydına açılır. Her muayene sonlandırıldığında kapatılır ve kapandıktan sonra muayene eklenemez."
+    "body": "Vaka, bir hak sahibinin bir sağlayıcıdaki dosyasıdır; muayeneler, tanılar, tedavi raporları, yatış ve hasarlar ona bağlı yürür. Vaka bir plan kaydına açılır. Her muayene sonlandırıldığında kapatılır ve kapandıktan sonra muayene eklenemez."
   },
   "yatis": {
     "title": "Yatış",
@@ -121,7 +121,7 @@
   },
   "surum": {
     "title": "Sürüm",
-    "body": "Sözleşme, plan, kural seti, talep, claim ve tedavi raporu sürümlerle çalışır: yayınlanan ya da karara bağlanan sürüm bir daha değiştirilemez. Değişiklik yeni bir taslak sürümde yapılır. Geçmişte hangi sürüme göre işlem yapıldıysa o kayıt olduğu gibi kalır."
+    "body": "Sözleşme, plan, kural seti, talep, hasar ve tedavi raporu sürümlerle çalışır: yayınlanan ya da karara bağlanan sürüm bir daha değiştirilemez. Değişiklik yeni bir taslak sürümde yapılır. Geçmişte hangi sürüme göre işlem yapıldıysa o kayıt olduğu gibi kalır."
   },
   "kurum": {
     "title": "Kurum",
@@ -157,11 +157,11 @@
   },
   "kodSistemi": {
     "title": "Kod sistemi",
-    "body": "Kod sistemi, kurumun hizmetlerinin dış dünyada hangi kodla anıldığını tutar: SUT, HUV, ICD-10 ve kurum içi listeler. Kodların geçerlilik tarihleri vardır; geçmiş bir claim, o gün geçerli olan kodlara göre çözümlenir. Lisanslı içerik kurum dışına aktarılamaz."
+    "body": "Kod sistemi, kurumun hizmetlerinin dış dünyada hangi kodla anıldığını tutar: SUT, HUV, ICD-10 ve kurum içi listeler. Kodların geçerlilik tarihleri vardır; geçmiş bir hasar, o gün geçerli olan kodlara göre çözümlenir. Lisanslı içerik kurum dışına aktarılamaz."
   },
   "hizmetKatalogu": {
     "title": "Hizmet kataloğu",
-    "body": "Hizmet kataloğu sistemin ortak sözlüğüdür: talep, fiyat, claim ve kural hep bir hizmet tanımını gösterir. Bir hizmet tanımının kodu oluşturulduktan sonra değiştirilemez; yanlış kod pasife alınır ve yerine yenisi tanımlanır."
+    "body": "Hizmet kataloğu sistemin ortak sözlüğüdür: talep, fiyat, hasar ve kural hep bir hizmet tanımını gösterir. Bir hizmet tanımının kodu oluşturulduktan sonra değiştirilemez; yanlış kod pasife alınır ve yerine yenisi tanımlanır."
   },
   "erisimKaydi": {
     "title": "Erişim kaydı",

@@ -242,7 +242,7 @@ it('ignores a late submit completion after moving to another claim', async () =>
         .every((mutation) => mutation.state.status !== 'pending'),
     ).toBe(true),
   );
-  expect(screen.queryByText('Claim gönderildi.')).toBeNull();
+  expect(screen.queryByText('Hasar dosyası gönderildi.')).toBeNull();
 });
 
 it('ignores a late cancel completion after moving to another claim', async () => {
@@ -274,7 +274,7 @@ it('ignores a late cancel completion after moving to another claim', async () =>
     ).toBe(true),
   );
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(screen.queryByText('Claim iptal edildi.')).toBeNull();
+  expect(screen.queryByText('Hasar dosyası iptal edildi.')).toBeNull();
 });
 
 it('keeps other commands blocked when a pending cancel dialog is closed', async () => {
@@ -321,7 +321,7 @@ it('confirms a successful cancel on the current claim', async () => {
   await user.click(screen.getByRole('button', { name: 'İptal et' }));
   await user.type(within(screen.getByRole('dialog')).getByLabelText(/Gerekçe kodu/), 'TEST_REASON');
   await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'İptal et' }));
-  expect(await screen.findByText('Claim iptal edildi.')).toBeInTheDocument();
+  expect(await screen.findByText('Hasar dosyası iptal edildi.')).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 });
 
@@ -330,5 +330,5 @@ it('confirms a successful submit on the current claim', async () => {
   const { user } = await mount(a.id);
   await screen.findByTestId('claim-lines-editor');
   await user.click(screen.getByRole('button', { name: 'Gönder' }));
-  expect(await screen.findByText('Claim gönderildi.')).toBeInTheDocument();
+  expect(await screen.findByText('Hasar dosyası gönderildi.')).toBeInTheDocument();
 });

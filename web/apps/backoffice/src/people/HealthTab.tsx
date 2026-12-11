@@ -10,6 +10,19 @@ import { claimTone } from '../claims/status';
 import { problemOf } from '../problems';
 
 /**
+ * Statuses past the decision. The claim was decided and has moved on to an invoice, a batch
+ * or a settlement; the readiness read only answers APPROVED and PARTIALLY_APPROVED claims
+ * (409 CLAIM_NOT_DECIDED otherwise) and the claim itself carries no total, so the screen
+ * says the claim is decided and where its amount is, and invents no figure.
+ */
+const PAST_DECISION: ReadonlySet<Claim['status']> = new Set([
+  'INVOICED',
+  'BATCHED',
+  'SETTLED',
+  'CLOSED_UNPAID',
+]);
+
+/**
  * What a decided claim cost, as the server summed it. The list carries lines and not totals,
  * and this screen adds nothing up: the figure is the readiness answer's approved total, read
  * once per decided claim. An undecided claim has no total yet and says so.
@@ -23,7 +36,10 @@ function TotalCell({ claim }: { claim: Claim }) {
   if (claim.status === 'REJECTED')
     return <>{formatMoney('0', claim.lines[0]?.currencyCode ?? 'TRY')}</>;
   if (claim.status === 'CANCELLED') return <>—</>;
-  if (!decided) return <span className="text-fg-muted">{t('claims.lines.totalPending')}</span>;
+  if (PAST_DECISION.has(claim.status))
+    return <span className="text-fg-muted font-sans">{t('people.health.totalInClaim')}</span>;
+  if (!decided)
+    return <span className="text-fg-muted font-sans">{t('claims.lines.totalPending')}</span>;
   if (readiness.isPending) return <>…</>;
   if (!readiness.data) return <>—</>;
   return <>{formatMoney(readiness.data.approvedTotal, readiness.data.currencyCode)}</>;

@@ -173,7 +173,7 @@ export function ReconciliationRunPage() {
               <TBody>
                 {r.differences.map((d) => (
                   <TR key={d.reference} data-testid="difference-row">
-                    <TD className="font-mono text-xs">{d.reference}</TD>
+                    <TD className="font-mono text-xs whitespace-nowrap">{d.reference}</TD>
                     <TD>
                       <Badge tone={settlementTone(d.status as SettlementStatus)}>
                         {t(`billing.settlementStatus.${d.status}`)}

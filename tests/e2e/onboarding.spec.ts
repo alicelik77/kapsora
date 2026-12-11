@@ -53,7 +53,7 @@ test('admin completes person lookup through real search, record and entitlements
     .filter({ visible: true })
     .first();
   await expect(desktopEntitlement).toContainText(/\d/);
-  await expect(page.getByTestId('entitlement-table')).toContainText('1250');
+  await expect(page.getByTestId('entitlement-table')).toContainText('1.250,00 TRY');
   await spotlightProof(page, testInfo, 'admin-entitlements-desktop');
 
   await page.setViewportSize({ width: 390, height: 844 });

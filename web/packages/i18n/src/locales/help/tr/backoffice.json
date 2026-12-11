@@ -13,7 +13,7 @@
       },
       {
         "label": "Hizmet Kataloğu",
-        "body": "Ödenebilir hizmetlerin tanımları ve kod sistemleri. Talepler, claim'ler ve fiyatlar bu tanımlara bağlanır."
+        "body": "Ödenebilir hizmetlerin tanımları ve kod sistemleri. Talepler, hasarlar ve fiyatlar bu tanımlara bağlanır."
       },
       {
         "label": "Sağlayıcılar",
@@ -28,7 +28,7 @@
         "body": "Tesisler ve oda tipleri, rezervasyonlar ve bekleme listesi."
       },
       {
-        "label": "Claim ve Faturalar",
+        "label": "Hasarlar ve faturalar",
         "body": "Sağlayıcının teslim ettiği hizmetlerin beyanı ve ödeyenin satır satır cevabı."
       },
       {
@@ -62,12 +62,12 @@
         "body": "Bekleyen işin adedi ve tutarı. Başlığın yanındaki zaman rakamların hangi ana ait olduğunu söyler. Rapor okuma yetkisi olmayan hesapta bu pano hiç görünmez."
       },
       {
-        "label": "Claim'ler duruma göre",
-        "body": "Her durumdaki claim adedi ve onaylanan toplamı. Etiketi bağlantı olan satır, aynı durumu gösteren claim listesini açar."
+        "label": "Hasarlar duruma göre",
+        "body": "Her durumdaki hasar adedi ve onaylanan toplamı. Etiketi bağlantı olan satır, aynı durumu gösteren hasar listesini açar."
       },
       {
-        "label": "Bekleyen claim yaşı",
-        "body": "Karar bekleyen claim'lerin ne kadar süredir beklediği, gün aralıklarına göre. Bu satırlar bağlantı değildir, çünkü hiçbir liste tam olarak aynı kümeyi saymaz."
+        "label": "Bekleyen hasarların yaşı",
+        "body": "Karar bekleyen hasarların ne kadar süredir beklediği, gün aralıklarına göre. Bu satırlar bağlantı değildir, çünkü hiçbir liste tam olarak aynı kümeyi saymaz."
       },
       {
         "label": "Bekleyenler",
@@ -105,7 +105,7 @@
       },
       {
         "label": "Kanal",
-        "body": "Talebin hangi kapıdan geldiği: back office, sağlayıcı portalı, üye portalı, API, toplu aktarım ya da çağrı merkezi."
+        "body": "Talebin hangi kapıdan geldiği: yönetim paneli, sağlayıcı portalı, üye portalı, API, toplu aktarım ya da çağrı merkezi."
       }
     ],
     "actions": [
@@ -321,7 +321,7 @@
   },
   "worklist": {
     "title": "İş listem",
-    "purpose": "Bekleyen iş kalemleri: hangisi sizde, hangisi sahipsiz, hangisi gecikti. Bir kalemin başlığı, bağlı olduğu talebin, claim'in ya da raporun kendi sayfasını açar.",
+    "purpose": "Bekleyen iş kalemleri: hangisi sizde, hangisi sahipsiz, hangisi gecikti. Bir kalemin başlığı, bağlı olduğu talebin, hasarın ya da raporun kendi sayfasını açar.",
     "sections": [
       {
         "label": "Bende",
@@ -398,15 +398,15 @@
     ]
   },
   "claims": {
-    "title": "Başvuru kayıtları",
-    "purpose": "İncelemek istediğiniz başvuruyu bulun ve hizmetler için verilen kararları kontrol edin.",
+    "title": "Hasarlar",
+    "purpose": "İncelemek istediğiniz hasar dosyasını bulun ve hizmetler için verilen kararları kontrol edin.",
     "guideSteps": [
       {
         "label": "İnceleme bekleyenleri bulun",
-        "body": "Durum alanından Tıbbi incelemede veya Mali incelemede seçin. Bütün başvurulara dönmek için Tümü seçeneğini kullanın."
+        "body": "Durum alanından Tıbbi incelemede veya Mali incelemede seçin. Bütün hasar dosyalarına dönmek için Tümü seçeneğini kullanın."
       },
       {
-        "label": "Başvuruyu açın",
+        "label": "Hasar dosyasını açın",
         "body": "Hizmet tarihini kontrol edin ve referans numarasını seçin. Ayrıntılarda her hizmetin kararını ayrı görebilirsiniz."
       }
     ],
@@ -417,11 +417,11 @@
       },
       {
         "label": "Referans",
-        "body": "Başvurunun kalıcı ve benzersiz numarası. Seçerek ayrıntılarını açın."
+        "body": "Hasar dosyasının kalıcı ve benzersiz numarası. Seçerek ayrıntılarını açın."
       },
       {
         "label": "Hak sahibi",
-        "body": "Başvurunun adına açıldığı kişi. Adı yüklenirken '…', ad bulunamadığında veya görme yetkiniz olmadığında '—' gösterilir."
+        "body": "Hasar dosyasının adına açıldığı kişi. Adı yüklenirken '…', ad bulunamadığında veya görme yetkiniz olmadığında '—' gösterilir."
       },
       {
         "label": "Sağlayıcı",
@@ -429,17 +429,17 @@
       },
       {
         "label": "Satır",
-        "body": "Başvurudaki hizmet satırı sayısı. Kararlar her satır için ayrı verilir."
+        "body": "Hasar dosyasındaki hizmet satırı sayısı. Kararlar her satır için ayrı verilir."
       }
     ],
     "statuses": [
       {
         "label": "Taslak",
-        "body": "Sağlayıcı başvuruyu hazırlıyor ve hizmet satırlarını değiştirebilir."
+        "body": "Sağlayıcı hasar dosyasını hazırlıyor ve hizmet satırlarını değiştirebilir."
       },
       {
         "label": "Gönderildi",
-        "body": "Başvuru ödeyen kuruma ulaştı ve değerlendirme bekliyor."
+        "body": "Hasar dosyası ödeyen kuruma ulaştı ve değerlendirme bekliyor."
       },
       {
         "label": "Otomatik değerlendirildi",
@@ -463,36 +463,36 @@
       },
       {
         "label": "Onaylandı",
-        "body": "Hizmet satırları onaylandı. Başvuru faturaya alınabilir."
+        "body": "Hizmet satırları onaylandı. Hasar dosyası faturaya alınabilir."
       },
       {
         "label": "Reddedildi",
-        "body": "Başvurunun tamamı reddedildi. Bu başvuru için ödeme yapılmaz."
+        "body": "Hasar dosyasının tamamı reddedildi. Bu hasar dosyası için ödeme yapılmaz."
       },
       {
         "label": "Faturalandı",
-        "body": "Başvuru sağlayıcının faturasına eklendi. Fatura henüz icmale alınmamış olabilir."
+        "body": "Hasar dosyası sağlayıcının faturasına eklendi. Fatura henüz icmale alınmamış olabilir."
       },
       {
         "label": "İcmale alındı",
-        "body": "Başvurunun faturası icmale eklendi ve inceleme sonucunu bekliyor."
+        "body": "Hasar dosyasının faturası icmale eklendi ve inceleme sonucunu bekliyor."
       },
       {
         "label": "Ödendi",
-        "body": "Başvuruya düşen tutar ödeme mutabakatı üzerinden ödendi."
+        "body": "Hasar dosyasına düşen tutar ödeme mutabakatı üzerinden ödendi."
       },
       {
         "label": "İptal edildi",
-        "body": "Başvuru iptal edildi ve işleme kapatıldı."
+        "body": "Hasar dosyası iptal edildi ve işleme kapatıldı."
       },
       {
         "label": "Ödenmeden kapandı",
-        "body": "Başvuru ödeme yapılmadan kapatıldı."
+        "body": "Hasar dosyası ödeme yapılmadan kapatıldı."
       }
     ]
   },
   "claim": {
-    "title": "Claim ayrıntısı",
+    "title": "Hasar ayrıntısı",
     "purpose": "Bir hizmet beyanının inceleme nedenlerini, hizmet satırlarını, kararlarını ve faturaya hazırlık durumunu gösterir. Tıbbi incelemede tanı ve açıklamalar, mali incelemede tutarlar görünür.",
     "guideSteps": [
       {
@@ -523,11 +523,11 @@
     "sections": [
       {
         "label": "Neden inceleniyor",
-        "body": "Gönderimde sistemin bir kişiye bıraktığı noktalar. Her istisna kendi ayrıntısıyla durur: karşılaştırılan claim, ön onayda kalan miktar, çalışan kural. Sistem itiraz etmediyse bunu söyleyen bir cümle olur."
+        "body": "Gönderimde sistemin bir kişiye bıraktığı noktalar. Her istisna kendi ayrıntısıyla durur: karşılaştırılan hasar, ön onayda kalan miktar, çalışan kural. Sistem itiraz etmediyse bunu söyleyen bir cümle olur."
       },
       {
         "label": "Satırlar",
-        "body": "Claim'in satırları; her satır kendi kararını ve gerekçesini taşır. Karar sırası sizdeyse başlık 'Satır kararları' olur ve her satırın yanına karar alanları açılır."
+        "body": "Hasarın satırları; her satır kendi kararını ve gerekçesini taşır. Karar sırası sizdeyse başlık 'Satır kararları' olur ve her satırın yanına karar alanları açılır."
       },
       {
         "label": "Aşama",
@@ -547,15 +547,15 @@
       },
       {
         "label": "Düzeltme sürümü",
-        "body": "İade edilmiş bir claim'de karara bağlanan sürüm ile onu değiştiren taslak alt alta durur, ilk sütunları aynı yerde. Karşılaştırma aşağı doğru okunur."
+        "body": "İade edilmiş bir hasarda karara bağlanan sürüm ile onu değiştiren taslak alt alta durur, ilk sütunları aynı yerde. Karşılaştırma aşağı doğru okunur."
       },
       {
         "label": "Faturaya hazırlık",
-        "body": "Karara bağlanmış bir claim'in faturalanabilir olup olmadığı: onaylanan, ödeyen ve üye payı toplamları, karara bağlanan satır sayısı ve varsa engeller. Rakamlar sunucunundur; ekran toplamaz."
+        "body": "Karara bağlanmış bir hasarın faturalanabilir olup olmadığı: onaylanan, ödeyen ve üye payı toplamları, karara bağlanan satır sayısı ve varsa engeller. Rakamlar sunucunundur; ekran toplamaz."
       },
       {
         "label": "Sürümler",
-        "body": "Claim birden çok sürüm taşıyorsa her sürümün durumu, gönderim ve iade zamanı. Birden fazla sürüm yoksa bu kart hiç çıkmaz."
+        "body": "Hasar birden çok sürüm taşıyorsa her sürümün durumu, gönderim ve iade zamanı. Birden fazla sürüm yoksa bu kart hiç çıkmaz."
       },
       {
         "label": "Erişim amacı",
@@ -563,7 +563,7 @@
       },
       {
         "label": "Bu dosya size ait.",
-        "body": "Claim sizin kendi dosyanızsa karar alanları ve komutlar görünmez, kayıt okunur kalır. Kararı başka bir değerlendirici verir."
+        "body": "Hasar sizin kendi dosyanızsa karar alanları ve komutlar görünmez, kayıt okunur kalır. Kararı başka bir değerlendirici verir."
       }
     ],
     "actions": [
@@ -573,25 +573,25 @@
       },
       {
         "label": "Onayla",
-        "body": "Claim'in tamamını karara bağlar. Yalnızca bütün satırlar karara bağlandıysa görünür; gerekçe kodu istenir."
+        "body": "Hasarın tamamını karara bağlar. Yalnızca bütün satırlar karara bağlandıysa görünür; gerekçe kodu istenir."
       },
       {
         "label": "İade et",
-        "body": "Claim'i düzeltilmek üzere sağlayıcıya geri gönderir ve yeni bir taslak sürüm açar. Karara bağlanan sürüm olduğu gibi kalır."
+        "body": "Hasarı düzeltilmek üzere sağlayıcıya geri gönderir ve yeni bir taslak sürüm açar. Karara bağlanan sürüm olduğu gibi kalır."
       },
       {
         "label": "Reddet",
-        "body": "Claim'i reddeder. Gerekçe kodu zorunludur ve karar kayda geçer."
+        "body": "Hasarı reddeder. Gerekçe kodu zorunludur ve karar kayda geçer."
       }
     ],
     "statuses": [
       {
         "label": "Taslak",
-        "body": "Claim açıldı ama gönderilmedi. Satırları düzenlenebilir ve tek komut gönderimdir."
+        "body": "Hasar açıldı ama gönderilmedi. Satırları düzenlenebilir ve tek komut gönderimdir."
       },
       {
         "label": "Gönderildi",
-        "body": "Claim ödeyene ulaştı; fiyatlandırma ve kurallar gönderimde çalıştı. Sonuca göre claim ya otomatik değerlendirilir ya da tıbbi veya mali incelemeye düşer."
+        "body": "Hasar ödeyene ulaştı; fiyatlandırma ve kurallar gönderimde çalıştı. Sonuca göre hasar ya otomatik değerlendirilir ya da tıbbi veya mali incelemeye düşer."
       },
       {
         "label": "Otomatik değerlendirildi",
@@ -599,15 +599,15 @@
       },
       {
         "label": "Tıbbi incelemede",
-        "body": "Bir kural ya da istisna klinik karar istedi. Satır kararları kaydedildiğinde claim mali incelemeye geçer; bu aşamada tutar yazılmaz."
+        "body": "Bir kural ya da istisna klinik karar istedi. Satır kararları kaydedildiğinde hasar mali incelemeye geçer; bu aşamada tutar yazılmaz."
       },
       {
         "label": "Mali incelemede",
-        "body": "Karar tutarlar üzerinden verilir. Kararlar kaydedildiğinde claim, satırların toplu sonucuna göre onaylandı, kısmen onaylandı ya da reddedildi olur."
+        "body": "Karar tutarlar üzerinden verilir. Kararlar kaydedildiğinde hasar, satırların toplu sonucuna göre onaylandı, kısmen onaylandı ya da reddedildi olur."
       },
       {
         "label": "İade edildi",
-        "body": "Claim düzeltilmek üzere sağlayıcıya geri gönderildi ve yeni bir taslak sürüm açıldı. Sağlayıcı düzeltip yeniden gönderene kadar burada bekler."
+        "body": "Hasar düzeltilmek üzere sağlayıcıya geri gönderildi ve yeni bir taslak sürüm açıldı. Sağlayıcı düzeltip yeniden gönderene kadar burada bekler."
       },
       {
         "label": "Kısmen onaylandı",
@@ -619,31 +619,31 @@
       },
       {
         "label": "Reddedildi",
-        "body": "Claim'in tamamı reddedildi ve kapandı. Karşılığında ödeme doğmaz."
+        "body": "Hasarın tamamı reddedildi ve kapandı. Karşılığında ödeme doğmaz."
       },
       {
         "label": "Faturalandı",
-        "body": "Claim bir sağlayıcı faturasına dağıtıldı. Fatura bir icmale alındığında claim partiye alınır; fatura icmalde iade edilirse claim bu durumdan bir önceki karar durumuna geri döner."
+        "body": "Hasar bir sağlayıcı faturasına dağıtıldı. Fatura bir icmale alındığında hasar partiye alınır; fatura icmalde iade edilirse hasar bu durumdan bir önceki karar durumuna geri döner."
       },
       {
         "label": "Partiye alındı",
-        "body": "Claim'in faturası bir icmale girdi ve icmalin kararını bekliyor. Fatura onaylanırsa ödeme mutabakatına gider, reddedilirse claim ödenmeden kapanır."
+        "body": "Hasarın faturası bir icmale girdi ve icmalin kararını bekliyor. Fatura onaylanırsa ödeme mutabakatına gider, reddedilirse hasar ödenmeden kapanır."
       },
       {
         "label": "Ödendi",
-        "body": "Claim'in payı bir ödeme mutabakatı üzerinden ödendi. Kayıt kapanmıştır; üzerinde başka işlem yapılmaz."
+        "body": "Hasarın payı bir ödeme mutabakatı üzerinden ödendi. Kayıt kapanmıştır; üzerinde başka işlem yapılmaz."
       },
       {
         "label": "İptal edildi",
-        "body": "Claim geri çekildi. Yalnızca karara bağlanmamış bir claim iptal edilebilir ve iptal geri alınamaz."
+        "body": "Hasar geri çekildi. Yalnızca karara bağlanmamış bir hasar iptal edilebilir ve iptal geri alınamaz."
       },
       {
         "label": "Ödenmeden kapandı",
-        "body": "Claim'i toplayan icmal faturası reddedildi. Satır kararları olduğu gibi durur ama karşılığı ödenmez; bu ne iptaldir ne de claim'in reddidir."
+        "body": "Hasarı toplayan icmal faturası reddedildi. Satır kararları olduğu gibi durur ama karşılığı ödenmez; bu ne iptaldir ne de hasarın reddidir."
       },
       {
         "label": "Satır kararı: Karar bekliyor",
-        "body": "Satır henüz karara bağlanmadı. Karar bekleyen satır varken claim onaylanamaz."
+        "body": "Satır henüz karara bağlanmadı. Karar bekleyen satır varken hasar onaylanamaz."
       },
       {
         "label": "Satır kararı: Onaylandı",
@@ -735,11 +735,11 @@
     "sections": [
       {
         "label": "İnceleme",
-        "body": "Yetkinize göre tıbbi raporları ve tıbbi ya da mali karar bekleyen claim kayıtlarını açabilirsiniz."
+        "body": "Yetkinize göre tıbbi raporları ve tıbbi ya da mali karar bekleyen hasar kayıtlarını açabilirsiniz."
       },
       {
         "label": "Kayıtlar",
-        "body": "Claim, talep ve kişi bağlantıları yalnızca ilgili kayıtları görme yetkiniz varsa gösterilir."
+        "body": "Hasar, talep ve kişi bağlantıları yalnızca ilgili kayıtları görme yetkiniz varsa gösterilir."
       }
     ]
   },
@@ -761,7 +761,7 @@
       },
       {
         "label": "Geçerlilik",
-        "body": "Raporun dayanak sayılabileceği tarih aralığı. Bu aralığın dışında kalan bir hizmet, claim'de istisna olarak işaretlenir."
+        "body": "Raporun dayanak sayılabileceği tarih aralığı. Bu aralığın dışında kalan bir hizmet, hasarda istisna olarak işaretlenir."
       }
     ],
     "statuses": [
@@ -775,11 +775,11 @@
       },
       {
         "label": "Onaylandı",
-        "body": "Rapor onaylandı; claim'ler bu sürüme dayanabilir."
+        "body": "Rapor onaylandı; hasarlar bu sürüme dayanabilir."
       },
       {
         "label": "Reddedildi",
-        "body": "Rapor reddedildi. Bu sürüme dayanan claim, 'Rapor onaylı değil' istisnasıyla incelemeye düşer."
+        "body": "Rapor reddedildi. Bu sürüme dayanan hasar, 'Rapor onaylı değil' istisnasıyla incelemeye düşer."
       }
     ]
   },
@@ -797,7 +797,7 @@
       },
       {
         "label": "Hizmetler ve limitler",
-        "body": "Raporun kapsadığı hizmetler, kapsanan miktar ve tutar. Claim satırları bu satırlara karşı kontrol edilir; kapsam dışı bir hizmet claim'de istisna doğurur."
+        "body": "Raporun kapsadığı hizmetler, kapsanan miktar ve tutar. Hasar satırları bu satırlara karşı kontrol edilir; kapsam dışı bir hizmet hasarda istisna doğurur."
       },
       {
         "label": "Belgeler",
@@ -819,7 +819,7 @@
       },
       {
         "label": "Onayla",
-        "body": "Raporu onaylar; bu sürüme dayanan claim'ler geçerli bir rapora bağlanmış olur. Yazdığınız not klinik not olarak saklanır ve bildirimlere çıkmaz."
+        "body": "Raporu onaylar; bu sürüme dayanan hasarlar geçerli bir rapora bağlanmış olur. Yazdığınız not klinik not olarak saklanır ve bildirimlere çıkmaz."
       },
       {
         "label": "Reddet",
@@ -841,7 +841,7 @@
       },
       {
         "label": "Onaylandı",
-        "body": "Rapor onaylandı ve claim'ler bu sürüme dayanabilir. Değişiklik yeni bir sürüm gerektirir."
+        "body": "Rapor onaylandı ve hasarlar bu sürüme dayanabilir. Değişiklik yeni bir sürüm gerektirir."
       },
       {
         "label": "Reddedildi",
@@ -1184,8 +1184,8 @@
         "body": "İcmaldeki her fatura, gönderilen tutarı ve aldığı karar. Bir fatura için tek karar geçerlidir; yeni karar öncekinin yerine geçer. Başlığın yanındaki sayaç kaç faturanın hâlâ karar beklediğini söyler."
       },
       {
-        "label": "Faturadaki claim'ler",
-        "body": "Karar formunun içinde, faturanın hangi claim'lere ne kadar dağıtıldığı. Her referans claim'in kendi sayfasını açar ve claim, okuyanın yetkisine göre klinik ya da mali yarısını gösterir."
+        "label": "Faturadaki hasarlar",
+        "body": "Karar formunun içinde, faturanın hangi hasarlara ne kadar dağıtıldığı. Her referans hasarın kendi sayfasını açar ve hasar, okuyanın yetkisine göre klinik ya da mali yarısını gösterir."
       },
       {
         "label": "Karar veren",
@@ -1203,7 +1203,7 @@
       },
       {
         "label": "Kararı kaydet",
-        "body": "Faturanın kararını yazar. Dört karar vardır: 'Onay' faturayı gönderildiği tutarla kabul eder, 'Kesinti' onaylanan tutarı gönderilenin altına indirir, 'İade' faturayı düzeltilmek üzere sağlayıcıya geri gönderir, 'Red' faturayı kabul etmez ve topladığı claim'leri ödenmeden kapatır. Kesinti onaylanan tutarı ister, kesinti ve iade gerekçe ister; gönderilen tutarın üstünde bir onaylanan tutarı sunucu reddeder. Kararı yazılmamış fatura tabloda 'Karar bekliyor' görünür."
+        "body": "Faturanın kararını yazar. Dört karar vardır: 'Onay' faturayı gönderildiği tutarla kabul eder, 'Kesinti' onaylanan tutarı gönderilenin altına indirir, 'İade' faturayı düzeltilmek üzere sağlayıcıya geri gönderir, 'Red' faturayı kabul etmez ve topladığı hasarları ödenmeden kapatır. Kesinti onaylanan tutarı ister, kesinti ve iade gerekçe ister; gönderilen tutarın üstünde bir onaylanan tutarı sunucu reddeder. Kararı yazılmamış fatura tabloda 'Karar bekliyor' görünür."
       },
       {
         "label": "İcmali karara bağla",
@@ -1245,7 +1245,7 @@
       },
       {
         "label": "İade edildi",
-        "body": "Fatura düzeltilmek üzere sağlayıcıya geri gönderildi. Topladığı claim'ler serbest kalır; sağlayıcı yeni bir faturayla düzeltir ve eskisi sürüm zincirinde durur."
+        "body": "Fatura düzeltilmek üzere sağlayıcıya geri gönderildi. Topladığı hasarlar serbest kalır; sağlayıcı yeni bir faturayla düzeltir ve eskisi sürüm zincirinde durur."
       },
       {
         "label": "Onaylandı",
@@ -1257,7 +1257,7 @@
       },
       {
         "label": "Reddedildi",
-        "body": "Fatura kabul edilmedi. Topladığı claim'ler 'Ödenmeden kapandı' olur ve karşılığında ödeme doğmaz."
+        "body": "Fatura kabul edilmedi. Topladığı hasarlar 'Ödenmeden kapandı' olur ve karşılığında ödeme doğmaz."
       },
       {
         "label": "Ödendi",
@@ -1347,7 +1347,7 @@
       },
       {
         "label": "Mahsup edilen tahsilatlar",
-        "body": "Mahsubun hangi claim'lerden geldiği, tutarlarıyla birlikte. Her satır ilgili claim'in sayfasını açar."
+        "body": "Mahsubun hangi hasarlardan geldiği, tutarlarıyla birlikte. Her satır ilgili hasarın sayfasını açar."
       },
       {
         "label": "Ne oldu",
@@ -1649,7 +1649,7 @@
     "sections": [
       {
         "label": "Rapor",
-        "body": "Hangi dosyanın istendiği: sağlayıcı ekstresi, icmal, ödeme mutabakatları, claim'ler ya da mutabakat. Claim dosyası satır açıklamalarını taşıdığı için ayrı bir yetki ister ve o yetki yoksa listede hiç görünmez."
+        "body": "Hangi dosyanın istendiği: sağlayıcı ekstresi, icmal, ödeme mutabakatları, hasarlar ya da mutabakat. Hasar dosyası satır açıklamalarını taşıdığı için ayrı bir yetki ister ve o yetki yoksa listede hiç görünmez."
       },
       {
         "label": "Dönem başı",
@@ -1989,7 +1989,7 @@
     "cautions": [
       {
         "label": "Sınır",
-        "body": "Hedefler yerel ve sentetiktir. Kohort oluşturmak eşleştirmeyi başlatmaz; gerçek fatura, claim veya ödemeyi değiştirmez."
+        "body": "Hedefler yerel ve sentetiktir. Kohort oluşturmak eşleştirmeyi başlatmaz; gerçek fatura, hasar veya ödemeyi değiştirmez."
       }
     ]
   },

@@ -6,6 +6,7 @@ import {
   Breadcrumb,
   Button,
   Card,
+  CodeLabel,
   FormField,
   Input,
   PageHeader,
@@ -824,9 +825,11 @@ function ReportDetail({ reportId }: { reportId: string }) {
               {clinical ? (
                 <>
                   <dt className="text-fg-muted">{t('health.reports.header.type')}</dt>
-                  <dd className="font-mono">
-                    {report.reportType || '—'}
-                    {report.reportSubtype ? ` / ${report.reportSubtype}` : ''}
+                  <dd>
+                    <CodeLabel vocabulary="reportTypes" code={report.reportType} />
+                    {report.reportSubtype ? (
+                      <span className="font-mono text-xs"> / {report.reportSubtype}</span>
+                    ) : null}
                   </dd>
                 </>
               ) : null}

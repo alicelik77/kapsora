@@ -36,7 +36,7 @@ test('clinical staff records care, then billing excludes an unready case and sub
   const caseId = page.url().split('/').at(-1)!;
   await expect(page.getByTestId('case-status')).toHaveText('Açık');
   await expect(page.getByTestId('case-claims-card')).toContainText(
-    'Claim kayıtlarını görmek için ek yetki gerekir.',
+    'Hasar dosyaları rolünüze açık değil.',
   );
 
   // An encounter, then its diagnosis: the code is found by name and shown by code.
@@ -76,24 +76,24 @@ test('clinical staff records care, then billing excludes an unready case and sub
   await page.getByRole('link', { name: 'Vaka', exact: true }).first().click();
   await expect(page.getByTestId('case-reports')).toContainText('MR-');
   await expect(page.getByTestId('case-claims-card')).toContainText(
-    'Claim kayıtlarını görmek için ek yetki gerekir.',
+    'Hasar dosyaları rolünüze açık değil.',
   );
-  await expect(page.getByRole('link', { name: 'Yeni claim' })).toHaveCount(0);
-  await expect(rail.getByRole('link', { name: "Claim'ler", exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Yeni hasar' })).toHaveCount(0);
+  await expect(rail.getByRole('link', { name: 'Hasarlar', exact: true })).toHaveCount(0);
 
   // The billing clerk sees only billable sources. This new case has no approved request
   // or authorization/report, so it must be absent from the source choices.
   await page.getByRole('button', { name: 'Çıkış yap' }).click();
   await login(page, 'billing.a');
   await page.getByRole('button', { name: 'Turu atla' }).click();
-  await rail.getByRole('link', { name: "Claim'ler", exact: true }).click();
-  await page.getByRole('link', { name: 'Yeni claim' }).click();
+  await rail.getByRole('link', { name: 'Hasarlar', exact: true }).click();
+  await page.getByRole('link', { name: 'Yeni hasar' }).click();
   await expect(page).toHaveURL(/\/claims\/new/);
   await expect(page.locator('select[name="caseSource"]')).toBeEnabled();
   await expect(page.locator(`select[name="caseSource"] option[value="${caseId}"]`)).toHaveCount(0);
   await expect(page.getByTestId('case-claim-form')).toHaveCount(0);
   // Keep submission coverage using a seeded draft with established associations.
-  await rail.getByRole('link', { name: "Claim'ler", exact: true }).click();
+  await rail.getByRole('link', { name: 'Hasarlar', exact: true }).click();
   await page
     .getByTestId('claim-table')
     .locator('tr[data-status="DRAFT"]')

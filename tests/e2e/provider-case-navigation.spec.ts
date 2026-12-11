@@ -30,7 +30,7 @@ test('clinical staff can inspect a case on desktop and phone without billing rea
   await expect(page.getByTestId('case-status')).toBeVisible();
   await expect(page.getByTestId('case-reports-chapter')).toBeVisible();
   await expect(page.getByTestId('case-stays-chapter')).toBeVisible();
-  await expect(page.getByTestId('case-claims-card')).toContainText('ek yetki gerekir');
+  await expect(page.getByTestId('case-claims-card')).toContainText('rolünüze açık değil');
   await expect(page.getByTestId('case-claims-card').getByRole('link')).toHaveCount(0);
   const chapters = page.getByTestId('case-chapter-navigation');
   await expect(chapters.locator('a[href="#case-claims"]')).toHaveCount(0);

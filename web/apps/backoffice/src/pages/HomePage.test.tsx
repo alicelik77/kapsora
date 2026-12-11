@@ -63,7 +63,7 @@ describe('Home next steps', () => {
     expect(links[0]).toHaveAttribute('href', '/medical-reports');
     expect(links[0]).toHaveTextContent('Tıbbi raporları incele');
     expect(links[1]).toHaveAttribute('href', '/claims?status=PENDING_MEDICAL');
-    expect(links[1]).toHaveTextContent('Başvuruları tıbben incele');
+    expect(links[1]).toHaveTextContent('Hasarları tıbben incele');
   });
 
   it('offers HR read actions without implying approval rights', async () => {

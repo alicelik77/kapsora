@@ -75,7 +75,7 @@ async function loginToDemoA(page: Page, username: string) {
       .getByRole('button', { name: 'Seç' })
       .click();
   }
-  await expect(page.getByText('Demo Banka A.Ş. · DEMO_A')).toBeVisible();
+  await expect(page.getByTitle('Aktif kurum: Demo Banka A.Ş. (DEMO_A)')).toBeVisible();
 }
 
 test('member list opens a person and walks the detail tabs', async ({ page }) => {

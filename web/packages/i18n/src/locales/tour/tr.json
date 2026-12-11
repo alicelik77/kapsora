@@ -40,14 +40,14 @@
       "expected": "Raporun durumu ve inceleme için mevcut bilgiler görünür."
     },
     "medicalClaims": {
-      "title": "Tıbbi claim incelemesine geçin",
-      "body": "Claim listesinden karar bekleyen kaydı açın. Hizmet satırını, vaka veya rapor dayanağını ve ekleri karşılaştırın. Eksik kanıt varsa kaydın izin verdiği iade yolunu kullanın; karar verirken gerekçeyi yazın.",
-      "expected": "Claim ayrıntısında satırlar, durum ve izin verilen inceleme işlemleri görünür."
+      "title": "Tıbbi hasar incelemesine geçin",
+      "body": "Hasar listesinden karar bekleyen kaydı açın. Hizmet satırını, vaka veya rapor dayanağını ve ekleri karşılaştırın. Eksik kanıt varsa kaydın izin verdiği iade yolunu kullanın; karar verirken gerekçeyi yazın.",
+      "expected": "Hasar ayrıntısında satırlar, durum ve izin verilen inceleme işlemleri görünür."
     },
     "financialClaims": {
-      "title": "Mali claim incelemesine geçin",
-      "body": "Claim listesinden karar bekleyen kaydı açın. Sunulan ve hesaplanan tutarları, satırları ve önceki klinik kararı karşılaştırın. Kesinti veya iade gerekiyorsa kayıttaki gerekçeyi seçip sonucu tekrar kontrol edin.",
-      "expected": "Claim ayrıntısındaki mali bilgiler ve izin verilen karar işlemleri görünür."
+      "title": "Mali hasar incelemesine geçin",
+      "body": "Hasar listesinden karar bekleyen kaydı açın. Sunulan ve hesaplanan tutarları, satırları ve önceki klinik kararı karşılaştırın. Kesinti veya iade gerekiyorsa kayıttaki gerekçeyi seçip sonucu tekrar kontrol edin.",
+      "expected": "Hasar ayrıntısındaki mali bilgiler ve izin verilen karar işlemleri görünür."
     },
     "billing": {
       "title": "İcmal ve ödeme akışını izleyin",
@@ -91,13 +91,13 @@
     },
     "cases": {
       "title": "Klinik vakaları takip edin",
-      "body": "Vakalar listesinden ilgili vakayı açın. Muayene, tanı, tedavi raporu ve yatış bilgilerini aynı kayıtta tamamlayın. Hizmet kaydı hazır olduğunda claim akışını vaka üzerinden başlatın.",
+      "body": "Vakalar listesinden ilgili vakayı açın. Muayene, tanı, tedavi raporu ve yatış bilgilerini aynı kayıtta tamamlayın. Hizmet kaydı hazır olduğunda hasar akışını vaka üzerinden başlatın.",
       "expected": "Vakanın mevcut aşaması ve erişebildiğiniz klinik kayıtlar görünür."
     },
     "claims": {
-      "title": "Claim sonuçlarını izleyin",
-      "body": "Claim listesinden verdiğiniz hizmetin kaydını açın. Vaka veya talep dayanağını, miktarı ve tutarı kontrol edin; gönderimden sonra her satırın kararını ve kesinti gerekçesini takip edin.",
-      "expected": "Claim ayrıntısında her satırın durumu görünür."
+      "title": "Hasar sonuçlarını izleyin",
+      "body": "Hasar listesinden verdiğiniz hizmetin kaydını açın. Vaka veya talep dayanağını, miktarı ve tutarı kontrol edin; gönderimden sonra her satırın kararını ve kesinti gerekçesini takip edin.",
+      "expected": "Hasar ayrıntısında her satırın durumu görünür."
     },
     "inventory": {
       "title": "Oda kontenjanını yönetin",
@@ -111,12 +111,12 @@
     },
     "billing": {
       "title": "Hakedişi kontrol edin",
-      "body": "Hakediş ekranında dönem ve karara bağlanan claim tutarlarını inceleyin. Faturaya hazırlamadan önce satırların karar durumunu karşılaştırın; faturalanan ve ödenen tutarı cari ekstre üzerinden izleyin.",
+      "body": "Hakediş ekranında dönem ve karara bağlanan hasar tutarlarını inceleyin. Faturaya hazırlamadan önce satırların karar durumunu karşılaştırın; faturalanan ve ödenen tutarı cari ekstre üzerinden izleyin.",
       "expected": "Dönemin hakediş ve karar tutarları görünür."
     },
     "billingInvoice": {
       "title": "Faturaları hazırlayın",
-      "body": "Faturalar listesinden dönemi ve karara bağlanan claim kaynaklarını kontrol edin. Yeni faturada uygun kalemleri seçip tutarları doğrulayın; kaydettikten sonra fatura durumunu ve icmale katılımını izleyin.",
+      "body": "Faturalar listesinden dönemi ve karara bağlanan hasar kaynaklarını kontrol edin. Yeni faturada uygun kalemleri seçip tutarları doğrulayın; kaydettikten sonra fatura durumunu ve icmale katılımını izleyin.",
       "expected": "Fatura listesinde oluşturulan kayıt ve durumu görünür."
     },
     "billingStatement": {
@@ -136,14 +136,14 @@
     },
     "status": {
       "title": "Durumu kayıttan okuyun",
-      "body": "Her talep, vaka, claim veya mali kayıtta son durumu ve gerekçeyi ayrıntı sayfasında kontrol edin. Gönderim ve karar düğmeleri yalnızca ilgili yetkiniz ve kayıt durumu uygunsa görünür."
+      "body": "Her talep, vaka, hasar veya mali kayıtta son durumu ve gerekçeyi ayrıntı sayfasında kontrol edin. Gönderim ve karar düğmeleri yalnızca ilgili yetkiniz ve kayıt durumu uygunsa görünür."
     },
     "access": {
       "title": "Erişiminizi doğrulayın",
       "body": "Sol menüde iş bağlantısı görünmüyorsa bu kurum için ilgili yetkiniz olmayabilir. Doğru kurumu seçtiğinizi kontrol edin ve göreviniz için gereken erişimi kurum yöneticinizden isteyin."
     },
     "recoveryTitle": "Bir kayıt ilerlemiyorsa",
-    "recoveryBody": "İlgili talep, vaka, claim veya faturanın durumunu ve hata gerekçesini açın. Eksik belgeyi tamamlayın; erişim yoksa kurum yöneticinizle görüşün. Yardım, açık sayfanın işlemlerini açıklar."
+    "recoveryBody": "İlgili talep, vaka, hasar veya faturanın durumunu ve hata gerekçesini açın. Eksik belgeyi tamamlayın; erişim yoksa kurum yöneticinizle görüşün. Yardım, açık sayfanın işlemlerini açıklar."
   },
   "member": {
     "intro": {

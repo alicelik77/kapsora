@@ -16,9 +16,9 @@ const copy = {
     directory: 'Tüm alanlar',
     directoryHint: 'Yetkinize açık çalışma alanları',
     profile: 'Hesap ve yetkiler',
-    claimsLabel: 'Başvuru kayıtları',
+    claimsLabel: 'Hasarlar',
     waitingHint: 'İnceleme ve ödeme bekleyen kayıtlar',
-    overviewHint: 'Talep durumu ve bekleme süresi',
+    overviewHint: 'Hasar durumu ve bekleme süresi',
     count: 'Adet',
     amount: 'Tutar',
     tasks: {
@@ -51,12 +51,12 @@ const copy = {
         purpose: 'Rapor kararlarını tıbbi kayıtlarla değerlendirin.',
       },
       reviewMedicalClaims: {
-        title: 'Başvuruları tıbben incele',
-        purpose: 'Başvuruların tıbbi aşamasını değerlendirin.',
+        title: 'Hasarları tıbben incele',
+        purpose: 'Hasarların tıbbi aşamasını değerlendirin.',
       },
       reviewFinancialClaims: {
-        title: 'Başvuruları mali yönden incele',
-        purpose: 'Başvuruların mali aşamasını değerlendirin.',
+        title: 'Hasarları mali yönden incele',
+        purpose: 'Hasarların mali aşamasını değerlendirin.',
       },
       manageMembers: {
         title: 'Üyeleri yönet',
@@ -73,8 +73,8 @@ const copy = {
         purpose: 'Hizmet taleplerinin durumunu inceleyin.',
       },
       viewClaims: {
-        title: 'Başvuruları görüntüle',
-        purpose: 'Başvuru kayıtlarını ve durumlarını inceleyin.',
+        title: 'Hasarları görüntüle',
+        purpose: 'Hasar dosyalarını ve durumlarını inceleyin.',
       },
       openWorklist: {
         title: 'Bana atanan işleri aç',

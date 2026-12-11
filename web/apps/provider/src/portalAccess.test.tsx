@@ -88,6 +88,12 @@ describe('provider portal route access', () => {
     expect(links.some((link) => link.getAttribute('href')?.endsWith(path))).toBe(true);
     if (key !== 'newRequest')
       expect(links.some((link) => link.getAttribute('href') === '/')).toBe(false);
+    // A group heading stands only over links the role has.
+    const headings = { 'provider.a': true, 'billing.a': false, 'reservation.a': false }[username];
+    expect(within(nav).queryByText('Çalışma alanı') !== null).toBe(headings);
+    expect(within(nav).queryByText('Klinik ve hasarlar') !== null).toBe(
+      username !== 'reservation.a',
+    );
   });
 
   it('blocks a denied direct route before its list hook runs, even with a cached old answer', async () => {

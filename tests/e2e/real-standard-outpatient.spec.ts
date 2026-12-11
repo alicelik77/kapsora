@@ -171,7 +171,7 @@ test('real standard outpatient reaches invoice readiness without a treatment rep
     await snapshot([19, 1, 0]);
 
     await page.goto(base + `/portal/requests/${draft.data.id}`);
-    await page.getByRole('link', { name: 'Vaka aç', exact: true }).click();
+    await page.getByRole('link', { name: /^(Vaka aç|Ayrı vaka aç)$/ }).click();
     const opened = page.waitForResponse(
       (r) =>
         new URL(r.url()).pathname === '/api/v1/health-cases' && r.request().method() === 'POST',
@@ -191,9 +191,9 @@ test('real standard outpatient reaches invoice readiness without a treatment rep
       caseType: 'OUTPATIENT',
     });
     await expect(page.getByTestId('case-claims-card')).toContainText(
-      'Claim kayıtlarını görmek için ek yetki gerekir.',
+      'Hasar dosyaları rolünüze açık değil.',
     );
-    await expect(page.getByRole('link', { name: 'Yeni claim' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Yeni hasar' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Muayene ekle', exact: true }).click();
     const encounterForm = page.getByTestId('encounter-form');
     await encounterForm

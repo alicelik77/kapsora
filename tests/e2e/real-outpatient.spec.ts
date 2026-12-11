@@ -192,7 +192,7 @@ test('real outpatient case, diagnosis and scanned report reach a priced claim wi
     await snapshot([19, 1, 0]);
 
     await page.goto(base + `/portal/requests/${draft.data.id}`);
-    await page.getByRole('link', { name: 'Vaka aç', exact: true }).click();
+    await page.getByRole('link', { name: /^(Vaka aç|Ayrı vaka aç)$/ }).click();
     const opened = page.waitForResponse(
       (r) =>
         new URL(r.url()).pathname === '/api/v1/health-cases' && r.request().method() === 'POST',

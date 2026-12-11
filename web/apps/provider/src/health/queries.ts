@@ -60,6 +60,23 @@ export function useCases(status: string) {
   });
 }
 
+/**
+ * One person's open cases with this provider, one page, for a request's next step: the
+ * request carries no case reference, so this is how its page learns a case is already open.
+ * A single read; a person with more open cases than one page holds is not looked for further.
+ */
+export function useOpenCasesOfPerson(personId: string | undefined, enabled: boolean) {
+  const ops = useOps();
+  const tenantId = useTenantId();
+  return useQuery({
+    queryKey: ['provider', tenantId, 'cases', 'person', personId ?? '', 'OPEN'],
+    queryFn: () =>
+      ops.health.listCases(tenantId, { personId: personId!, status: 'OPEN', limit: 50 }),
+    enabled: enabled && Boolean(personId),
+    retry: false,
+  });
+}
+
 export function useCase(caseId: string) {
   const ops = useOps();
   const tenantId = useTenantId();

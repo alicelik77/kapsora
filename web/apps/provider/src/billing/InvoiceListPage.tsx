@@ -295,7 +295,7 @@ export function InvoiceListPage() {
             <TBody>
               {rows.map((inv) => (
                 <TR key={inv.id} data-testid="invoice-row">
-                  <TD>
+                  <TD className="whitespace-nowrap">
                     <Link
                       to="/billing/invoices/$invoiceId"
                       data-tour="invoice-open"

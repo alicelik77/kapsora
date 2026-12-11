@@ -70,7 +70,7 @@ describe('the case', () => {
     expect(screen.getByRole('heading', { name: /^Yatış/ })).toBeInTheDocument();
     expect(screen.queryByTestId('case-claims')).toBeNull();
     expect(screen.getByTestId('case-claims-card')).toHaveTextContent(
-      'Claim kayıtlarını görmek için ek yetki gerekir.',
+      'Hasar dosyaları rolünüze açık değil.',
     );
   });
 

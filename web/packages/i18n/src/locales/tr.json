@@ -18,7 +18,7 @@
     "requests": "Talepler ve Onaylar",
     "health": "Sağlık",
     "lodging": "Konaklama",
-    "claims": "Başvuru kayıtları",
+    "claims": "Hasarlar",
     "reconciliation": "İcmaller ve Mutabakat",
     "worklist": "İş Listem",
     "reports": "Raporlar",
@@ -414,7 +414,7 @@
     "intro": "Örnek belge grubu oluşturup yerel eşleştirme sonuçlarını inceleyin.",
     "detailTitle": "Örnek belge grubu",
     "syntheticNotice": "Yalnızca yerel sentetik ilke. Hedefler gerçek talepler veya mali faturalar değildir. Sonuçlar mali belgeyi doğrulamaz; ödenecek tutar, tahsis veya ödeme oluşturmaz. Sayılar doğruluk iddiası değildir.",
-    "permissionRequired": "Bu prova için güncel tenant kapsamlı sentetik yönetim, mali okuma ve mali eşleştirme izinleri gerekir.",
+    "permissionRequired": "Bu prova için güncel kurum kapsamlı sentetik yönetim, mali okuma ve mali eşleştirme izinleri gerekir.",
     "createTitle": "Örnek belge grubu oluştur",
     "provider": "Sağlayıcı",
     "chooseProvider": "Etkin sağlayıcı seçin",
@@ -489,7 +489,7 @@
       "INVALID_SOURCE_FIELDS": "Kaynak alanları geçersiz",
       "NO_EXACT_TARGET": "Tam hedef yok"
     },
-    "target": "Sentetik claim/batch hedefi",
+    "target": "Sentetik hasar/icmal hedefi",
     "entryNumber": "Kaynak {{count}}",
     "openSource": "Güncel doğrulanmamış inceleme kaydını aç",
     "next": "Sonraki sayfa"
@@ -500,11 +500,11 @@
     "reports": "Tıbbi rapor incelemesi",
     "reportsDescription": "İnceleme bekleyen tedavi raporlarını açın.",
     "medicalClaims": "Tıbbi değerlendirme",
-    "medicalClaimsDescription": "Tıbbi karar bekleyen claim kayıtlarını açın.",
+    "medicalClaimsDescription": "Tıbbi karar bekleyen hasar dosyalarını açın.",
     "financialClaims": "Mali değerlendirme",
-    "financialClaimsDescription": "Mali karar bekleyen claim kayıtlarını açın.",
-    "claimRecords": "Başvuru kayıtları",
-    "claimRecordsDescription": "Geçmiş kararlar dahil tüm claim kayıtlarını görüntüleyin.",
+    "financialClaimsDescription": "Mali karar bekleyen hasar dosyalarını açın.",
+    "claimRecords": "Hasarlar",
+    "claimRecordsDescription": "Geçmiş kararlar dahil tüm hasar dosyalarını görüntüleyin.",
     "requests": "Hizmet talepleri",
     "requestsDescription": "Hizmet taleplerini ve durumlarını görüntüleyin.",
     "personRecords": "Hak sahibinin sağlık kayıtları",
@@ -1799,7 +1799,7 @@
     "HEALTH_CASE_ENROLLMENT_MISMATCH": "Plan kaydı bu kişiye ya da programa ait değil.",
     "HEALTH_CASE_REQUEST_NOT_ELIGIBLE": "Bu talepten sağlık vakası açılamaz; vaka yalnızca sağlık alanındaki doğrudan hizmet ya da ön onay talebinden açılır.",
     "HEALTH_CASE_PROVIDER_SCOPE": "Bu sağlayıcı adına işlem yapamazsınız.",
-    "HEALTH_CASE_PROVIDER_UNKNOWN": "Seçilen kurum bu tenant'ın sağlayıcısı değil.",
+    "HEALTH_CASE_PROVIDER_UNKNOWN": "Seçilen kurum bu kurumun sağlayıcısı değil.",
     "MEDICAL_REPORT_NOT_FOUND": "Tedavi raporu bulunamadı ya da bu kurumda görünmüyor.",
     "MEDICAL_REPORT_IMMUTABLE": "Karara bağlanmış rapor değiştirilemez. Düzeltme için raporun yeni bir sürümünü oluşturun.",
     "MEDICAL_REPORT_TRANSITION_INVALID": "Rapor bu durumdayken bu işlem yapılamaz.",
@@ -1813,7 +1813,7 @@
     "STAY_EXTENSION_NOT_FOUND": "Yatış uzatma kaydı bulunamadı.",
     "INPATIENT_STAY_ALREADY_OPEN": "Bu vakada bu sağlayıcıda açık bir yatış var. Yeni yatış açmadan önce mevcut yatışı taburcu edin ya da iptal edin.",
     "STAY_EXTENSION_PENDING": "Karara bağlanmamış bir uzatma talebi var. Yeni uzatma istemeden önce bekleyen uzatmanın sonuçlanmasını bekleyin.",
-    "ADMISSION_DATE_OUT_OF_WINDOW": "Yatış tarihi izin verilen aralığın dışında. Geriye ve ileriye dönük sınırlar tenant ayarlarında belirlenir.",
+    "ADMISSION_DATE_OUT_OF_WINDOW": "Yatış tarihi izin verilen aralığın dışında. Geriye ve ileriye dönük sınırlar kurum ayarlarında belirlenir.",
     "ADMISSION_SERVICE_CONFIGURATION_INVALID": "Yatış hizmeti ayarı geçersiz. Etkin ve uygun bir hizmet seçin.",
     "INPATIENT_STAY_TRANSITION_INVALID": "Yatış bu durumdayken bu işlem yapılamaz.",
     "PROVISION_NOT_FOUND": "Provizyon bulunamadı veya bu kurumda görüntülenemiyor.",
@@ -1849,7 +1849,7 @@
     "CLAIM_APPROVAL_NOT_PERMITTED": "Bu tutarı onaylama yetkiniz yok; onay politikası bu tutar için başka bir rol istiyor.",
     "CLAIM_NOT_DECIDED": "Dosya henüz sonuçlanmadı. Fatura hazırlığı yalnızca onaylanmış ya da kısmen onaylanmış dosya için sorulur.",
     "CLAIM_PROVIDER_SCOPE": "Bu sağlayıcı adına işlem yapamazsınız.",
-    "CLAIM_PROVIDER_UNKNOWN": "Seçilen kurum bu tenant'ın sağlayıcısı değil.",
+    "CLAIM_PROVIDER_UNKNOWN": "Seçilen kurum bu kurumun sağlayıcısı değil.",
     "CLAIM_PROVIDER_PROFILE_MISSING": "Sağlayıcı profili tanımlı değil; fiyatlandırma için kurumun sağlayıcı profili oluşturulmalı.",
     "CLAIM_ENROLLMENT_MISMATCH": "Plan kaydı bu kişiye veya programa ait değil.",
     "CLAIM_SERVICE_UNKNOWN": "Hizmet tanımı katalogda bulunamadı.",
@@ -1938,7 +1938,7 @@
     "MIN_LENGTH": "En az {{min}} karakter",
     "MAX_LENGTH": "En fazla {{max}} karakter",
     "PATTERN": "İzin verilen karakterler: harf, rakam, '.', '_', '-'",
-    "IDENTIFIER_TYPE_UNKNOWN": "Bu tanımlayıcı türü tenantta tanımlı değil",
+    "IDENTIFIER_TYPE_UNKNOWN": "Bu tanımlayıcı türü kurumda tanımlı değil",
     "IDENTIFIER_SCOPE_REQUIRED": "Bu tür için sponsor seçilmelidir",
     "IDENTIFIER_DUPLICATE": "Aynı tür iki kez verilmiş",
     "SELF_RELATIONSHIP": "Kişi kendisiyle ilişkilendirilemez",
@@ -2041,9 +2041,10 @@
     "health": {
       "casesTitle": "Sağlık vakaları",
       "casesEmpty": "Bu kişinin kayıtlı sağlık vakası yok.",
-      "claimsTitle": "Sağlık claim'leri",
-      "claimsEmpty": "Bu kişi için claim yok.",
-      "intro": "Kişinin vakaları ve claim'leri: referans, tarih, tutar ve durum. Bu görünümde tanı yer almaz."
+      "claimsTitle": "Hasarlar",
+      "claimsEmpty": "Bu kişi için hasar dosyası yok.",
+      "totalInClaim": "Karara bağlandı; tutar dosyada",
+      "intro": "Kişinin vakaları ve hasar dosyaları: referans, tarih, tutar ve durum. Bu görünümde tanı yer almaz."
     },
     "accessLog": {
       "title": "Klinik veriye erişim kaydı",
@@ -2569,7 +2570,7 @@
   },
   "catalog": {
     "title": "Hizmet Kataloğu",
-    "intro": "Sistemin ortak sözlüğü: talep, fiyat, claim ve kural hep bir hizmet tanımını gösterir.",
+    "intro": "Sistemin ortak sözlüğü: talep, fiyat, hasar ve kural hep bir hizmet tanımını gösterir.",
     "categories": {
       "title": "Kategoriler",
       "new": "Yeni kategori",
@@ -2604,7 +2605,7 @@
       "requiresProvider": "Sağlayıcı gerekir",
       "active": "Aktif"
     },
-    "codeImmutableHint": "Kod oluşturulduktan sonra değiştirilemez; sözleşmeler ve claim kayıtları bu kodu gösterir. Yanlış bir kod pasife alınır ve yerine yenisi tanımlanır.",
+    "codeImmutableHint": "Kod oluşturulduktan sonra değiştirilemez; sözleşmeler ve hasar dosyaları bu kodu gösterir. Yanlış bir kod pasife alınır ve yerine yenisi tanımlanır.",
     "created": "Hizmet tanımı oluşturuldu.",
     "updated": "Hizmet tanımı güncellendi.",
     "categoryCreated": "Kategori oluşturuldu.",
@@ -2646,7 +2647,7 @@
   },
   "codeSystems": {
     "title": "Kod sistemleri",
-    "intro": "Tenantın kendi hizmetlerinin dış dünyada hangi kodla anıldığı: SUT, HUV, ICD-10 ve kurum içi sistemler.",
+    "intro": "Kurumun kendi hizmetlerinin dış dünyada hangi kodla anıldığı: SUT, HUV, ICD-10 ve kurum içi sistemler.",
     "new": "Yeni kod sistemi",
     "createTitle": "Yeni kod sistemi",
     "detailTitle": "Kod sistemi",
@@ -2661,7 +2662,7 @@
       "validFrom": "Başlangıç",
       "validTo": "Bitiş"
     },
-    "licensedHint": "Lisanslı içerik tenant dışına aktarılamaz.",
+    "licensedHint": "Lisanslı içerik kurum dışına aktarılamaz.",
     "authorities": {
       "SGK": "SGK",
       "SB": "Sağlık Bakanlığı",
@@ -2673,7 +2674,7 @@
       "title": "Kodlar",
       "search": "Kod veya açıklama ara",
       "asOf": "Şu tarihte geçerli",
-      "asOfHint": "Geçmiş bir claim, o gün geçerli olan kodlara göre çözümlenir.",
+      "asOfHint": "Geçmiş bir hasar, o gün geçerli olan kodlara göre çözümlenir.",
       "empty": "Bu tarihte geçerli kod bulunamadı.",
       "columns": {
         "code": "Kod",
@@ -3150,7 +3151,7 @@
       "DUPLICATE": "Mükerrerlik",
       "DIAGNOSIS_SERVICE": "Tanı-hizmet uyumu",
       "PRICE": "Fiyat",
-      "ADJUDICATION": "Claim değerlendirme"
+      "ADJUDICATION": "Hasar değerlendirme"
     },
     "created": "Kural seti oluşturuldu.",
     "updated": "Kural seti güncellendi.",
@@ -3398,7 +3399,7 @@
       "REIMBURSEMENT": "Geri ödeme"
     },
     "channel": {
-      "BACKOFFICE": "Back office",
+      "BACKOFFICE": "Yönetim paneli",
       "PROVIDER_PORTAL": "Sağlayıcı portalı",
       "MEMBER_PORTAL": "Üye portalı",
       "API": "API",
@@ -3416,6 +3417,7 @@
     "items": {
       "line": "Satır",
       "service": "Hizmet",
+      "serviceNameUnavailable": "Hizmet adı bu görünümde yok",
       "unit": "Birim",
       "requestedQuantity": "İstenen miktar",
       "requestedAmount": "İstenen tutar",
@@ -3672,7 +3674,7 @@
       "myRequests": "Taleplerim",
       "eligibility": "Uygunluk sorgusu",
       "cases": "Vakalar",
-      "claims": "Claim'ler",
+      "claims": "Hasarlar",
       "inventory": "Kontenjan",
       "desk": "Gelenler / Gidenler",
       "billing": "Hakediş ve fatura",
@@ -3824,6 +3826,38 @@
       }
     }
   },
+  "codes": {
+    "decisionReasons": {
+      "AUTO_APPROVED": "Otomatik onay",
+      "MEDICALLY_NECESSARY": "Tıbbi gereklilik",
+      "APPROVED_AS_REQUESTED": "İstendiği gibi onay",
+      "PARTIAL_APPROVAL": "Kısmi onay",
+      "WITHIN_AUTHORIZATION": "Provizyon kapsamında",
+      "WITHIN_TARIFF": "Tarife içinde",
+      "WITHIN_PLAN": "Plan kapsamında",
+      "LIMIT_APPLIED": "Limit uygulandı",
+      "TARIFF_EXCEEDED": "Tarife aşımı",
+      "CONTRACT_TERMS": "Sözleşme koşulu",
+      "NOT_COVERED": "Kapsam dışı",
+      "NOT_PAYABLE": "Ödenemez",
+      "DUPLICATE_SERVICE": "Mükerrer hizmet",
+      "DOCUMENT_MISSING": "Belge eksik",
+      "AMOUNT_CORRECTION": "Tutar düzeltmesi"
+    },
+    "documentTypes": {
+      "MEDICAL_REPORT": "Tedavi raporu",
+      "SIGNED_PROVISION": "İmzalı provizyon taraması",
+      "INVOICE": "Fatura",
+      "RECEIPT": "Makbuz",
+      "SUPPORTING_DOCUMENT": "Destekleyici belge",
+      "NO_SHOW_EVIDENCE": "Gelmeme kanıtı",
+      "REVIEW_DOCUMENT": "İnceleme belgesi",
+      "OTHER_DOCUMENT": "Diğer belge"
+    },
+    "reportTypes": {
+      "FIZIK_TEDAVI": "Fizik tedavi raporu"
+    }
+  },
   "units": {
     "MONEY": "tutar",
     "COUNT": "adet",
@@ -3836,7 +3870,7 @@
   "health": {
     "cases": {
       "title": "Vakalar",
-      "intro": "Sağlayıcınızın açtığı vakalar: muayeneler, tanı, rapor, yatış ve claim buradan yürür.",
+      "intro": "Sağlayıcınızın açtığı vakalar: muayeneler, tanı, rapor, yatış ve hasar buradan yürür.",
       "open": "Vaka aç",
       "empty": "Henüz vaka yok. Bir talepten ya da buradan vaka açabilirsiniz.",
       "emptyFiltered": "Bu durumda gösterilecek vaka yok.",
@@ -3902,18 +3936,18 @@
       "closed": "Vaka kapatıldı.",
       "financialNote": "Bu görünümde tanı, branş bilgisi ve klinik notlar gösterilmez.",
       "sensitiveNote": "Bu vaka hassas bir tanı kategorisi taşıyor. Klinik detayı yalnızca ek yetkisi olan hesaplar görür.",
-      "claimsRestricted": "Claim kayıtlarını görmek için ek yetki gerekir.",
+      "claimsRestricted": "Hasar dosyaları rolünüze açık değil.",
       "sections": {
         "navigation": "Vaka bölümleri",
         "encounters": "Muayeneler",
         "documents": "Belgeler",
         "reports": "Tedavi raporları",
         "stays": "Yatış",
-        "claims": "Claim'ler",
+        "claims": "Hasarlar",
         "stayOpen": "Yatışa git",
         "claimsOpen": "{{n}} açık",
         "claimsOpenLoaded": "Gösterilenlerden {{n}} açık",
-        "claimsLoaded": "Gösterilen claim: {{n}}"
+        "claimsLoaded": "Gösterilen hasar: {{n}}"
       }
     },
     "encounters": {
@@ -3990,7 +4024,8 @@
         "createdTo": "Oluşturma bitişi",
         "creator": "Oluşturan",
         "reset": "Filtreleri temizle",
-        "allCreators": "Tüm oluşturanlar"
+        "allCreators": "Tüm oluşturanlar",
+        "allStatuses": "Tüm durumlar"
       },
       "columns": {
         "reference": "Referans",
@@ -4039,7 +4074,7 @@
       },
       "services": {
         "title": "Hizmetler ve limitler",
-        "intro": "Raporun kapsadığı hizmetler; claim bu satırlara karşı kontrol edilir.",
+        "intro": "Raporun kapsadığı hizmetler; hasar bu satırlara karşı kontrol edilir.",
         "service": "Hizmet",
         "quantity": "Kapsanan miktar",
         "amount": "Kapsanan tutar",
@@ -4065,7 +4100,7 @@
       "correctionOpened": "Düzeltme sürümü açıldı.",
       "decision": {
         "title": "İnceleme sonucu",
-        "APPROVED": "Rapor onaylandı; claim'ler bu sürüme dayanabilir.",
+        "APPROVED": "Rapor onaylandı; hasarlar bu sürüme dayanabilir.",
         "REJECTED": "Rapor reddedildi.",
         "SUPERSEDED": "Bu sürümün yerini daha yeni bir onaylı sürüm aldı.",
         "reason": "Gerekçe",
@@ -4109,7 +4144,7 @@
         "estimatedDays": "Tahmini gün",
         "diagnosis": "Yatış tanısı",
         "diagnosisHint": "Vakada kayıtlı tanılardan biri.",
-        "windowHint": "Tarih, tenant'ın izin verdiği geriye/ileriye dönük aralıkta olmalı.",
+        "windowHint": "Tarih, kurumun izin verdiği geriye/ileriye dönük aralıkta olmalı.",
         "submit": "Ön onay iste",
         "created": "Yatış talebi oluşturuldu; ön onay bekliyor."
       },
@@ -4124,7 +4159,7 @@
         "released": "Serbest bırakılan",
         "over": "Onayın üstünde"
       },
-      "overNote": "Yatış onaylanan gün sayısını aştı. Claim bunu istisna olarak taşır; hiçbir gün serbest bırakılmadı.",
+      "overNote": "Yatış onaylanan gün sayısını aştı. Hasar bunu istisna olarak taşır; hiçbir gün serbest bırakılmadı.",
       "segments": {
         "title": "Segmentler",
         "intro": "Hastanın kaldığı birimler ve kalış süreleri.",
@@ -4199,15 +4234,15 @@
     "reportPicker": {
       "label": "Onaylı tedavi raporu",
       "none": "Rapor seçilmedi",
-      "empty": "Uygun onaylı rapor bulunamadı. Bu hizmet için rapor gerekiyorsa claim göndermeden önce klinik incelemeyi tamamlayın.",
+      "empty": "Uygun onaylı rapor bulunamadı. Bu hizmet için rapor gerekiyorsa hasar göndermeden önce klinik incelemeyi tamamlayın.",
       "stale": "Seçili rapor artık uygun listede değil. Güncel onaylı rapor seçin.",
       "financial": "Rapor seçimi için klinik erişim gerekir.",
-      "unresolved": "Gerekli onaylı rapor seçilmeden claim gönderilemez."
+      "unresolved": "Gerekli onaylı rapor seçilmeden hasar gönderilemez."
     },
-    "title": "Başvuru kayıtları",
-    "intro": "Bir başvurunun hizmetlerini ve inceleme sonucunu görmek için referans numarasını seçin.",
-    "new": "Yeni claim",
-    "empty": "Henüz başvuru kaydı yok.",
+    "title": "Hasarlar",
+    "intro": "Bir hasar dosyasının hizmetlerini ve inceleme sonucunu görmek için referans numarasını seçin.",
+    "new": "Yeni hasar",
+    "empty": "Henüz hasar dosyası yok.",
     "columns": {
       "reference": "Referans",
       "status": "Durum",
@@ -4240,7 +4275,7 @@
       "CLOSED_UNPAID": "Ödenmeden kapandı"
     },
     "create": {
-      "title": "Yeni claim",
+      "title": "Yeni hasar",
       "intro": "Hak sahibi, plan kaydı, hizmet tarihleri ve en az bir satır. Fiyatları sunucu koyar; burada yalnızca istediğiniz tutar yazılır.",
       "member": "Hak sahibi",
       "enrollment": "Plan kaydı",
@@ -4249,9 +4284,9 @@
       "serviceDateFrom": "Hizmet başlangıcı",
       "serviceDateTo": "Hizmet bitişi",
       "submit": "Taslağı oluştur",
-      "created": "Claim taslağı oluşturuldu.",
+      "created": "Hasar taslağı oluşturuldu.",
       "fromCase": "Vakadan açılıyor",
-      "needsCase": "Claim bir vakadan açılır.",
+      "needsCase": "Hasar bir vakadan açılır.",
       "needsCaseHint": "Vaka, kimin ve hangi plan altında olduğunu taşır; sağlayıcı bunları ayrıca listeleyemez.",
       "chooseCase": "Vakalara git"
     },
@@ -4261,9 +4296,9 @@
       "serviceDates": "Hizmet tarihi",
       "version": "Sürüm {{n}}",
       "header": {
-        "title": "Claim bilgileri",
+        "title": "Hasar bilgileri",
         "save": "Kaydet",
-        "saved": "Claim kaydedildi."
+        "saved": "Hasar dosyası kaydedildi."
       },
       "financialNote": "Bu mali görünümde hizmet açıklaması, tanı ve tıbbi gerekçeler gösterilmez.",
       "clinicalNote": "Klinik bilgileri görüntüleme işleminiz erişim kaydına işlendi."
@@ -4350,6 +4385,7 @@
     },
     "exceptions": {
       "title": "Neden inceleniyor",
+      "titleDecided": "Gönderimde sistemin değerlendirmesi",
       "intro": "Gönderimde sistemin bir kişiye bıraktığı noktalar.",
       "none": "Sistem itiraz etmedi; satırlar otomatik karara bağlandı.",
       "line": "Satır {{n}}",
@@ -4369,7 +4405,7 @@
         "SERVICE_NOT_IN_REPORT": "Hizmet raporun kapsamında değil"
       },
       "detail": {
-        "DUPLICATE_SUSPECTED": "Karşılaştırılan claim",
+        "DUPLICATE_SUSPECTED": "Karşılaştırılan hasar dosyası",
         "AUTHORIZATION_EXCEEDED": "Ön onayda kalan miktar",
         "STAY_OVER_AUTHORIZATION": "Yatış",
         "RULE_MEDICAL_REVIEW": "Kural",
@@ -4396,7 +4432,7 @@
       "splitHint": "Ödeyen + üye payı = onaylanan tutar.",
       "submit": "Kararları kaydet",
       "saved": "Satır kararları kaydedildi.",
-      "notYourStage": "Bu claim başka bir inceleme aşamasında.",
+      "notYourStage": "Bu hasar dosyası başka bir inceleme aşamasında.",
       "reasonRequired": "Her satır için bir gerekçe kodu gerekir: büyük harf, boşluksuz.",
       "figuresRequired": "Onaylanan miktar, onaylanan tutar, ödeyen ve üye payı her satırda yazılmalı.",
       "medicalIntroFinancial": "Klinik gerekçeyle satır satır karar verin. Açıklama ve tanı bu görünümde yer almıyor."
@@ -4410,17 +4446,17 @@
       "correct": "Düzelt"
     },
     "toast": {
-      "submitted": "Claim gönderildi.",
-      "approved": "Claim onaylandı.",
-      "rejected": "Claim reddedildi.",
-      "returned": "Claim iade edildi; düzeltme sürümü açıldı.",
-      "cancelled": "Claim iptal edildi."
+      "submitted": "Hasar dosyası gönderildi.",
+      "approved": "Hasar dosyası onaylandı.",
+      "rejected": "Hasar dosyası reddedildi.",
+      "returned": "Hasar dosyası iade edildi; düzeltme sürümü açıldı.",
+      "cancelled": "Hasar dosyası iptal edildi."
     },
     "reasonDialog": {
-      "approve": "Claim'i onayla",
-      "reject": "Claim'i reddet",
-      "return": "Claim'i iade et",
-      "cancel": "Claim'i iptal et",
+      "approve": "Hasarı onayla",
+      "reject": "Hasarı reddet",
+      "return": "Hasarı iade et",
+      "cancel": "Hasarı iptal et",
       "reasonCode": "Gerekçe kodu",
       "reasonText": "Gerekçe",
       "comment": "Not"
@@ -4449,7 +4485,7 @@
     "readiness": {
       "title": "Faturaya hazırlık",
       "refresh": "Hazırlığı yenile",
-      "billingHint": "Bu claim'in faturaya eklenip eklenemeyeceğini güncel hakedişten kontrol edin.",
+      "billingHint": "Bu hasarın faturaya eklenip eklenemeyeceğini güncel hakedişten kontrol edin.",
       "openBilling": "Hakediş ve faturalama",
       "ready": "Faturaya hazır.",
       "notReady": "Faturaya hazır değil.",
@@ -4495,10 +4531,10 @@
       "confirm": "Klinik detayı aç",
       "decline": "Mali görünümle devam et",
       "recorded": "Bu bakış erişim kaydına yazılır.",
-      "declinedNote": "Klinik bilgileri açmadınız. Claim görünümünde tanı, hizmet açıklaması ve klinik notlar; rapor görünümünde rapor türü, klinik özet ve dosya gösterilmez.",
+      "declinedNote": "Klinik bilgileri açmadınız. Hasar görünümünde tanı, hizmet açıklaması ve klinik notlar; rapor görünümünde rapor türü, klinik özet ve dosya gösterilmez.",
       "codes": {
         "MEDICAL_REVIEW": "Tıbbi inceleme",
-        "CLAIM_REVIEW": "Claim incelemesi",
+        "CLAIM_REVIEW": "Hasar incelemesi",
         "PRE_AUTHORIZATION": "Ön onay",
         "TREATMENT": "Tedavi",
         "MEMBER_REQUEST": "Üye talebi",
@@ -4509,8 +4545,8 @@
       "title": "Tıbbi inceleme",
       "intro": "Raporun klinik projeksiyonu ve karar.",
       "listTitle": "Tıbbi inceleme",
-      "listIntro": "Tıbbi incelemede bekleyen raporlar.",
-      "empty": "İncelenecek rapor yok.",
+      "listIntro": "Tıbbi incelemeye gönderilen raporlar, en yenisi önce. Yalnızca karar bekleyenleri görmek için Gönderildi ya da İncelemede durumunu seçin.",
+      "empty": "Bu filtrede rapor yok.",
       "summary": "Klinik özet",
       "noSummary": "Özet girilmemiş.",
       "type": "Rapor türü",
@@ -4855,7 +4891,7 @@
           "policyNoShowValue": "Üye payının %{{percent}} kadarı"
         },
         "channels": {
-          "BACKOFFICE": "Arka ofis",
+          "BACKOFFICE": "Yönetim paneli",
           "PROVIDER_PORTAL": "Sağlayıcı portalı",
           "MEMBER_PORTAL": "Üye uygulaması",
           "API": "API",
@@ -4920,7 +4956,7 @@
           "penaltyNights": "Ceza (gece)",
           "penaltyPercent": "Ceza (üye payının yüzdesi)",
           "noShowPercent": "Gelmeme (üye payının yüzdesi)",
-          "holdMinutes": "Tutma süresi (dakika, boşsa tenant varsayılanı)",
+          "holdMinutes": "Tutma süresi (dakika, boşsa kurum varsayılanı)",
           "minNights": "En az gece",
           "maxNights": "En fazla gece",
           "childFreeUnderAge": "Ücretsiz çocuk yaşı (altı)"
@@ -5026,7 +5062,7 @@
     },
     "provider": {
       "earningsTitle": "Hakediş",
-      "earningsIntro": "Dönemde karara bağlanan claim'ler ve henüz faturalanmamış tutar. Fatura bu rakama karşı doğrulanır.",
+      "earningsIntro": "Dönemde karara bağlanan hasarlar ve henüz faturalanmamış tutar. Fatura bu rakama karşı doğrulanır.",
       "from": "Başlangıç",
       "to": "Bitiş",
       "currency": "Para birimi",
@@ -5037,13 +5073,13 @@
       "approved": "Onaylanan",
       "adjustments": "Kesintiler",
       "invoiceable": "Faturalanabilir",
-      "invoiceableCount_one": "Faturalanabilir {{count}} başvuru",
-      "invoiceableCount_other": "Faturalanabilir {{count}} başvuru",
+      "invoiceableCount_one": "Faturalanabilir {{count}} hasar",
+      "invoiceableCount_other": "Faturalanabilir {{count}} hasar",
       "newInvoice": "Yeni fatura",
-      "newInvoiceForClaim": "Bu claim için fatura hazırla",
-      "sourceClaim": "Seçilen claim",
-      "selectedClaimUnavailable": "Bu claim güncel faturalanabilir listede görünmüyor. Fatura durumunu kontrol edin.",
-      "noEarnings": "Bu dönemde karara bağlanmış claim yok.",
+      "newInvoiceForClaim": "Bu hasar için fatura hazırla",
+      "sourceClaim": "Seçilen hasar",
+      "selectedClaimUnavailable": "Bu hasar güncel faturalanabilir listede görünmüyor. Fatura durumunu kontrol edin.",
+      "noEarnings": "Bu dönemde karara bağlanmış hasar yok.",
       "invoicesTitle": "Faturalar",
       "invoicesEmpty": "Henüz fatura yok.",
       "invoice": "Fatura",
@@ -5055,17 +5091,17 @@
       "payable": "Ödenecek toplam",
       "vatRate": "KDV oranı",
       "notes": "Not",
-      "allocations": "Claim dağıtımı",
+      "allocations": "Hasarlara dağıtım",
       "allocation": "Dağıtılan",
       "approvedTotal": "Onaylı toplam",
       "allocationTotal": "Dağıtım toplamı",
       "difference": "Fark",
-      "differenceHint": "Fatura toplamı ile dağıtım toplamı tenant toleransı içinde eşleşmeli.",
+      "differenceHint": "Fatura toplamı ile dağıtım toplamı kurumun toleransı içinde eşleşmeli.",
       "saveHeader": "Başlığı kaydet",
       "detailConflict": "Bu fatura siz düzenlerken değişti. En son kaydedilen sürümü yüklemek için taslağınızı silin.",
       "discardAndReload": "Taslağı sil ve yeniden yükle",
       "saveBeforeSubmit": "Bu faturayı göndermeden veya iptal etmeden önce değişiklikleri kaydedin.",
-      "validateBeforeSubmit": "Göndermeden önce seçili claim'lerin doğrulanmasını bekleyin.",
+      "validateBeforeSubmit": "Göndermeden önce seçili hasarların doğrulanmasını bekleyin.",
       "saveAllocations": "Dağıtımı kaydet",
       "submit": "Gönder",
       "submitted": "Fatura gönderildi.",
@@ -5075,29 +5111,33 @@
       "correctHint": "İade edilen fatura yeni bir faturayla düzeltilir; eskisi zincirde kalır.",
       "chain": "Sürüm zinciri",
       "image": "Fatura görseli",
-      "imageHint": "Tenant fatura görselini zorunlu tutuyorsa gönderim onu ister.",
+      "imageHint": "Kurum fatura görselini zorunlu tutuyorsa gönderim onu ister.",
       "created": "Fatura oluşturuldu.",
       "saved": "Kaydedildi.",
       "batch": "İcmal",
       "noBatch": "İcmale alınmadı",
-      "pickClaims": "Faturalanabilir claim'ler",
-      "showMoreClaims": "Diğer claim'leri göster",
+      "pickClaims": "Faturalanabilir hasarlar",
+      "showMoreClaims": "Diğer hasarları göster",
       "pickHint": "Onaylı toplamın üstünde dağıtım sunucu tarafından reddedilir.",
-      "preparationTitle": "Seçili claim'ler",
+      "allocationsReadOnlyHint": "Fatura gönderilirken her hasara dağıtılan tutar ve hasarın bugünkü onaylı toplamı. İcmal kararındaki bir kesinti hasarların onaylı toplamını düşürür; bu yüzden onaylı toplam dağıtılan tutarın altında görünebilir.",
+      "invoiceDecisionTitle": "Ödeyenin kararı",
+      "invoiceDecisionPending": "Ödeyen bu fatura için henüz karar vermedi.",
+      "invoiceCutNote": "Kesinti, bu faturanın hasarlarına dağıtımları oranında yazıldı; hasarların onaylı toplamı bu yüzden düştü.",
+      "preparationTitle": "Seçili hasarlar",
       "preparation": {
-        "empty": "Claim seçilmedi. Cari hesaba dönüp bir claim seçin.",
-        "invalid": "Seçili claim bağlantısı geçersiz. Cari hesaba dönüp claim'leri yeniden seçin.",
-        "limit": "Bu bağlantıda çok fazla claim var. Cari hesaptan daha küçük bir seçim yapın.",
-        "permission": "Bu faturayı hazırlamak için claim okuma yetkisi gerekir.",
+        "empty": "Hasar seçilmedi. Cari hesaba dönüp bir hasar seçin.",
+        "invalid": "Seçili hasar bağlantısı geçersiz. Cari hesaba dönüp hasarları yeniden seçin.",
+        "limit": "Bu bağlantıda çok fazla hasar var. Cari hesaptan daha küçük bir seçim yapın.",
+        "permission": "Bu faturayı hazırlamak için hasar okuma yetkisi gerekir.",
         "provider": "Cari hesap yanıtı bu sağlayıcıya ait değil. Yenileyin veya cari hesaba dönün.",
-        "identity": "Seçili claim bu sağlayıcıyla veya bağlantıyla eşleşmedi. Yenileyin veya cari hesaba dönün.",
-        "currency": "Seçili claim'ler beklenen para birimini paylaşmıyor. Cari hesaba dönüp yeniden seçin.",
-        "unavailable": "Seçili claim'lerden biri veya birkaçı artık faturalanabilir değil. Cari hesaba dönüp yeniden seçin.",
-        "readiness": "Seçili claim faturaya hazır değil. Yenileyin veya cari hesaba dönün.",
+        "identity": "Seçili hasar bu sağlayıcıyla veya bağlantıyla eşleşmedi. Yenileyin veya cari hesaba dönün.",
+        "currency": "Seçili hasarlar beklenen para birimini paylaşmıyor. Cari hesaba dönüp yeniden seçin.",
+        "unavailable": "Seçili hasarlardan biri veya birkaçı artık faturalanabilir değil. Cari hesaba dönüp yeniden seçin.",
+        "readiness": "Seçili hasar faturaya hazır değil. Yenileyin veya cari hesaba dönün.",
         "returnToEarnings": "Cari hesaba dön",
-        "allocationHint": "Bunlar her claim'in ayrı onaylı tutarıdır. Fatura başlığını kaydedin; sonraki sayfada claim dağıtımlarını girin."
+        "allocationHint": "Bunlar her hasarın ayrı onaylı tutarıdır. Fatura başlığını kaydedin; sonraki sayfada hasarlara dağıtımı girin."
       },
-      "noInvoiceable": "Bu para biriminde faturalanabilir claim yok.",
+      "noInvoiceable": "Bu para biriminde faturalanabilir hasar yok.",
       "batchesTitle": "İcmaller",
       "batchesEmpty": "Henüz icmal yok.",
       "newBatch": "Yeni icmal",
@@ -5110,17 +5150,17 @@
       "membershipHint": "Yalnızca gönderilmiş faturalar; tek ödeyen, tek alan, tek para birimi.",
       "saveMembership": "Faturaları kaydet",
       "batchSaveBeforeSubmit": "İcmali göndermeden önce fatura seçimlerinizi kaydedin.",
-      "batchPayerScopeHint": "Eklemek istediğiniz faturalara atanmış ödeyeni seçin. Bilinen seçenekler bu sağlayıcının faturalama bağlamından gelir; tenant içindeki tüm kurumları kapsamayabilir.",
+      "batchPayerScopeHint": "Eklemek istediğiniz faturalara atanmış ödeyeni seçin. Bilinen seçenekler bu sağlayıcının faturalama bağlamından gelir; kurumdaki tüm ödeyenleri kapsamayabilir.",
       "batchPayerLabel": "Ödeyen",
       "batchPayerChoose": "Ödeyen seçin",
-      "batchPayerUnnamed": "Tenant / adı belirtilmemiş ödeyen",
+      "batchPayerUnnamed": "Kurumun kendisi / adı belirtilmemiş ödeyen",
       "batchPayerUnknown": "Ödeyen adı kullanılamıyor",
-      "batchPayerNoKnown": "Bu sağlayıcı için bilinen ödeyen seçeneği bulunamadı. Tenant / adı belirtilmemiş seçenek kullanılabilir.",
+      "batchPayerNoKnown": "Bu sağlayıcı için bilinen ödeyen seçeneği bulunamadı. Kurumun kendisi / adı belirtilmemiş seçeneği kullanılabilir.",
       "batchPayerLoading": "Bilinen ödeyenler yükleniyor…",
       "batchPayerLoadFailed": "Bilinen ödeyenler yüklenemedi.",
       "batchPayerRetry": "Ödeyen aramasını yeniden dene",
-      "batchPayerRequired": "Adı belirtilmiş bir ödeyen veya tenant / adı belirtilmemiş ödeyen seçin.",
-      "invoicePayerScopeHint": "Bu faturaya atanacak ödeyeni seçin. Bilinen seçenekler sağlayıcının faturalama bağlamından gelir; tenant içindeki tüm kurumları kapsamayabilir.",
+      "batchPayerRequired": "Adı belirtilmiş bir ödeyen veya kurumun kendisi / adı belirtilmemiş ödeyen seçin.",
+      "invoicePayerScopeHint": "Bu faturaya atanacak ödeyeni seçin. Bilinen seçenekler sağlayıcının faturalama bağlamından gelir; kurumdaki tüm ödeyenleri kapsamayabilir.",
       "batchPayerStale": "Seçilen ödeyen, bu sağlayıcının güncel bilinen seçeneklerinde artık yok. Yeniden seçin.",
       "invalidBatchPeriod": "Geçerli tarihler girin; bitiş başlangıçtan önce olamaz.",
       "currencyCodeHint": "Üç harfli para birimi kodu girin (ör. EUR).",
@@ -5157,7 +5197,7 @@
       "allStatuses": "Tüm durumlar",
       "invoices": "Faturalar",
       "invoice": "Fatura",
-      "claims": "Claim'ler",
+      "claims": "Hasarlar",
       "decide": "Fatura kararı",
       "decideHint": "Bir fatura için tek karar; sonuncusu geçerlidir. Kesinti ve iade gerekçe ister.",
       "approve": "Onayla",
@@ -5175,11 +5215,13 @@
       "pending_one": "{{count}} fatura karar bekliyor",
       "pending_other": "{{count}} fatura karar bekliyor",
       "totalsLine": "Toplamlar",
+      "totalsUndecided": "Onaylanan, kesinti, iade ve red toplamları icmal karara bağlandığında yazılır. O zamana kadar verilen fatura kararları karar dağılımında görünür.",
       "decidedBy": "Karar veren",
       "settlementsTitle": "Ödeme mutabakatları",
       "settlementsIntro": "Karara bağlanan icmalden açılan ödeme tutarı; onaylı toplamı hiçbir zaman aşmaz.",
       "settlementsEmpty": "Ödeme mutabakatı yok.",
       "due": "Vade",
+      "overdue": "Vadesi geçti",
       "batch": "İcmal",
       "recoveries": "Mahsup edilen tahsilatlar",
       "noRecoveries": "Mahsup edilen tahsilat yok.",
@@ -5313,7 +5355,8 @@
         "invoiceCount_one": "{{count}} fatura",
         "invoiceCount_other": "{{count}} fatura",
         "settlementCount_one": "{{count}} mutabakat",
-        "settlementCount_other": "{{count}} mutabakat"
+        "settlementCount_other": "{{count}} mutabakat",
+        "decidedOnly": "Onaylanan, kesinti, iade ve red, dönemde karara bağlanan icmallerin toplamıdır. İncelemedeki bir icmalde verilen fatura kararları aşağıdaki tabloda görünür ve icmal karara bağlanınca bu toplamlara girer."
       },
       "invoice": "Fatura",
       "batch": "İcmal",
@@ -5364,8 +5407,8 @@
       "erpPending": "Muhasebe sistemiyle karşılaştırma henüz yapılmadı.",
       "dashboardTitle": "Operasyon panosu",
       "asOf": "Son güncelleme",
-      "claimsByStatus": "Başvuruların durumu",
-      "claimAging": "Başvuruların bekleme süresi",
+      "claimsByStatus": "Hasarların durumu",
+      "claimAging": "Hasarların bekleme süresi",
       "aging": {
         "D0_1": "0–1 gün",
         "D2_7": "2–7 gün",
@@ -5390,7 +5433,7 @@
         "PROVIDER_STATEMENT": "Sağlayıcı ekstresi",
         "BATCH": "İcmal",
         "SETTLEMENTS": "Ödeme mutabakatları",
-        "CLAIMS": "Claim'ler (hassas)",
+        "CLAIMS": "Hasarlar (hassas)",
         "RECONCILIATION": "Mutabakat"
       },
       "exportStatus": {
@@ -5419,7 +5462,7 @@
       "rows_one": "{{count}} satır",
       "rows_other": "{{count}} satır",
       "requestedAt": "İstendi",
-      "sensitiveHint": "Claim dosyası satır açıklamalarını taşır; ayrı bir yetki ister.",
+      "sensitiveHint": "Hasar dosyası satır açıklamalarını taşır; ayrı bir yetki ister.",
       "rowsLabel": "Satır",
       "downloadsLabel": "İndirme",
       "dashboardLoading": "Pano yükleniyor…",
@@ -5434,8 +5477,8 @@
       "scopeLabel": "Kapsam",
       "purposeTitle": "İndirme amacı",
       "purposeIntro": "Dosya filigranlıdır; bu indirme amacıyla birlikte denetim kaydına yazılır.",
-      "claimsOnInvoice": "Faturadaki başvurular",
-      "claimsLoading": "Başvurular yükleniyor…",
+      "claimsOnInvoice": "Faturadaki hasarlar",
+      "claimsLoading": "Hasarlar yükleniyor…",
       "allocated": "Dağıtılan",
       "purposes": {
         "RECONCILIATION": "Mutabakat",

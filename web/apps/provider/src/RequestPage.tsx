@@ -14,6 +14,7 @@ import { problemOf } from './problems';
 import { canOpen } from './access';
 import { requestDetailCopy } from './requestDetailCopy';
 import { qty } from './health/words';
+import { useOpenCasesOfPerson } from './health/queries';
 
 function RequestedServiceLine({ item }: { item: ServiceRequest['items'][number] }) {
   const { t, i18n } = useTranslation();
@@ -46,6 +47,11 @@ export function RequestPage() {
   // The name is on the row (WP-I5-05 section 2.6); the request is read once either way.
   const personName = query.data?.data.personDisplayName;
   const serviceName = useServiceName(query.data?.data.items[0]?.serviceDefinitionId);
+  const loaded = query.data?.data;
+  const isApproved = loaded?.status === 'APPROVED' || loaded?.status === 'PARTIALLY_APPROVED';
+  // The request carries no case reference: an approved request asks once which cases of
+  // its person are open here, so its next step never offers a case that already exists.
+  const openCases = useOpenCasesOfPerson(loaded?.personId, isApproved && canOpenCase);
 
   if (query.isPending) {
     return (
@@ -74,7 +80,13 @@ export function RequestPage() {
     request.status === 'CANCELLED' ||
     request.status === 'EXPIRED' ||
     request.status === 'CLOSED';
-  const approved = request.status === 'APPROVED' || request.status === 'PARTIALLY_APPROVED';
+  const approved = isApproved;
+  const cases = openCases.data?.items ?? [];
+  const linkedCase = cases.find((c) => c.serviceRequestId === request.id);
+  const existingCase = linkedCase ?? cases.find((c) => c.enrollmentId === request.enrollmentId);
+  // While the lookup is out the action waits rather than changing under the cursor; a failed
+  // lookup falls back to opening a case, which the server still checks.
+  const caseLookupPending = approved && canOpenCase && openCases.isPending;
   const draftDescription =
     canEdit && canSubmit
       ? request.returnReasonCode
@@ -100,7 +112,11 @@ export function RequestPage() {
             ? copy.submitted
             : approved
               ? canOpenCase
-                ? copy.approvedCase
+                ? linkedCase
+                  ? copy.approvedLinkedCase
+                  : existingCase
+                    ? copy.approvedOpenCase
+                    : copy.approvedCase
                 : copy.approved
               : request.status === 'ELIGIBILITY_FAILED'
                 ? copy.failed
@@ -151,6 +167,14 @@ export function RequestPage() {
             <a href="#request-documents" className={`${actionClass} mt-4`}>
               {copy.documentAction}
             </a>
+          ) : caseLookupPending ? null : approved && canOpenCase && existingCase ? (
+            <Link
+              to="/cases/$caseId"
+              params={{ caseId: existingCase.id }}
+              className={`${actionClass} mt-4`}
+            >
+              {copy.viewCaseAction}
+            </Link>
           ) : approved && canOpenCase ? (
             <Link
               to="/cases/new"
@@ -174,12 +198,23 @@ export function RequestPage() {
                   {copy.documentAction}
                 </a>
               ) : (
-                <a
-                  className="text-primary underline-offset-2 hover:underline"
-                  href="#request-authorization"
-                >
-                  {copy.authorizationAction}
-                </a>
+                <>
+                  <a
+                    className="text-primary underline-offset-2 hover:underline"
+                    href="#request-authorization"
+                  >
+                    {copy.authorizationAction}
+                  </a>
+                  {existingCase && !linkedCase ? (
+                    <Link
+                      to="/cases/new"
+                      search={{ requestId: request.id }}
+                      className="text-primary underline-offset-2 hover:underline"
+                    >
+                      {copy.separateCaseAction}
+                    </Link>
+                  ) : null}
+                </>
               )}
             </div>
           ) : null}

@@ -1070,7 +1070,7 @@ function DecisionsCard({ record }: { record: Batch }) {
           <TBody>
             {record.invoices.map((inv) => (
               <TR key={inv.id} data-testid="decision-row">
-                <TD>
+                <TD className="whitespace-nowrap">
                   <Link
                     to="/billing/invoices/$invoiceId"
                     params={{ invoiceId: inv.invoiceId }}

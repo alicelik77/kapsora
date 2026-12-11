@@ -48,7 +48,7 @@ describe('backoffice task guidance', () => {
     initI18n('tr');
     const list = backofficeHelpTasks(['claim.read'], false, '/claims');
     expect(list.map(({ id }) => id)).toEqual(['claim-inspect']);
-    expect(list[0]?.title).toBe('Bir başvuruyu incele');
+    expect(list[0]?.title).toBe('Bir hasar dosyasını incele');
     expect(list[0]?.steps.map(({ advance }) => advance.kind)).toEqual([
       'observe',
       'navigate',

@@ -151,6 +151,29 @@ export function formatMoney(
   return `${number} ${code}`;
 }
 
+/**
+ * A quantity as the server sent it — a decimal string or a whole number — grouped for
+ * reading ("38.800", "2,5"). The digits are never parsed into a float or rounded; trailing
+ * fraction zeros are dropped and `minimumFractionDigits` pads them back where a unit wants it.
+ */
+export function formatQuantity(
+  value: number | string | null | undefined,
+  ctx: FormatContext = {},
+  minimumFractionDigits = 0,
+): string {
+  if (value === null || value === undefined || value === '') return '';
+  if (typeof value === 'number' && !Number.isFinite(value)) return '';
+  const text = String(value);
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(text);
+  if (!match) return text;
+  const parts = new Intl.NumberFormat(ctx.locale ?? DEFAULT_LOCALE).formatToParts(1000.1);
+  const group = parts.find((part) => part.type === 'group')?.value ?? '.';
+  const decimal = parts.find((part) => part.type === 'decimal')?.value ?? ',';
+  const integer = match[2]!.replace(/\B(?=(\d{3})+(?!\d))/g, group);
+  const fraction = (match[3] ?? '').replace(/0+$/, '').padEnd(minimumFractionDigits, '0');
+  return `${match[1]}${integer}${fraction ? decimal + fraction : ''}`;
+}
+
 /** Plain number with locale separators. */
 export function formatNumber(
   value: number | null | undefined,

@@ -12,6 +12,7 @@ import {
   Breadcrumb,
   Button,
   Card,
+  CodeLabel,
   Dialog,
   FormField,
   HelpHint,
@@ -61,14 +62,20 @@ function money(amount: string | null | undefined, currency: string | null | unde
   return formatMoney(amount, currency ?? 'TRY');
 }
 
+/**
+ * The service by its catalogue name. A request line carries only the definition's id, and
+ * the name is read from the catalogue under `catalog.read`; a role without it is told the
+ * name is not on this view rather than shown an id it cannot use.
+ */
 function ServiceCell({ definitionId }: { definitionId: string }) {
+  const { t } = useTranslation();
   const name = useServiceName(definitionId);
+  if (name === undefined) return <>…</>;
+  if (name) return <>{name}</>;
   return (
-    <>
-      {name === undefined
-        ? '…'
-        : (name ?? <code className="font-mono text-xs">{definitionId}</code>)}
-    </>
+    <span className="text-fg-muted" data-testid="service-name-unavailable">
+      {t('requests.items.serviceNameUnavailable')}
+    </span>
   );
 }
 
@@ -129,7 +136,9 @@ function ItemsTable({ items }: { items: ServiceRequestItem[] }) {
                     {t(`requests.itemStatus.${item.status}`)}
                   </Badge>
                   {item.decisionReasonCode ? (
-                    <p className="mt-1 font-mono text-xs">{item.decisionReasonCode}</p>
+                    <p className="text-fg-muted mt-1 text-xs">
+                      <CodeLabel vocabulary="decisionReasons" code={item.decisionReasonCode} />
+                    </p>
                   ) : null}
                 </TD>
               </>
@@ -523,81 +532,99 @@ function PartialApprovalDialog({
 }
 
 /** What the system said: the evaluation the submit was decided against, in its own words. */
-function SystemSaid({ request }: { request: ServiceRequest }) {
+function SystemSaid({
+  request,
+  canReadEligibility,
+  canReadRules,
+}: {
+  request: ServiceRequest;
+  canReadEligibility: boolean;
+  canReadRules: boolean;
+}) {
   const { t } = useTranslation();
-  const eligibility = useRequestEligibility(request.eligibilityEvaluationId);
-  const rules = useRequestRules(request.ruleEvaluationId);
+  // A half the role cannot read is absent, not "unreachable": the evaluation is read under
+  // eligibility.check and the rule trace under rule.read, and neither is asked for without it.
+  const eligibility = useRequestEligibility(
+    canReadEligibility ? request.eligibilityEvaluationId : null,
+  );
+  const rules = useRequestRules(canReadRules ? request.ruleEvaluationId : null);
   const fired = (rules.data?.results ?? []).filter((r) => r.matched);
 
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      <div>
-        {/* The mark sits beside the heading, not inside it: it is not part of the name. */}
-        <div className="flex items-baseline gap-1.5">
-          <h3 className="text-sm font-medium">{t('requests.eligibility.title')}</h3>
-          <HelpHint term="uygunluk" />
+    <div
+      className={canReadEligibility && canReadRules ? 'grid gap-4 md:grid-cols-2' : 'grid gap-4'}
+    >
+      {canReadEligibility ? (
+        <div>
+          {/* The mark sits beside the heading, not inside it: it is not part of the name. */}
+          <div className="flex items-baseline gap-1.5">
+            <h3 className="text-sm font-medium">{t('requests.eligibility.title')}</h3>
+            <HelpHint term="uygunluk" />
+          </div>
+          {!request.eligibilityEvaluationId ? (
+            <p className="text-fg-muted mt-1 text-sm">{t('requests.eligibility.none')}</p>
+          ) : eligibility.isPending ? (
+            <Spinner />
+          ) : eligibility.error || !eligibility.data ? (
+            <p className="text-fg-muted mt-1 text-sm">{t('requests.eligibility.unavailable')}</p>
+          ) : (
+            <div className="mt-1 grid gap-2 text-sm">
+              <Badge tone={eligibility.data.result.eligible ? 'success' : 'danger'}>
+                {t(
+                  `eligibility.outcomes.${eligibility.data.result.eligible ? 'ELIGIBLE' : 'INELIGIBLE'}`,
+                )}
+              </Badge>
+              <ul className="grid gap-1">
+                {eligibility.data.result.explanations.map((e, i) => (
+                  <li
+                    key={i}
+                    className={
+                      e.severity === 'ERROR'
+                        ? 'text-danger'
+                        : e.severity === 'WARNING'
+                          ? 'text-warning'
+                          : undefined
+                    }
+                  >
+                    <code className="mr-2 font-mono text-xs">{e.code}</code>
+                    {e.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
-        {!request.eligibilityEvaluationId ? (
-          <p className="text-fg-muted mt-1 text-sm">{t('requests.eligibility.none')}</p>
-        ) : eligibility.isPending ? (
-          <Spinner />
-        ) : eligibility.error || !eligibility.data ? (
-          <p className="text-fg-muted mt-1 text-sm">{t('requests.eligibility.unavailable')}</p>
-        ) : (
-          <div className="mt-1 grid gap-2 text-sm">
-            <Badge tone={eligibility.data.result.eligible ? 'success' : 'danger'}>
-              {t(
-                `eligibility.outcomes.${eligibility.data.result.eligible ? 'ELIGIBLE' : 'INELIGIBLE'}`,
-              )}
-            </Badge>
-            <ul className="grid gap-1">
-              {eligibility.data.result.explanations.map((e, i) => (
-                <li
-                  key={i}
-                  className={
-                    e.severity === 'ERROR'
-                      ? 'text-danger'
-                      : e.severity === 'WARNING'
-                        ? 'text-warning'
-                        : undefined
-                  }
-                >
-                  <code className="mr-2 font-mono text-xs">{e.code}</code>
-                  {e.message}
+      ) : null}
+      {canReadRules ? (
+        <div>
+          {/* The mark sits beside the heading, not inside it: it is not part of the name. */}
+          <div className="flex items-baseline gap-1.5">
+            <h3 className="text-sm font-medium">{t('requests.rules.title')}</h3>
+            <HelpHint term="kural" />
+          </div>
+          {!request.ruleEvaluationId ? (
+            <p className="text-fg-muted mt-1 text-sm">{t('requests.rules.none')}</p>
+          ) : rules.isPending ? (
+            <Spinner />
+          ) : rules.error || !rules.data ? (
+            <p className="text-fg-muted mt-1 text-sm">{t('requests.rules.unavailable')}</p>
+          ) : fired.length === 0 ? (
+            <p className="text-fg-muted mt-1 text-sm">{t('requests.rules.none')}</p>
+          ) : (
+            <ul className="mt-1 grid gap-1 text-sm">
+              {fired.map((r) => (
+                <li key={r.sequence}>
+                  <code className="mr-2 font-mono text-xs">{r.ruleCode}</code>
+                  <span className="text-fg-muted">{r.explanationCode}</span>
+                  {r.actionType ? (
+                    <span className="ml-2 font-mono text-xs">{r.actionType}</span>
+                  ) : null}
                 </li>
               ))}
             </ul>
-          </div>
-        )}
-      </div>
-      <div>
-        {/* The mark sits beside the heading, not inside it: it is not part of the name. */}
-        <div className="flex items-baseline gap-1.5">
-          <h3 className="text-sm font-medium">{t('requests.rules.title')}</h3>
-          <HelpHint term="kural" />
+          )}
         </div>
-        {!request.ruleEvaluationId ? (
-          <p className="text-fg-muted mt-1 text-sm">{t('requests.rules.none')}</p>
-        ) : rules.isPending ? (
-          <Spinner />
-        ) : rules.error || !rules.data ? (
-          <p className="text-fg-muted mt-1 text-sm">{t('requests.rules.unavailable')}</p>
-        ) : fired.length === 0 ? (
-          <p className="text-fg-muted mt-1 text-sm">{t('requests.rules.none')}</p>
-        ) : (
-          <ul className="mt-1 grid gap-1 text-sm">
-            {fired.map((r) => (
-              <li key={r.sequence}>
-                <code className="mr-2 font-mono text-xs">{r.ruleCode}</code>
-                <span className="text-fg-muted">{r.explanationCode}</span>
-                {r.actionType ? (
-                  <span className="ml-2 font-mono text-xs">{r.actionType}</span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      ) : null}
     </div>
   );
 }
@@ -655,6 +682,10 @@ export function RequestDetailPage() {
   const canSubmit = usePermission('service_request.submit');
   const canReview = usePermission('service_request.review');
   const canCancel = usePermission('service_request.cancel');
+  const canReadEligibility = usePermission('eligibility.check');
+  const canReadRules = usePermission('rule.read');
+  // What the system said is read under its own grants; with neither, the section is absent.
+  const showSystemSaid = canReadEligibility || canReadRules;
   const self = useSelfPersonId();
   const [dialog, setDialog] = useState<Command | null>(null);
 
@@ -852,7 +883,7 @@ export function RequestDetailPage() {
               <a className="text-primary font-medium hover:underline" href="#request-items-section">
                 {copy.items}
               </a>
-              {request.status === 'PENDING_REVIEW' ? (
+              {request.status === 'PENDING_REVIEW' && showSystemSaid ? (
                 <a
                   className="text-primary font-medium hover:underline"
                   href="#request-system-section"
@@ -926,16 +957,22 @@ export function RequestDetailPage() {
           </Card>
         </section>
 
-        <section
-          id="request-system-section"
-          data-testid="request-system-section"
-          className="min-w-0 scroll-mt-24"
-        >
-          <Card>
-            <h2 className="mb-3 text-base font-semibold">{t('requests.sections.said')}</h2>
-            <SystemSaid request={request} />
-          </Card>
-        </section>
+        {showSystemSaid ? (
+          <section
+            id="request-system-section"
+            data-testid="request-system-section"
+            className="min-w-0 scroll-mt-24"
+          >
+            <Card>
+              <h2 className="mb-3 text-base font-semibold">{t('requests.sections.said')}</h2>
+              <SystemSaid
+                request={request}
+                canReadEligibility={canReadEligibility}
+                canReadRules={canReadRules}
+              />
+            </Card>
+          </section>
+        ) : null}
 
         <section
           id="request-documents-section"

@@ -39,10 +39,13 @@ function ProviderCell({ organizationId }: { organizationId: string | null | unde
   return <>{name === undefined ? '…' : (name ?? '—')}</>;
 }
 
-/** The reports waiting on a medical reviewer, newest submission first. */
+/**
+ * The reports sent to medical review, newest first. It opens on every status, so a report
+ * the reviewer just decided is still found here; the status filter narrows it to the queue.
+ */
 export function ReportReviewListPage() {
   const { t } = useTranslation();
-  const [status, setStatus] = useState<MedicalReportStatus>('SUBMITTED');
+  const [status, setStatus] = useState<MedicalReportStatus | ''>('');
   const [createdFrom, setCreatedFrom] = useState('');
   const [createdTo, setCreatedTo] = useState('');
   const [creatorId, setCreatorId] = useState('');
@@ -54,7 +57,7 @@ export function ReportReviewListPage() {
   });
   const canReadOrganizations = usePermission('organization.read');
   const query = useReports({
-    status,
+    ...(status ? { status } : {}),
     limit: 50,
     ...(createdFrom ? { createdFrom } : {}),
     ...(createdTo ? { createdTo } : {}),
@@ -72,7 +75,8 @@ export function ReportReviewListPage() {
           <Select
             name="status"
             value={status}
-            onChange={(e) => setStatus(e.target.value as MedicalReportStatus)}
+            onChange={(e) => setStatus(e.target.value as MedicalReportStatus | '')}
+            placeholder={t('health.reports.search.allStatuses')}
             options={STATUSES.map((s) => ({ value: s, label: t(`health.reports.status.${s}`) }))}
           />
         </label>
@@ -104,7 +108,7 @@ export function ReportReviewListPage() {
         <Button
           variant="secondary"
           onClick={() => {
-            setStatus('SUBMITTED');
+            setStatus('');
             setCreatedFrom('');
             setCreatedTo('');
             setCreatorId('');

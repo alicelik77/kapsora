@@ -88,7 +88,7 @@ describe('earnings', () => {
       target: { value: '2100-12-31' },
     });
     expect(
-      await screen.findByRole('button', { name: 'Bu claim için fatura hazırla' }),
+      await screen.findByRole('button', { name: 'Bu hasar için fatura hazırla' }),
     ).toBeInTheDocument();
     await act(async () => history.push(`/billing?claimId=${nextClaimId}`));
     await waitFor(() =>
@@ -98,7 +98,7 @@ describe('earnings', () => {
         ),
       ).toBeInTheDocument(),
     );
-    await user.click(await screen.findByRole('button', { name: 'Bu claim için fatura hazırla' }));
+    await user.click(await screen.findByRole('button', { name: 'Bu hasar için fatura hazırla' }));
     expect(await screen.findByTestId('invoice-header')).toBeInTheDocument();
     expect(history.location.search).toContain(`claims=${nextClaimId}`);
     expect(history.location.search).not.toContain(claimId!);
@@ -132,7 +132,7 @@ describe('earnings', () => {
 
     await act(async () => history.push(`/billing?claimId=${claimId}`));
     expect(
-      await screen.findByRole('button', { name: 'Bu claim için fatura hazırla' }),
+      await screen.findByRole('button', { name: 'Bu hasar için fatura hazırla' }),
     ).toBeInTheDocument();
     await act(async () => history.push(`/claims/${claimId}`));
     const reread = vi
@@ -156,7 +156,7 @@ describe('earnings', () => {
       ),
     );
     expect(await screen.findByTestId('selected-claim-unavailable')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Bu claim için fatura hazırla' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Bu hasar için fatura hazırla' })).toBeNull();
   });
 
   it('does not offer selected invoice preparation without invoice.read', async () => {
@@ -184,7 +184,7 @@ describe('earnings', () => {
         ])?.status,
       ).toBe('success'),
     );
-    expect(screen.queryByRole('button', { name: 'Bu claim için fatura hazırla' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Bu hasar için fatura hazırla' })).toBeNull();
   });
 });
 
@@ -365,6 +365,34 @@ describe('the invoice', () => {
     expect(screen.getByTestId('invoice-correct')).toBeInTheDocument();
     const chain = await screen.findByTestId('invoice-chain');
     expect(within(chain).getAllByRole('listitem').length).toBeGreaterThan(1);
+  });
+
+  it('tells the story of a cut invoice: sent, approved, the cut and its reason, no empty card', async () => {
+    const member = api.world.batchInvoices.find((row) => row.decision === 'CUT')!;
+    const invoice = api.world.invoices.find((row) => row.id === member.invoiceId)!;
+    mount(`/billing/invoices/${invoice.id}`);
+    await login();
+    const card = await screen.findByTestId('invoice-decision');
+    expect(within(card).getByTestId('invoice-decision-submitted')).toHaveTextContent(
+      formatMoney(member.submittedAmount, invoice.currencyCode),
+    );
+    expect(within(card).getByTestId('invoice-decision-approved')).toHaveTextContent(
+      formatMoney(member.approvedAmount!, invoice.currencyCode),
+    );
+    expect(within(card).getByTestId('invoice-decision-badge')).toHaveTextContent('Kesinti');
+    expect(within(card).getByTestId('invoice-decision-reason')).toHaveTextContent('Tarife aşımı');
+    expect(within(card).getByTestId('invoice-decision-cut')).toHaveTextContent(
+      'hasarların onaylı toplamı bu yüzden düştü',
+    );
+    // A read-only allocation explains the approved total instead of the entry rule.
+    expect(
+      screen.getByText(/İcmal kararındaki bir kesinti hasarların onaylı toplamını düşürür/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('Onaylı toplamın üstünde dağıtım sunucu tarafından reddedilir.'),
+    ).toBeNull();
+    // Nothing to submit, correct or cancel: no empty command card at the foot.
+    expect(screen.queryByTestId('invoice-actions')).toBeNull();
   });
 
   it.each(['REJECTED', 'SUBMITTED'] as const)(
@@ -605,6 +633,18 @@ describe('cari ekstre', () => {
       'statement-invoice',
     );
     expect(rows.length).toBe(statement.invoices.length);
+    expect(screen.getByTestId('statement-decided-only')).toHaveTextContent(
+      'dönemde karara bağlanan icmallerin toplamıdır',
+    );
+    // A decision is the provider's to read from the moment it is taken; no decision is a dash.
+    statement.invoices.forEach((inv, i) => {
+      const approved = within(rows[i]!).getByTestId('statement-approved');
+      if (inv.batchDecision) {
+        expect(approved).toHaveTextContent(formatMoney(inv.approvedAmount, inv.currencyCode));
+      } else {
+        expect(approved.textContent).toBe('—');
+      }
+    });
   });
 });
 

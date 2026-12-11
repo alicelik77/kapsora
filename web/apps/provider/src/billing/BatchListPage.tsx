@@ -138,7 +138,7 @@ export function BatchListPage() {
             <TBody>
               {rows.map((b) => (
                 <TR key={b.id} data-testid="batch-row">
-                  <TD>
+                  <TD className="whitespace-nowrap">
                     <Link
                       to="/billing/batches/$batchId"
                       params={{ batchId: b.id }}

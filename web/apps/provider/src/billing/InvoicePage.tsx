@@ -50,6 +50,7 @@ import { useTenantId } from '@kapsora/auth';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { sessionFingerprint, useOps, useServices } from '../services';
 import { ElectronicNumberPanel } from './ElectronicNumberPanel';
+import { InvoiceDecisionCard } from './InvoiceDecision';
 
 interface HeaderForm {
   payerChoice: string;
@@ -747,6 +748,13 @@ function InvoiceDetailDraft({
   if (invoice.isError) return <ProblemAlert problem={problemOf(invoice.error)} />;
   if (!record) return null;
   const isDraft = record.status === 'DRAFT';
+  // The command card holds submit, correct and cancel and their notes; on a submitted or
+  // decided invoice none of them applies, and an empty card is not left at the foot.
+  const hasActions =
+    (canManage && (isDraft || record.status === 'RETURNED')) ||
+    record.status === 'RETURNED' ||
+    (dirty && !conflict) ||
+    pendingCandidates;
   const cleanImage = (documents.data?.items ?? []).find((d) => d.scanStatus === 'CLEAN');
   const blocked = busy || conflict || Boolean(sourceError);
 
@@ -945,6 +953,8 @@ function InvoiceDetailDraft({
           : t('billing.provider.batchPayerUnnamed')}
       </p>
 
+      <InvoiceDecisionCard record={record} />
+
       {!sourceError ? (
         <ElectronicNumberPanel
           invoiceId={invoiceId}
@@ -1042,53 +1052,55 @@ function InvoiceDetailDraft({
         onValidationStateChange={setCandidatesReady}
       />
 
-      <Card>
-        <div className="flex flex-wrap gap-2">
-          {isDraft && canManage ? (
-            <Button
-              onClick={() => void submitOrCancel('submit')}
-              loading={busy}
-              disabled={blocked || dirty || pendingCandidates}
-              data-testid="invoice-submit"
-            >
-              {t('billing.provider.submit')}
-            </Button>
+      {hasActions ? (
+        <Card data-testid="invoice-actions">
+          <div className="flex flex-wrap gap-2">
+            {isDraft && canManage ? (
+              <Button
+                onClick={() => void submitOrCancel('submit')}
+                loading={busy}
+                disabled={blocked || dirty || pendingCandidates}
+                data-testid="invoice-submit"
+              >
+                {t('billing.provider.submit')}
+              </Button>
+            ) : null}
+            {record.status === 'RETURNED' && canManage ? (
+              <Button
+                onClick={correct}
+                loading={busy}
+                disabled={blocked || dirty}
+                data-testid="invoice-correct"
+              >
+                {t('billing.provider.correct')}
+              </Button>
+            ) : null}
+            {canManage && (isDraft || record.status === 'RETURNED') ? (
+              <Button
+                variant="secondary"
+                onClick={() => void submitOrCancel('cancel')}
+                loading={busy}
+                disabled={blocked || dirty}
+              >
+                {t('billing.provider.cancel')}
+              </Button>
+            ) : null}
+          </div>
+          {dirty && !conflict ? (
+            <p role="status" className="text-fg-muted mt-2 text-sm">
+              {t('billing.provider.saveBeforeSubmit')}
+            </p>
           ) : null}
-          {record.status === 'RETURNED' && canManage ? (
-            <Button
-              onClick={correct}
-              loading={busy}
-              disabled={blocked || dirty}
-              data-testid="invoice-correct"
-            >
-              {t('billing.provider.correct')}
-            </Button>
+          {pendingCandidates ? (
+            <p role="status" className="text-fg-muted mt-2 text-sm">
+              {t('billing.provider.validateBeforeSubmit')}
+            </p>
           ) : null}
-          {canManage && (isDraft || record.status === 'RETURNED') ? (
-            <Button
-              variant="secondary"
-              onClick={() => void submitOrCancel('cancel')}
-              loading={busy}
-              disabled={blocked || dirty}
-            >
-              {t('billing.provider.cancel')}
-            </Button>
+          {record.status === 'RETURNED' ? (
+            <p className="text-fg-muted mt-2 text-sm">{t('billing.provider.correctHint')}</p>
           ) : null}
-        </div>
-        {dirty && !conflict ? (
-          <p role="status" className="text-fg-muted mt-2 text-sm">
-            {t('billing.provider.saveBeforeSubmit')}
-          </p>
-        ) : null}
-        {pendingCandidates ? (
-          <p role="status" className="text-fg-muted mt-2 text-sm">
-            {t('billing.provider.validateBeforeSubmit')}
-          </p>
-        ) : null}
-        {record.status === 'RETURNED' ? (
-          <p className="text-fg-muted mt-2 text-sm">{t('billing.provider.correctHint')}</p>
-        ) : null}
-      </Card>
+        </Card>
+      ) : null}
 
       {chain.data && chain.data.length > 1 ? (
         <Card>
@@ -1248,7 +1260,9 @@ function AllocationsCard({
   return (
     <Card className="min-w-0">
       <h2 className="text-base font-semibold">{t('billing.provider.allocations')}</h2>
-      <p className="text-fg-muted mt-1 text-sm">{t('billing.provider.pickHint')}</p>
+      <p className="text-fg-muted mt-1 text-sm">
+        {t(editable ? 'billing.provider.pickHint' : 'billing.provider.allocationsReadOnlyHint')}
+      </p>
       {preparation.isError ? (
         <div className="mt-3">
           {preparation.error instanceof PreparationError ? (
@@ -1329,7 +1343,7 @@ function AllocationsCard({
             <TBody>
               {rows.map((row) => (
                 <TR key={row.claimId} data-testid="allocation-row">
-                  <TD className="font-mono text-xs">{row.reference}</TD>
+                  <TD className="font-mono text-xs whitespace-nowrap">{row.reference}</TD>
                   <TD>{row.status ? t(`claims.status.${row.status}`) : '…'}</TD>
                   <TD className="text-right font-mono tabular-nums">
                     {row.approvedTotal === null

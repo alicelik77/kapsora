@@ -6,6 +6,38 @@
     "soonTitle": "Coming soon",
     "soonBody": "This screen arrives in a later increment. The menu entry shows the planned structure."
   },
+  "codes": {
+    "decisionReasons": {
+      "AUTO_APPROVED": "Approved automatically",
+      "MEDICALLY_NECESSARY": "Medically necessary",
+      "APPROVED_AS_REQUESTED": "Approved as requested",
+      "PARTIAL_APPROVAL": "Partially approved",
+      "WITHIN_AUTHORIZATION": "Within the authorization",
+      "WITHIN_TARIFF": "Within the tariff",
+      "WITHIN_PLAN": "Within the plan",
+      "LIMIT_APPLIED": "Limit applied",
+      "TARIFF_EXCEEDED": "Tariff exceeded",
+      "CONTRACT_TERMS": "Contract terms",
+      "NOT_COVERED": "Not covered",
+      "NOT_PAYABLE": "Not payable",
+      "DUPLICATE_SERVICE": "Duplicate service",
+      "DOCUMENT_MISSING": "Document missing",
+      "AMOUNT_CORRECTION": "Amount correction"
+    },
+    "documentTypes": {
+      "MEDICAL_REPORT": "Treatment report",
+      "SIGNED_PROVISION": "Signed authorization scan",
+      "INVOICE": "Invoice",
+      "RECEIPT": "Receipt",
+      "SUPPORTING_DOCUMENT": "Supporting document",
+      "NO_SHOW_EVIDENCE": "No-show evidence",
+      "REVIEW_DOCUMENT": "Review document",
+      "OTHER_DOCUMENT": "Other document"
+    },
+    "reportTypes": {
+      "FIZIK_TEDAVI": "Physiotherapy report"
+    }
+  },
   "nav": {
     "fiscalInbox": "Fiscal document inbox",
     "home": "Home",
@@ -1847,6 +1879,7 @@
       "casesEmpty": "No health cases for this person.",
       "claimsTitle": "Health claims",
       "claimsEmpty": "No claims for this person.",
+      "totalInClaim": "Decided; amount on the claim",
       "intro": "The person's cases and claims: reference, dates, amounts and status. No diagnosis appears in this view."
     },
     "accessLog": {
@@ -2044,7 +2077,7 @@
       "closed": "Case closed.",
       "financialNote": "This view does not show diagnoses, branch details, or clinical notes.",
       "sensitiveNote": "This case carries a sensitive diagnosis category. Only accounts with the additional grant see its clinical detail.",
-      "claimsRestricted": "Viewing claims requires an additional permission.",
+      "claimsRestricted": "Claims are not available to your role.",
       "sections": {
         "navigation": "Case sections",
         "encounters": "Encounters",
@@ -2132,7 +2165,8 @@
         "createdTo": "Created to",
         "creator": "Created by",
         "reset": "Reset filters",
-        "allCreators": "All creators"
+        "allCreators": "All creators",
+        "allStatuses": "All statuses"
       },
       "columns": {
         "reference": "Reference",
@@ -2492,6 +2526,7 @@
     },
     "exceptions": {
       "title": "Why it is under review",
+      "titleDecided": "What the system found at submission",
       "intro": "What the submit left to a person.",
       "none": "Nothing objected; the lines were decided automatically.",
       "line": "Line {{n}}",
@@ -2651,8 +2686,8 @@
       "title": "Medical review",
       "intro": "The report's clinical projection and the decision.",
       "listTitle": "Medical review",
-      "listIntro": "Reports awaiting medical review.",
-      "empty": "Nothing to review.",
+      "listIntro": "Reports sent to medical review, newest first. Choose Submitted or Under review to see only those awaiting a decision.",
+      "empty": "No reports match this filter.",
       "summary": "Clinical summary",
       "noSummary": "No summary.",
       "type": "Report type",
@@ -3225,6 +3260,10 @@
       "pickClaims": "Invoiceable claims",
       "showMoreClaims": "Show more claims",
       "pickHint": "An allocation above the approved total is refused by the server.",
+      "allocationsReadOnlyHint": "What was allocated to each claim when the invoice was sent, and the claim's approved total today. A cut in the batch decision lowers the claims' approved totals, so an approved total can read below the allocated amount.",
+      "invoiceDecisionTitle": "Payer's decision",
+      "invoiceDecisionPending": "The payer has not decided on this invoice yet.",
+      "invoiceCutNote": "The cut was written to this invoice's claims in proportion to their allocations, which is why their approved totals went down.",
       "preparationTitle": "Selected claims",
       "preparation": {
         "empty": "No claim was selected. Return to earnings and choose a claim.",
@@ -3317,11 +3356,13 @@
       "pending_one": "{{count}} invoice undecided",
       "pending_other": "{{count}} invoices undecided",
       "totalsLine": "Totals",
+      "totalsUndecided": "The approved, cut, returned and rejected totals are written when the batch is decided. Until then, read the invoice decisions so far in the decision breakdown.",
       "decidedBy": "Decided by",
       "settlementsTitle": "Settlements",
       "settlementsIntro": "What a decided batch pays; never above the approved total.",
       "settlementsEmpty": "No settlements.",
       "due": "Due",
+      "overdue": "Overdue",
       "batch": "Batch",
       "recoveries": "Recoveries netted",
       "noRecoveries": "No recovery netted.",
@@ -3455,7 +3496,8 @@
         "invoiceCount_one": "{{count}} invoice",
         "invoiceCount_other": "{{count}} invoices",
         "settlementCount_one": "{{count}} settlement",
-        "settlementCount_other": "{{count}} settlements"
+        "settlementCount_other": "{{count}} settlements",
+        "decidedOnly": "Approved, cut, returned and rejected are the totals of batches decided in the period. Invoice decisions already taken in a batch under review appear in the table below and join these totals when the batch is decided."
       },
       "invoice": "Invoice",
       "batch": "Batch",

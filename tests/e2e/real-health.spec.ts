@@ -246,7 +246,7 @@ test('real health request: clinical provider eligibility, medical decision and p
   await page.getByRole('button', { name: 'Giriş yap', exact: true }).click();
   await expect(page.getByRole('heading', { name: request.reference, exact: true })).toBeVisible();
   await expect(page.getByRole('definition').filter({ hasText: /^Onaylandı$/ })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Vaka aç', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^(Vaka aç|Ayrı vaka aç)$/ })).toBeVisible();
   if (authorization) {
     const panel = page.getByTestId('request-authorization');
     await expect(panel.getByText(authorization.reference, { exact: true })).toBeVisible();

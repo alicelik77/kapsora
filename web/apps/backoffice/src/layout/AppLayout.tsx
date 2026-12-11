@@ -167,9 +167,8 @@ export function AppLayout() {
             className="mr-1.5 inline-block size-2 rounded-full"
             style={{ background: color.accent }}
           />
+          {/* The badge names the institution; its code is an operator detail kept in the title. */}
           {active.tenant.displayName}
-          {/* The code is dropped below sm on purpose, not clipped. */}
-          <span className="hidden sm:inline"> · {active.tenant.code}</span>
         </Badge>
       ) : null}
       <div className="ml-auto flex min-w-0 shrink-0 items-center gap-2">

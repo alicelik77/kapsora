@@ -280,22 +280,23 @@ const en: Record<TaskKey, TaskCopy> = {
 
 const tr: Record<TaskKey, TaskCopy> = {
   'claim-inspect': {
-    title: 'Bir başvuruyu incele',
+    title: 'Bir hasar dosyasını incele',
     description:
-      'Başvuruları duruma göre filtreleyin, bir referansı açın ve güncel durumu kontrol edin.',
+      'Hasarları duruma göre filtreleyin, bir referansı açın ve güncel durumu kontrol edin.',
     steps: {
       filter: {
         title: 'Durum filtresini kullanın',
         body: 'İncelemek istediğiniz durumu seçin. Listeyi sıfırlamak için Tümü seçeneğini kullanın.',
       },
       row: {
-        title: 'Başvuru referansını açın',
-        body: 'Sonuçlardan incelemek istediğiniz başvurunun referansını seçin.',
-        missing: 'Bu filtrede başvuru görünmüyor. Başka bir durum seçin veya filtreyi temizleyin.',
+        title: 'Hasar referansını açın',
+        body: 'Sonuçlardan incelemek istediğiniz hasar dosyasının referansını seçin.',
+        missing:
+          'Bu filtrede hasar dosyası görünmüyor. Başka bir durum seçin veya filtreyi temizleyin.',
       },
       status: {
         title: 'Güncel durumu kontrol edin',
-        body: 'Başvurunun hangi aşamada olduğunu görmek için ayrıntı ekranındaki durum etiketini okuyun.',
+        body: 'Hasar dosyasının hangi aşamada olduğunu görmek için ayrıntı ekranındaki durum etiketini okuyun.',
       },
     },
   },

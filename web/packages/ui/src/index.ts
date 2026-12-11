@@ -5,6 +5,8 @@ export type { AppIconProps } from './AppIcon';
 export { Button } from './Button';
 export type { ButtonProps, ButtonSize, ButtonVariant } from './Button';
 export { cn } from './cn';
+export { CodeLabel } from './CodeLabel';
+export type { CodeVocabulary } from './CodeLabel';
 export { Dialog, DialogClose } from './Dialog';
 export type { DialogProps } from './Dialog';
 export { DropdownMenu } from './DropdownMenu';

@@ -166,6 +166,12 @@ export function StatementPage() {
               })}{' '}
               · {t('billing.totals.arithmetic')}
             </p>
+            <p
+              className="text-fg-muted mt-1 max-w-prose text-xs"
+              data-testid="statement-decided-only"
+            >
+              {t('billing.report.totals.decidedOnly')}
+            </p>
           </Card>
 
           <Card className="min-w-0">
@@ -212,7 +218,10 @@ export function StatementPage() {
                             : t('billing.decision.pending')}
                         </Badge>
                       </span>
-                      <span className="text-fg font-mono tabular-nums">
+                      <span
+                        className="text-fg font-mono tabular-nums"
+                        data-testid="statement-approved"
+                      >
                         {inv.batchDecision
                           ? formatMoney(inv.approvedAmount, inv.currencyCode)
                           : '—'}
@@ -293,7 +302,10 @@ export function StatementPage() {
                               : t('billing.decision.pending')}
                           </Badge>
                         </TD>
-                        <TD className="text-right font-mono whitespace-nowrap tabular-nums">
+                        <TD
+                          className="text-right font-mono whitespace-nowrap tabular-nums"
+                          data-testid="statement-approved"
+                        >
                           {inv.batchDecision
                             ? formatMoney(inv.approvedAmount, inv.currencyCode)
                             : '—'}

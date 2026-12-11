@@ -453,38 +453,43 @@ function Shell() {
   const item =
     'text-nav-muted hover:bg-nav-active hover:text-nav-fg aria-[current=page]:bg-nav-active aria-[current=page]:text-nav-fg flex min-h-10 items-center gap-3 rounded-lg px-3 py-2 font-medium transition-colors focus-visible:outline-focus focus-visible:outline-2';
   const groupLabel = (en: string, tr: string) => (i18n.language.startsWith('tr') ? tr : en);
+  // A group is drawn only when the role has a link in it; the rule between groups belongs
+  // to every group but the first one drawn, so no heading stands over nothing.
+  const group = 'border-white/10 border-t pt-4 first:border-t-0 first:pt-0';
   const nav = (
     <nav
       className="bg-nav text-nav-fg min-h-full space-y-5 p-3 pt-6 text-sm"
       aria-label={t('provider.title')}
     >
-      <div>
-        <p className="text-nav-muted px-3 pb-2 text-xs font-semibold tracking-[0.16em] uppercase">
-          {groupLabel('Workspace', 'Çalışma alanı')}
-        </p>
-        {visible.has('newRequest') ? (
-          <Link to="/" className={item} activeOptions={{ exact: true }}>
-            <AppIcon name="newRequest" className="size-5 shrink-0" />
-            {t('provider.nav.newRequest')}
-          </Link>
-        ) : null}
-        {visible.has('myRequests') ? (
-          <Link to="/requests" className={item}>
-            <AppIcon name="myRequests" className="size-5 shrink-0" />
-            {t('provider.nav.myRequests')}
-          </Link>
-        ) : null}
-        {visible.has('eligibility') ? (
-          <Link to="/eligibility" className={item} data-tour="provider-nav-eligibility">
-            <AppIcon name="eligibility" className="size-5 shrink-0" />
-            {t('provider.nav.eligibility')}
-          </Link>
-        ) : null}
-      </div>
-      {visible.has('cases') || visible.has('claims') ? (
-        <div className="border-white/10 border-t pt-4">
+      {visible.has('newRequest') || visible.has('myRequests') || visible.has('eligibility') ? (
+        <div className={group}>
           <p className="text-nav-muted px-3 pb-2 text-xs font-semibold tracking-[0.16em] uppercase">
-            {groupLabel('Clinical & claims', 'Klinik ve talepler')}
+            {groupLabel('Workspace', 'Çalışma alanı')}
+          </p>
+          {visible.has('newRequest') ? (
+            <Link to="/" className={item} activeOptions={{ exact: true }}>
+              <AppIcon name="newRequest" className="size-5 shrink-0" />
+              {t('provider.nav.newRequest')}
+            </Link>
+          ) : null}
+          {visible.has('myRequests') ? (
+            <Link to="/requests" className={item}>
+              <AppIcon name="myRequests" className="size-5 shrink-0" />
+              {t('provider.nav.myRequests')}
+            </Link>
+          ) : null}
+          {visible.has('eligibility') ? (
+            <Link to="/eligibility" className={item} data-tour="provider-nav-eligibility">
+              <AppIcon name="eligibility" className="size-5 shrink-0" />
+              {t('provider.nav.eligibility')}
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
+      {visible.has('cases') || visible.has('claims') ? (
+        <div className={group}>
+          <p className="text-nav-muted px-3 pb-2 text-xs font-semibold tracking-[0.16em] uppercase">
+            {groupLabel('Clinical & claims', 'Klinik ve hasarlar')}
           </p>
           {visible.has('cases') ? (
             <Link to="/cases" className={item}>
@@ -501,7 +506,7 @@ function Shell() {
         </div>
       ) : null}
       {visible.has('inventory') || visible.has('desk') || billingPath ? (
-        <div className="border-white/10 border-t pt-4">
+        <div className={group}>
           <p className="text-nav-muted px-3 pb-2 text-xs font-semibold tracking-[0.16em] uppercase">
             {groupLabel('Operations', 'Operasyonlar')}
           </p>

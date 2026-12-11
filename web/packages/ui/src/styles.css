@@ -16,6 +16,12 @@
   .k-table td {
     @apply border-line border-b px-4 py-3 align-middle leading-5;
   }
+  /* A right-aligned monospace cell is a figure: an amount with its currency code, or a
+     quantity with its unit. It is one value and never breaks across lines; a narrow table
+     scrolls inside its own container instead. */
+  .k-table td.font-mono.text-right {
+    @apply whitespace-nowrap;
+  }
   .k-table tbody tr:last-child td {
     @apply border-b-0;
   }

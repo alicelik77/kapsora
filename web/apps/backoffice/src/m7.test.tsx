@@ -57,6 +57,27 @@ describe('the icmal review', () => {
     expect(table).not.toHaveTextContent('Taslak');
   });
 
+  it('does not present the stored totals of an undecided icmal as its running result', async () => {
+    const batch = api.world.batches.find((b) => b.status === 'UNDER_REVIEW')!;
+    mount(`/billing/batches/${batch.id}`);
+    await login('financial.reviewer');
+    const totals = await screen.findByTestId('batch-totals');
+    expect(within(totals).getByTestId('total-submitted')).toHaveTextContent(
+      formatMoney(batch.submittedTotal, 'TRY'),
+    );
+    for (const id of ['total-approved', 'total-cut', 'total-returned', 'total-rejected']) {
+      expect(within(totals).getByTestId(id).textContent).toBe('—');
+    }
+    expect(within(totals).getByTestId('totals-undecided')).toHaveTextContent(
+      'icmal karara bağlandığında yazılır',
+    );
+    // The per-decision figures the server sent stay beside them.
+    expect(
+      within(totals).queryByTestId('decision-PENDING') ??
+        within(totals).getByTestId('pending-total'),
+    ).toBeInTheDocument();
+  });
+
   it('takes a cut on the pending invoice and closes the icmal with the totals the server computed', async () => {
     const batch = api.world.batches.find((b) => b.status === 'UNDER_REVIEW')!;
     const pending = api.world.batchInvoices.find((m) => m.batchId === batch.id && !m.decision)!;

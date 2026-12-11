@@ -1,6 +1,14 @@
 import { ApiError, randomId, type EntitlementAccount } from '@kapsora/api-client';
 import { usePermission } from '@kapsora/auth';
-import { formatDate, formatDateTime, localToday, useTranslation } from '@kapsora/i18n';
+import {
+  formatDate,
+  formatDateTime,
+  formatMoney,
+  formatQuantity,
+  localToday,
+  useTranslation,
+} from '@kapsora/i18n';
+import type { TFunction } from 'i18next';
 import {
   Badge,
   Button,
@@ -28,10 +36,22 @@ import { useAdjustmentCommands, useLedger, usePersonEntitlements } from '../bene
 import { problemOf } from '../problems';
 import { LedgerDeltas } from './LedgerDeltas';
 
-/** Formats a decimal string for display without ever turning it into a number. */
-function quantity(value: string, unit: string, currencyCode?: string | null): string {
-  const trimmed = value.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
-  return unit === 'MONEY' && currencyCode ? `${trimmed} ${currencyCode}` : trimmed;
+/**
+ * A balance as the member app shows it: money with its currency ("38.800,00 TRY"), any other
+ * unit grouped and followed by its word ("10 seans"). The figure is the server's, never summed.
+ */
+function balance(
+  t: TFunction,
+  value: string | number,
+  unit: string,
+  currencyCode?: string | null,
+): string {
+  if (unit === 'MONEY') {
+    return currencyCode ? formatMoney(value, currencyCode) : formatQuantity(value, {}, 2);
+  }
+  const word = t(`lodging.unit.${unit}`, { defaultValue: '' });
+  const figure = formatQuantity(value);
+  return word ? `${figure} ${word}` : figure;
 }
 
 /** Entitlement balances of the person, with the ledger behind each account. */
@@ -132,7 +152,8 @@ export function EntitlementsTab({ personId }: { personId: string }) {
                   <div>
                     <dt className="text-fg-muted">{t('entitlements.columns.available')}</dt>
                     <dd className="font-mono">
-                      {quantity(
+                      {balance(
+                        t,
                         account.available,
                         account.definition.unitType,
                         account.definition.currencyCode,
@@ -142,13 +163,23 @@ export function EntitlementsTab({ personId }: { personId: string }) {
                   <div>
                     <dt className="text-fg-muted">{t('entitlements.columns.reserved')}</dt>
                     <dd className="font-mono">
-                      {quantity(account.reserved, account.definition.unitType)}
+                      {balance(
+                        t,
+                        account.reserved,
+                        account.definition.unitType,
+                        account.definition.currencyCode,
+                      )}
                     </dd>
                   </div>
                   <div>
                     <dt className="text-fg-muted">{t('entitlements.columns.consumed')}</dt>
                     <dd className="font-mono">
-                      {quantity(account.consumed, account.definition.unitType)}
+                      {balance(
+                        t,
+                        account.consumed,
+                        account.definition.unitType,
+                        account.definition.currencyCode,
+                      )}
                     </dd>
                   </div>
                   <div>
@@ -216,17 +247,28 @@ export function EntitlementsTab({ personId }: { personId: string }) {
                       {account.benefitPeriodTo ? ` – ${formatDate(account.benefitPeriodTo)}` : ''}
                     </TD>
                     <TD className="font-mono">
-                      {quantity(
+                      {balance(
+                        t,
                         account.available,
                         account.definition.unitType,
                         account.definition.currencyCode,
                       )}
                     </TD>
                     <TD className="font-mono">
-                      {quantity(account.reserved, account.definition.unitType)}
+                      {balance(
+                        t,
+                        account.reserved,
+                        account.definition.unitType,
+                        account.definition.currencyCode,
+                      )}
                     </TD>
                     <TD className="font-mono">
-                      {quantity(account.consumed, account.definition.unitType)}
+                      {balance(
+                        t,
+                        account.consumed,
+                        account.definition.unitType,
+                        account.definition.currencyCode,
+                      )}
                     </TD>
                     <TD>
                       <div className="flex flex-wrap items-center gap-2">

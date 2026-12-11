@@ -30,7 +30,7 @@ test('claim help remains usable with no eligible source and does not create a dr
     await help.click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole('heading', { name: 'Yeni claim', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Yeni hasar', exact: true })).toBeVisible();
     await expect(dialog).toContainText('Faturalandırılacak vaka');
     await expect(dialog).toContainText('Taslağı oluştur');
     await expect

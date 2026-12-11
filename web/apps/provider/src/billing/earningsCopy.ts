@@ -1,16 +1,16 @@
 export function earningsCopy(language: string | undefined) {
   return language?.toLowerCase().startsWith('tr')
     ? {
-        selectedTitle: 'Seçili dosya',
+        selectedTitle: 'Seçili hasar dosyası',
         selectedServiceDates: 'Hizmet tarihleri',
-        openClaim: 'Dosya ayrıntılarını aç',
-        refreshSelected: 'Seçili dosyayı yenile',
+        openClaim: 'Hasar dosyasını aç',
+        refreshSelected: 'Seçili hasar dosyasını yenile',
         clearSelected: 'Seçimi temizle',
-        selectedFigures: 'Seçili dosyanın tutarları',
-        selectedFiguresUnavailable: 'Bu dosya için onaylı tutarlar henüz mevcut değil.',
+        selectedFigures: 'Seçili hasar dosyasının tutarları',
+        selectedFiguresUnavailable: 'Bu hasar dosyası için onaylı tutarlar henüz mevcut değil.',
         periodTitle: 'Dönem toplamları',
         periodScope:
-          'Aşağıdaki toplamlar seçili dosyadan bağımsız olarak tarih ve para birimi filtrelerine aittir.',
+          'Aşağıdaki toplamlar seçili hasar dosyasından bağımsız olarak tarih ve para birimi filtrelerine aittir.',
         refreshPeriod: 'Dönem toplamlarını yenile',
       }
     : {

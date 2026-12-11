@@ -96,8 +96,8 @@ it('identifies an empty later page without claiming the filtered list is empty',
   await open('/claims?status=SETTLED&cursor=cursor-one', (services) => {
     vi.spyOn(services.ops.claims, 'list').mockResolvedValue(page([]));
   });
-  expect(await screen.findByText('Bu sayfada başvuru bulunamadı.')).toBeInTheDocument();
-  expect(screen.queryByText('Bu durumda başvuru bulunamadı.')).toBeNull();
+  expect(await screen.findByText('Bu sayfada hasar dosyası bulunamadı.')).toBeInTheDocument();
+  expect(screen.queryByText('Bu durumda hasar dosyası bulunamadı.')).toBeNull();
   expect(screen.getByRole('button', { name: 'İlk sayfa' })).toBeEnabled();
 });
 

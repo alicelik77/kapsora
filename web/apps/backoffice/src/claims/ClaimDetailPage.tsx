@@ -14,6 +14,7 @@ import {
   Breadcrumb,
   Button,
   Card,
+  CodeLabel,
   Dialog,
   FormField,
   HelpHint,
@@ -52,6 +53,14 @@ import {
 import { REASON_CODE, claimTone, qty } from './status';
 
 type Stage = 'MEDICAL' | 'FINANCIAL' | null;
+
+/** The statuses in which a person is still asked to look at the claim. */
+const UNDER_REVIEW: ReadonlySet<Claim['status']> = new Set([
+  'SUBMITTED',
+  'AUTO_ADJUDICATED',
+  'PENDING_MEDICAL',
+  'PENDING_FINANCIAL',
+]);
 type ClaimCommand = 'approve' | 'reject' | 'return';
 
 function ServiceCell({ line }: { line: ClaimLine }) {
@@ -132,16 +141,21 @@ function DiagnosisCell({
  * reference, the quantity left on the authorization, the rule that fired — never as a bare
  * value the reader has to guess at.
  */
-function Exceptions({ items }: { items: ClaimException[] }) {
+function Exceptions({ items, status }: { items: ClaimException[]; status: Claim['status'] }) {
   const { t } = useTranslation();
+  // The heading names the question the page answers now: under review it is why a person
+  // is looking; once decided it is what the system found when the claim was sent.
+  const reviewing = UNDER_REVIEW.has(status);
   return (
     <Card data-testid="claim-exceptions">
       {/* The mark sits beside the heading, not inside it: it is not part of the name. */}
       <div className="flex items-baseline gap-1.5">
-        <h2 className="text-base font-semibold">{t('claims.exceptions.title')}</h2>
+        <h2 className="text-base font-semibold">
+          {t(reviewing ? 'claims.exceptions.title' : 'claims.exceptions.titleDecided')}
+        </h2>
         <HelpHint
           title="İstisna"
-          body="Gönderim sırasında sistemin kendi başına karara bağlamayıp bir kişiye bıraktığı nokta. Her istisna bir kural, bir fiyat sorunu ya da bir şüphe yüzünden doğar ve claim'in neden sizin önünüzde olduğunu söyler."
+          body="Gönderim sırasında sistemin kendi başına karara bağlamayıp bir kişiye bıraktığı nokta. Her istisna bir kural, bir fiyat sorunu ya da bir şüphe yüzünden doğar ve hasar dosyasının neden sizin önünüzde olduğunu söyler."
         />
       </div>
       {items.length === 0 ? (
@@ -185,7 +199,7 @@ function DecisionSummary({ line }: { line: ClaimLine }) {
         <Badge tone="neutral">{t(`claims.stage.${line.decision.stage}`)}</Badge>
       </span>
       <span className="text-fg-muted text-xs">
-        <span className="font-mono">{line.decision.reasonCode}</span>
+        <CodeLabel vocabulary="decisionReasons" code={line.decision.reasonCode} />
         {line.decision.reasonText ? ` · ${line.decision.reasonText}` : ''}
       </span>
     </div>
@@ -888,7 +902,7 @@ function ClaimDetailContent({ claimId }: { claimId: string }) {
       ) : null}
 
       <div className="grid gap-4">
-        <Exceptions items={claim.exceptions} />
+        <Exceptions items={claim.exceptions} status={claim.status} />
 
         <Card>
           <h2 className="text-base font-semibold">

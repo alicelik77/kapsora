@@ -139,3 +139,38 @@ describe('request review navigation', () => {
     expect(screen.queryByTestId('request-items-editor')).toBeNull();
   });
 });
+
+describe('a request read by a role without catalogue or evaluation grants', () => {
+  async function mountAs(username: string, path: string) {
+    const history = createMemoryHistory({ initialEntries: [path] });
+    render(<App services={createServices({ baseUrl: 'http://mock.test' })} history={history} />);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText(/Kullanıcı adı/), username);
+    await user.type(screen.getByLabelText(/^Parola/), PASSWORD);
+    await user.click(screen.getByRole('button', { name: 'Giriş yap' }));
+    return { history, user };
+  }
+
+  it('shows words for the service and the reason, never an id, and no unreadable evaluation', async () => {
+    const tenant = api.world.tenants.find((t) => t.code === 'DEMO_A')!;
+    const version = api.world.serviceRequestVersions.find(
+      (v) =>
+        v.tenantId === tenant.id && v.items.some((i) => i.decisionReasonCode === 'WITHIN_PLAN'),
+    )!;
+    expect(version).toBeDefined();
+    const request = api.world.serviceRequests.find((r) => r.id === version.serviceRequestId)!;
+    const definitionId = version.items[0]!.serviceDefinitionId;
+
+    await mountAs('financial.reviewer', `/requests/${request.id}`);
+    const items = await screen.findByTestId('request-items');
+    // financial.reviewer has no catalog.read: the line says the name is not on this view.
+    expect(within(items).getAllByTestId('service-name-unavailable').length).toBeGreaterThan(0);
+    expect(items.textContent).not.toContain(definitionId);
+    // The decision reason is a closed vocabulary and reads as words.
+    expect(within(items).getByText('Plan kapsamında')).toBeInTheDocument();
+    expect(items.textContent).not.toContain('WITHIN_PLAN');
+    // Neither eligibility.check nor rule.read: "what the system said" is absent, not failing.
+    expect(screen.queryByTestId('request-system-section')).toBeNull();
+    expect(screen.queryByText('Değerlendirme kaydına ulaşılamadı.')).toBeNull();
+  });
+});

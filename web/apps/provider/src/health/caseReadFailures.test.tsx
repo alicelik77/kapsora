@@ -150,9 +150,7 @@ it('keeps claims restricted without attempting the claim read or offering retry'
   const list = vi.spyOn(services.ops.claims, 'list');
   await mount(record.id, 'provider.a', services);
   const claims = await screen.findByTestId('case-claims-card');
-  expect(
-    within(claims).getByText('Claim kayıtlarını görmek için ek yetki gerekir.'),
-  ).toBeInTheDocument();
+  expect(within(claims).getByText('Hasar dosyaları rolünüze açık değil.')).toBeInTheDocument();
   expect(within(claims).queryByRole('alert')).toBeNull();
   expect(within(claims).queryByRole('button', { name: 'Yeniden dene' })).toBeNull();
   expect(list).not.toHaveBeenCalled();
@@ -171,7 +169,7 @@ it('shows closed-unpaid claims in history without counting them as open work', a
   const chapter = await screen.findByTestId('case-claims-card');
   await within(chapter).findByRole('link', { name: claims[0]!.reference });
   expect(within(chapter).queryByText(/Gösterilenlerden \d+ açık/)).toBeNull();
-  expect(within(chapter).getByText(`Gösterilen claim: ${claims.length}`)).toBeInTheDocument();
+  expect(within(chapter).getByText(`Gösterilen hasar: ${claims.length}`)).toBeInTheDocument();
 });
 
 it('retains loaded report and stay rows on refresh failure and blocks admission until stays recover', async () => {

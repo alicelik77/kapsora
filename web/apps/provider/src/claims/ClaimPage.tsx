@@ -6,6 +6,7 @@ import {
   Breadcrumb,
   Button,
   Card,
+  CodeLabel,
   Dialog,
   FormField,
   Input,
@@ -90,13 +91,25 @@ function SpecialtyDetails({ line }: { line: ClaimLine }) {
   );
 }
 
+/** The statuses in which the payer is still looking at the claim. */
+const UNDER_REVIEW: ReadonlySet<Claim['status']> = new Set([
+  'SUBMITTED',
+  'AUTO_ADJUDICATED',
+  'PENDING_MEDICAL',
+  'PENDING_FINANCIAL',
+]);
+
 /** The exceptions panel: why a person is looking at this claim at all, before anything else. */
-function Exceptions({ items }: { items: ClaimException[] }) {
+function Exceptions({ items, status }: { items: ClaimException[]; status: Claim['status'] }) {
   const { t } = useTranslation();
   if (items.length === 0) return null;
+  // Once decided the panel is what the system found at submission, not why it is in review.
+  const reviewing = UNDER_REVIEW.has(status);
   return (
     <Card data-testid="claim-exceptions">
-      <h2 className="text-base font-semibold">{t('claims.exceptions.title')}</h2>
+      <h2 className="text-base font-semibold">
+        {t(reviewing ? 'claims.exceptions.title' : 'claims.exceptions.titleDecided')}
+      </h2>
       <p className="text-fg-muted mt-1 text-sm">{t('claims.exceptions.intro')}</p>
       <ul className="mt-3 grid gap-2 text-sm">
         {items.map((e, index) => (
@@ -143,7 +156,7 @@ export function LinesTable({
           <Badge tone="neutral">{t(`claims.stage.${line.decision.stage}`)}</Badge>
         </span>
         <span className="text-fg-muted text-xs">
-          <span className="font-mono">{line.decision.reasonCode}</span>
+          <CodeLabel vocabulary="decisionReasons" code={line.decision.reasonCode} />
           {line.decision.reasonText ? ` · ${line.decision.reasonText}` : ''}
         </span>
       </div>
@@ -555,7 +568,7 @@ function ClaimDetail({
             ) : null}
           </div>
         ) : null}
-        <Exceptions items={claim.exceptions} />
+        <Exceptions items={claim.exceptions} status={claim.status} />
 
         {claim.status === 'RETURNED' && previousNo ? (
           <Card data-testid="correction">

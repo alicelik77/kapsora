@@ -80,8 +80,10 @@ it('reaches an older submitted report through the second cursor page and resets 
   await screen.findByRole('link', { name: `${target.reference} · v${target.versionNo}` });
   expect(list).toHaveBeenCalledWith(
     api.tenantByCode('DEMO_A')!.id,
-    expect.objectContaining({ status: 'SUBMITTED', limit: 50, cursor: expect.any(String) }),
+    expect.objectContaining({ limit: 50, cursor: expect.any(String) }),
   );
+  // The list opens on every status: no status is sent until the reviewer picks one.
+  expect(list.mock.calls.every(([, query]) => query?.status === undefined)).toBe(true);
   await user.selectOptions(screen.getByLabelText('Durum'), 'UNDER_REVIEW');
   await waitFor(() =>
     expect(
@@ -93,6 +95,12 @@ it('reaches an older submitted report through the second cursor page and resets 
     limit: 50,
   });
   await user.selectOptions(screen.getByLabelText('Durum'), 'SUBMITTED');
+  // The submitted queue is its own list: its first page holds the 51 newer reports.
+  await user.click(await screen.findByRole('button', { name: 'Daha fazla yükle' }));
+  expect(list).toHaveBeenLastCalledWith(
+    api.tenantByCode('DEMO_A')!.id,
+    expect.objectContaining({ status: 'SUBMITTED', limit: 50, cursor: expect.any(String) }),
+  );
   await user.click(
     await screen.findByRole('link', { name: `${target.reference} · v${target.versionNo}` }),
   );
@@ -216,5 +224,33 @@ it('does not carry a loaded report page into another tenant', async () => {
     screen.queryByRole('link', { name: `${target.reference} · v${target.versionNo}` }),
   ).toBeNull();
   expect(screen.queryByRole('button', { name: 'Daha fazla yükle' })).toBeNull();
-  expect(list).toHaveBeenLastCalledWith(tenantB.id, { status: 'SUBMITTED', limit: 50 });
+  expect(list).toHaveBeenLastCalledWith(tenantB.id, { limit: 50 });
+});
+
+it('opens on every status, so a decided report is listed beside the waiting ones', async () => {
+  const target = addNewerSubmittedReports(1);
+  const approved = {
+    ...target,
+    id: 'f0000000-0000-7000-8000-000000000300',
+    rootReportId: 'f0000000-0000-7000-8000-000000000300',
+    reference: 'MR-DECIDED',
+    status: 'APPROVED' as const,
+    createdAt: '2031-01-01T00:00:00.000Z',
+  };
+  api.world.medicalReports.push(approved);
+  mount();
+  const user = await login();
+  const table = await screen.findByTestId('report-table');
+  expect(
+    within(table).getByRole('link', { name: 'MR-DECIDED · v' + approved.versionNo }),
+  ).toBeInTheDocument();
+  expect(screen.getByLabelText('Durum')).toHaveValue('');
+  await user.selectOptions(screen.getByLabelText('Durum'), 'SUBMITTED');
+  await waitFor(() =>
+    expect(screen.queryByRole('link', { name: 'MR-DECIDED · v' + approved.versionNo })).toBeNull(),
+  );
+  await user.click(screen.getByRole('button', { name: 'Filtreleri temizle' }));
+  expect(
+    await screen.findByRole('link', { name: 'MR-DECIDED · v' + approved.versionNo }),
+  ).toBeInTheDocument();
 });

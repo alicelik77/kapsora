@@ -25,6 +25,12 @@ export function requestDetailCopy(language: string) {
         documentAction: 'Go to documents',
         authorizationAction: 'View authorization',
         caseAction: 'Open a case',
+        approvedLinkedCase:
+          'A case is already open for this request. Record the service there or review the authorization.',
+        approvedOpenCase:
+          'This member already has an open case with you. Record the service there, or open a separate case only if this service needs one.',
+        viewCaseAction: 'Go to the open case',
+        separateCaseAction: 'Open a separate case',
         person: 'Member',
         service: 'Requested services',
         quantity: 'Requested quantity',
@@ -54,6 +60,12 @@ export function requestDetailCopy(language: string) {
         documentAction: 'Belgelere git',
         authorizationAction: 'Yetkiyi görüntüle',
         caseAction: 'Vaka aç',
+        approvedLinkedCase:
+          'Bu talep için açılmış bir vaka var. Hizmeti o vakada kaydedin veya yetkiyi inceleyin.',
+        approvedOpenCase:
+          'Bu kişinin sağlayıcınızda açık bir vakası var. Hizmeti o vakada kaydedin; ayrı bir vaka yalnızca bu hizmet gerektiriyorsa açın.',
+        viewCaseAction: 'Açık vakaya git',
+        separateCaseAction: 'Ayrı vaka aç',
         person: 'Hak sahibi',
         service: 'İstenen hizmetler',
         quantity: 'İstenen miktar',

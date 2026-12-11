@@ -9,6 +9,7 @@ import { formatDateTime, useTranslation } from '@kapsora/i18n';
 import {
   Badge,
   Button,
+  CodeLabel,
   FormField,
   Input,
   ProblemAlert,
@@ -229,7 +230,7 @@ export function DocumentsPanel({
                 <TR key={document.id}>
                   <TD className="font-medium">{document.originalFilename}</TD>
                   <TD>
-                    <code className="font-mono text-xs">{link?.documentTypeCode ?? '—'}</code>
+                    <CodeLabel vocabulary="documentTypes" code={link?.documentTypeCode} />
                   </TD>
                   <TD>{t(`documents.classifications.${document.classification}`)}</TD>
                   <TD className="text-right font-mono text-xs tabular-nums">
@@ -303,7 +304,7 @@ export function DocumentsPanel({
                 placeholder={t('common.none')}
                 options={offeredTypes.map((code) => ({
                   value: code,
-                  label: code === 'SIGNED_PROVISION' ? t('provision.signedDocumentType') : code,
+                  label: t(`codes.documentTypes.${code}`, { defaultValue: code }),
                 }))}
               />
             ) : (

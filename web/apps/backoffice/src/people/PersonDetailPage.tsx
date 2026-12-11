@@ -30,6 +30,9 @@ export function PersonDetailPage() {
   const canReadClaims = usePermission('claim.read');
   const canReadAudit = usePermission('audit.read');
   const canReadLodging = usePermission('accommodation.property.read');
+  // Staff read a person's reimbursements under claim.financial.review, the grant the billing
+  // list uses; without it the tab is absent rather than a refusal with a trace id.
+  const canReadReimbursements = usePermission('claim.financial.review');
   const allowedTabs = [
     'identity',
     'family',
@@ -39,7 +42,7 @@ export function PersonDetailPage() {
     ...(canCheckEligibility ? ['eligibility'] : []),
     ...(canReadCases || canReadClaims ? ['health'] : []),
     ...(canReadLodging ? ['lodging'] : []),
-    'reimbursements',
+    ...(canReadReimbursements ? ['reimbursements'] : []),
     ...(canReadAudit ? ['accessLog'] : []),
   ];
   const tab = search.tab && allowedTabs.includes(search.tab) ? search.tab : 'identity';
@@ -173,6 +176,7 @@ export function PersonDetailPage() {
           {
             value: 'reimbursements',
             label: t('people.tabs.reimbursements'),
+            visible: canReadReimbursements,
             content: <ReimbursementsTab personId={personId} />,
           },
           {

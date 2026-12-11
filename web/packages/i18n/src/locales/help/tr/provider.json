@@ -17,11 +17,11 @@
       },
       {
         "label": "Vakalar",
-        "body": "Sağlık tarafının defteri. Muayene, tanı, tedavi raporu, yatış ve claim bir vakadan yürür."
+        "body": "Sağlık tarafının defteri. Muayene, tanı, tedavi raporu, yatış ve hasar bir vakadan yürür."
       },
       {
-        "label": "Claim'ler",
-        "body": "Verdiğiniz hizmetin beyanı ve ödeyen kurumun satır satır cevabı. Fatura yalnızca karara bağlanmış claim'lere dayanır."
+        "label": "Hasarlar",
+        "body": "Verdiğiniz hizmetin beyanı ve ödeyen kurumun satır satır cevabı. Fatura yalnızca karara bağlanmış hasarlara dayanır."
       },
       {
         "label": "Kontenjan",
@@ -151,7 +151,7 @@
       },
       {
         "label": "Onaylandı",
-        "body": "Talebin tamamı istendiği gibi onaylandı. Hizmeti verip claim açabilirsiniz."
+        "body": "Talebin tamamı istendiği gibi onaylandı. Hizmeti verip hasar açabilirsiniz."
       },
       {
         "label": "Kısmen onaylandı",
@@ -317,7 +317,7 @@
 
   "cases": {
     "title": "Vakalar",
-    "purpose": "Sağlayıcınızın açtığı vakalar. Bir vaka; muayeneleri, tanıları, tedavi raporunu, yatışı ve claim'leri bir arada tutar.",
+    "purpose": "Sağlayıcınızın açtığı vakalar. Bir vaka; muayeneleri, tanıları, tedavi raporunu, yatışı ve hasarları bir arada tutar.",
     "sections": [
       {
         "label": "Hak sahibi",
@@ -343,7 +343,7 @@
     "statuses": [
       {
         "label": "Açık",
-        "body": "Vakaya muayene, rapor, yatış ve claim eklenebilir."
+        "body": "Vakaya muayene, rapor, yatış ve hasar eklenebilir."
       },
       {
         "label": "Kapandı",
@@ -399,15 +399,15 @@
       },
       {
         "label": "Tedavi raporları",
-        "body": "Vakanın raporları ve en yenisinin durumu başlıkta. Claim'ler onaylı bir rapora dayanabilir."
+        "body": "Vakanın raporları ve en yenisinin durumu başlıkta. Hasarlar onaylı bir rapora dayanabilir."
       },
       {
         "label": "Yatış",
         "body": "Vakanın yatışları ve açık olanın durumu başlıkta. Gün sütunu onaylı ve gerçekleşen günü yan yana gösterir."
       },
       {
-        "label": "Claim'ler",
-        "body": "Vakadan açılan claim'ler ve kaçının hâlâ açık olduğu. Claim bir vakadan açılır; kişi ve plan kaydını vakadan alır."
+        "label": "Hasarlar",
+        "body": "Vakadan açılan hasarlar ve kaçının hâlâ açık olduğu. Hasar bir vakadan açılır; kişi ve plan kaydını vakadan alır."
       }
     ],
     "actions": [
@@ -432,8 +432,8 @@
         "body": "Vakanın açık yatışının sayfasını açar."
       },
       {
-        "label": "Yeni claim",
-        "body": "Bu vakadan claim taslağı açar."
+        "label": "Yeni hasar",
+        "body": "Bu vakadan hasar taslağı açar."
       },
       {
         "label": "Vakayı kapat",
@@ -456,15 +456,15 @@
     "sections": [
       {
         "label": "İnceleme sonucu",
-        "body": "Karara bağlanmış raporun sonucu, gerekçe kodu, inceleyen notu ve karar zamanı. Onaylı rapora claim dayanabilir."
+        "body": "Karara bağlanmış raporun sonucu, gerekçe kodu, inceleyen notu ve karar zamanı. Onaylı rapora hasar dayanabilir."
       },
       {
         "label": "Rapor bilgileri",
-        "body": "Rapor türü, düzenlenme günü ve geçerlilik aralığı. Claim'in hizmet tarihi bu aralığın dışına düşerse claim istisna taşır."
+        "body": "Rapor türü, düzenlenme günü ve geçerlilik aralığı. Hasarın hizmet tarihi bu aralığın dışına düşerse hasar istisna taşır."
       },
       {
         "label": "Hizmetler ve limitler",
-        "body": "Raporun kapsadığı hizmetler, kapsanan miktar ve tutar. Claim bu satırlara karşı kontrol edilir; kapsamda olmayan hizmet incelemeye düşer."
+        "body": "Raporun kapsadığı hizmetler, kapsanan miktar ve tutar. Hasar bu satırlara karşı kontrol edilir; kapsamda olmayan hizmet incelemeye düşer."
       },
       {
         "label": "Rapor dosyası",
@@ -490,7 +490,7 @@
       },
       {
         "label": "İptal et",
-        "body": "Taslağı ya da gönderilmiş raporu iptal eder. İptal edilen rapora claim dayandırılamaz."
+        "body": "Taslağı ya da gönderilmiş raporu iptal eder. İptal edilen rapora hasar dayandırılamaz."
       },
       {
         "label": "Düzeltme oluştur",
@@ -509,15 +509,15 @@
       },
       {
         "label": "Onaylandı",
-        "body": "Claim'ler bu sürüme dayanabilir. Rapor geçerlilik aralığı içindeki hizmetleri kapsar."
+        "body": "Hasarlar bu sürüme dayanabilir. Rapor geçerlilik aralığı içindeki hizmetleri kapsar."
       },
       {
         "label": "Reddedildi",
-        "body": "Bu sürüme claim dayandırılamaz. Gerekçe yukarıda; düzeltme yeni bir sürümdür."
+        "body": "Bu sürüme hasar dayandırılamaz. Gerekçe yukarıda; düzeltme yeni bir sürümdür."
       },
       {
         "label": "İptal edildi",
-        "body": "Rapor geri çekildi; hiçbir claim'e dayanak olmaz."
+        "body": "Rapor geri çekildi; hiçbir hasara dayanak olmaz."
       },
       {
         "label": "Süresi doldu",
@@ -525,7 +525,7 @@
       },
       {
         "label": "Yerini yenisi aldı",
-        "body": "Daha yeni bir onaylı sürüm var; claim'ler artık ona dayanır."
+        "body": "Daha yeni bir onaylı sürüm var; hasarlar artık ona dayanır."
       }
     ]
   },
@@ -536,7 +536,7 @@
     "sections": [
       {
         "label": "Günler",
-        "body": "Yatış ve beklenen taburcu zamanı ile tahmini, onaylı, gerçekleşen ve serbest bırakılan gün sayıları. Onayın üstüne çıkılırsa claim bunu istisna olarak taşır ve hiçbir gün geri dönmez."
+        "body": "Yatış ve beklenen taburcu zamanı ile tahmini, onaylı, gerçekleşen ve serbest bırakılan gün sayıları. Onayın üstüne çıkılırsa hasar bunu istisna olarak taşır ve hiçbir gün geri dönmez."
       },
       {
         "label": "Mutabakat",
@@ -572,7 +572,7 @@
     "statuses": [
       {
         "label": "Ön onay bekliyor",
-        "body": "Talep ödeyen kuruma gitti. Onay gelmeden yatırılan gün, claim'de istisna olur."
+        "body": "Talep ödeyen kuruma gitti. Onay gelmeden yatırılan gün, hasarda istisna olur."
       },
       {
         "label": "Onaylandı",
@@ -595,8 +595,8 @@
   },
 
   "claims": {
-    "title": "Başvuru kayıtları (claim)",
-    "purpose": "Claim, verdiğiniz hizmet için açtığınız mali başvurudur; hizmet talebinden ayrıdır. Buradan durumunu izleyin ve ayrıntılarını açın. Onay, fatura veya ödeme anlamına gelmez.",
+    "title": "Hasarlar",
+    "purpose": "Hasar dosyası, verdiğiniz hizmet için açtığınız mali kayıttır; hizmet talebinden ayrıdır. Buradan durumunu izleyin ve ayrıntılarını açın. Onay, fatura veya ödeme anlamına gelmez.",
     "sections": [
       {
         "label": "Durum filtresi",
@@ -604,11 +604,11 @@
       },
       {
         "label": "Referans",
-        "body": "Başvuruyu açarak satırlarını, kararlarını ve yetkinizin izin verdiği işlemleri görün."
+        "body": "Hasar dosyasını açarak satırlarını, kararlarını ve yetkinizin izin verdiği işlemleri görün."
       },
       {
         "label": "Durum",
-        "body": "Başvurunun taslak, inceleme, karar veya faturalama aşamasını gösterir."
+        "body": "Hasar dosyasının taslak, inceleme, karar veya faturalama aşamasını gösterir."
       },
       {
         "label": "Hak sahibi",
@@ -616,7 +616,7 @@
       },
       {
         "label": "Hizmet tarihi",
-        "body": "Başvurunun kapsadığı hizmet aralığı."
+        "body": "Hasar dosyasının kapsadığı hizmet aralığı."
       },
       {
         "label": "Satır ve sürüm",
@@ -625,8 +625,8 @@
     ],
     "actions": [
       {
-        "label": "Yeni claim",
-        "body": "Kurumunuzun başvuruya uygun vakalarını seçebileceğiniz formu açar. Vaka seçimi klinik ayrıntıları burada göstermez."
+        "label": "Yeni hasar",
+        "body": "Kurumunuzun hasar açmaya uygun vakalarını seçebileceğiniz formu açar. Vaka seçimi klinik ayrıntıları burada göstermez."
       },
       {
         "label": "Sonraki / Önceki",
@@ -644,7 +644,7 @@
       },
       {
         "label": "Gönderildi",
-        "body": "Başvuru gönderildi; ayrıntı sayfasından güncel durumunu izleyin."
+        "body": "Hasar dosyası gönderildi; ayrıntı sayfasından güncel durumunu izleyin."
       },
       {
         "label": "Otomatik değerlendirildi",
@@ -672,34 +672,34 @@
       },
       {
         "label": "Reddedildi",
-        "body": "Ret gerekçesini ayrıntıdan görün. Bu başvuru faturalanamaz."
+        "body": "Ret gerekçesini ayrıntıdan görün. Bu hasar dosyası faturalanamaz."
       },
       {
         "label": "Faturalandı",
-        "body": "Başvuru bir faturaya bağlandı. Ödeme durumunu ayrıca izleyin."
+        "body": "Hasar dosyası bir faturaya bağlandı. Ödeme durumunu ayrıca izleyin."
       },
       {
         "label": "Partiye alındı",
-        "body": "Başvurunun faturası icmale alındı; ödeme durumu ayrıca izlenir."
+        "body": "Hasar dosyasının faturası icmale alındı; ödeme durumu ayrıca izlenir."
       },
       {
         "label": "Ödendi",
-        "body": "Başvuruyla ilgili ödeme mutabakatı kaydedildi."
+        "body": "Hasar dosyasıyla ilgili ödeme mutabakatı kaydedildi."
       },
       {
         "label": "İptal edildi",
-        "body": "Başvuru iptal edildi; faturalanamaz."
+        "body": "Hasar dosyası iptal edildi; faturalanamaz."
       },
       {
         "label": "Ödenmeden kapandı",
-        "body": "Başvuru ödenmeden kapandı; ayrıntıdan karar geçmişini görebilirsiniz."
+        "body": "Hasar dosyası ödenmeden kapandı; ayrıntıdan karar geçmişini görebilirsiniz."
       }
     ]
   },
 
   "claimNew": {
-    "title": "Yeni claim",
-    "purpose": "Kurumunuzun başvuruya uygun vakalarından birini seçip gösterilen hizmetler için miktar ve istediğiniz tutarı girin. Bu sayfa taslak açar; gönderim başvurunun kendi sayfasında ayrı bir adımdır.",
+    "title": "Yeni hasar",
+    "purpose": "Kurumunuzun hasar açmaya uygun vakalarından birini seçip gösterilen hizmetler için miktar ve istediğiniz tutarı girin. Bu sayfa taslak açar; gönderim hasar dosyasının kendi sayfasında ayrı bir adımdır.",
     "sections": [
       {
         "label": "Faturalandırılacak vaka",
@@ -721,7 +721,7 @@
       },
       {
         "label": "Taslağı oluştur",
-        "body": "Alanlar geçerliyse claim taslağını kaydeder ve ayrıntı sayfasını açar. İncelemeye göndermek için oradaki Gönder işlemini ayrıca kullanın."
+        "body": "Alanlar geçerliyse hasar taslağını kaydeder ve ayrıntı sayfasını açar. İncelemeye göndermek için oradaki Gönder işlemini ayrıca kullanın."
       },
       {
         "label": "Yeniden dene",
@@ -735,8 +735,8 @@
   },
 
   "claim": {
-    "title": "Claim",
-    "purpose": "Başvurunun satırlarını, kararlarını ve varsa faturaya hazır olma durumunu görün. Düzenleme, gönderme ve iptal işlemleri yalnızca ilgili yetkisi olan kullanıcıya açılır; mali görünüm klinik ayrıntıları göstermez.",
+    "title": "Hasar dosyası",
+    "purpose": "Hasar dosyasının satırlarını, kararlarını ve varsa faturaya hazır olma durumunu görün. Düzenleme, gönderme ve iptal işlemleri yalnızca ilgili yetkisi olan kullanıcıya açılır; mali görünüm klinik ayrıntıları göstermez.",
     "sections": [
       {
         "label": "Neden inceleniyor",
@@ -748,11 +748,11 @@
       },
       {
         "label": "Düzeltme sürümü",
-        "body": "İade edilmiş başvuruda önceki sürüm okunur; düzeltme yeni taslakta yapılır. İade gerekçesini kontrol edin."
+        "body": "İade edilmiş hasar dosyasında önceki sürüm okunur; düzeltme yeni taslakta yapılır. İade gerekçesini kontrol edin."
       },
       {
         "label": "Faturaya hazırlık",
-        "body": "Onaylanan başvuruda fatura uygunluğu ve varsa engeller görünür. Hazır olması fatura oluşturulduğu veya ödeme yapıldığı anlamına gelmez."
+        "body": "Onaylanan hasar dosyasında fatura uygunluğu ve varsa engeller görünür. Hazır olması fatura oluşturulduğu veya ödeme yapıldığı anlamına gelmez."
       },
       {
         "label": "Sürümler",
@@ -766,23 +766,23 @@
       },
       {
         "label": "Satırları kaydet",
-        "body": "Yetkiniz varsa taslak veya iade edilmiş sürümdeki satır değişikliklerini kaydeder; başvuruyu göndermez."
+        "body": "Yetkiniz varsa taslak veya iade edilmiş sürümdeki satır değişikliklerini kaydeder; hasar dosyasını göndermez."
       },
       {
         "label": "Hazırlığı yenile",
-        "body": "Onaylanan başvurunun güncel fatura uygunluğunu yeniden kontrol eder; fatura oluşturmaz."
+        "body": "Onaylanan hasar dosyasının güncel fatura uygunluğunu yeniden kontrol eder; fatura oluşturmaz."
       },
       {
         "label": "Hakediş ve faturalama",
-        "body": "Başvurunun fatura kapsamına alınıp alınamayacağını hakedişte kontrol etmek için açın."
+        "body": "Hasar dosyasının fatura kapsamına alınıp alınamayacağını hakedişte kontrol etmek için açın."
       },
       {
         "label": "İptal et",
-        "body": "Yetkiniz varsa uygun durumdaki başvuruyu gerekçe koduyla iptal eder. İptal edilen başvuru faturalanamaz."
+        "body": "Yetkiniz varsa uygun durumdaki hasar dosyasını gerekçe koduyla iptal eder. İptal edilen hasar dosyası faturalanamaz."
       },
       {
         "label": "Yeniden dene",
-        "body": "Başvuru veya fatura uygunluğu yüklenmezse okumayı tekrar deneyin; bu düğme gönderim yapmaz."
+        "body": "Hasar dosyası veya fatura uygunluğu yüklenmezse okumayı tekrar deneyin; bu düğme gönderim yapmaz."
       }
     ],
     "statuses": [
@@ -792,7 +792,7 @@
       },
       {
         "label": "Gönderildi",
-        "body": "Başvuru gönderildi; ayrıntı sayfasından güncel durumunu izleyin."
+        "body": "Hasar dosyası gönderildi; ayrıntı sayfasından güncel durumunu izleyin."
       },
       {
         "label": "Otomatik değerlendirildi",
@@ -820,27 +820,27 @@
       },
       {
         "label": "Reddedildi",
-        "body": "Ret gerekçesini ayrıntıdan görün. Bu başvuru faturalanamaz."
+        "body": "Ret gerekçesini ayrıntıdan görün. Bu hasar dosyası faturalanamaz."
       },
       {
         "label": "Faturalandı",
-        "body": "Başvuru bir faturaya bağlandı. Ödeme durumunu ayrıca izleyin."
+        "body": "Hasar dosyası bir faturaya bağlandı. Ödeme durumunu ayrıca izleyin."
       },
       {
         "label": "Partiye alındı",
-        "body": "Başvurunun faturası icmale alındı; ödeme durumu ayrıca izlenir."
+        "body": "Hasar dosyasının faturası icmale alındı; ödeme durumu ayrıca izlenir."
       },
       {
         "label": "Ödendi",
-        "body": "Başvuruyla ilgili ödeme mutabakatı kaydedildi."
+        "body": "Hasar dosyasıyla ilgili ödeme mutabakatı kaydedildi."
       },
       {
         "label": "İptal edildi",
-        "body": "Başvuru iptal edildi; faturalanamaz."
+        "body": "Hasar dosyası iptal edildi; faturalanamaz."
       },
       {
         "label": "Ödenmeden kapandı",
-        "body": "Başvuru ödenmeden kapandı; ayrıntıdan karar geçmişini görebilirsiniz."
+        "body": "Hasar dosyası ödenmeden kapandı; ayrıntıdan karar geçmişini görebilirsiniz."
       }
     ]
   },
@@ -941,15 +941,15 @@
 
   "earnings": {
     "title": "Hakediş",
-    "purpose": "Seçtiğiniz dönemde karara bağlanan claim'ler ve bunların henüz faturalanmamış kısmı, para birimi başına. Faturanız bu rakama karşı doğrulanır.",
+    "purpose": "Seçtiğiniz dönemde karara bağlanan hasarlar ve bunların henüz faturalanmamış kısmı, para birimi başına. Faturanız bu rakama karşı doğrulanır.",
     "sections": [
       {
         "label": "Duruma göre",
-        "body": "Dönemdeki claim'ler durumlarına göre: adet ve onaylanan tutar. Her satır sunucunun sayımıdır."
+        "body": "Dönemdeki hasarlar durumlarına göre: adet ve onaylanan tutar. Her satır sunucunun sayımıdır."
       },
       {
         "label": "Onaylanan",
-        "body": "Dönemde karara bağlanan claim'lerin onaylanan toplamı."
+        "body": "Dönemde karara bağlanan hasarların onaylanan toplamı."
       },
       {
         "label": "Kesintiler",
@@ -963,7 +963,7 @@
     "actions": [
       {
         "label": "Yeni fatura",
-        "body": "O para birimindeki faturalanabilir claim'lerle yeni fatura formunu açar."
+        "body": "O para birimindeki faturalanabilir hasarlarla yeni fatura formunu açar."
       },
       {
         "label": "Faturalar",
@@ -1002,7 +1002,7 @@
       },
       {
         "label": "Dağıtım toplamı",
-        "body": "Faturaya bağladığınız claim tutarlarının toplamı. Sunucu hesaplar ve fatura toplamıyla tolerans içinde eşleşmesi gerekir."
+        "body": "Faturaya bağladığınız hasar tutarlarının toplamı. Sunucu hesaplar ve fatura toplamıyla tolerans içinde eşleşmesi gerekir."
       },
       {
         "label": "İcmal",
@@ -1048,7 +1048,7 @@
 
   "invoiceNew": {
     "title": "Yeni fatura",
-    "purpose": "Faturanın başlığını girersiniz: numara, tarih, matrah, KDV ve ödenecek toplam. Claim dağıtımı ve fatura görseli, fatura oluştuktan sonra kendi sayfasında yapılır.",
+    "purpose": "Faturanın başlığını girersiniz: numara, tarih, matrah, KDV ve ödenecek toplam. Hasarlara dağıtım ve fatura görseli, fatura oluştuktan sonra kendi sayfasında yapılır.",
     "guideSteps": [
       {
         "label": "Fatura no",
@@ -1083,7 +1083,7 @@
       },
       {
         "label": "Ödenecek toplam",
-        "body": "Faturanın toplamı. Claim dağıtımınızın bu tutarla tolerans içinde eşleşmesi gerekir."
+        "body": "Faturanın toplamı. Hasarlara dağıtımınızın bu tutarla tolerans içinde eşleşmesi gerekir."
       },
       {
         "label": "Not",
@@ -1107,8 +1107,8 @@
         "body": "Faturanın dosyası. Dosya taranır; ödeyen kurum görseli zorunlu tutuyorsa gönderim onu ister."
       },
       {
-        "label": "Claim dağıtımı",
-        "body": "Faturanızı hangi claim'lere, ne kadar dağıttığınız. Bir claim'in onaylı toplamının üstünde dağıtım sunucu tarafından reddedilir."
+        "label": "Hasarlara dağıtım",
+        "body": "Faturanızı hangi hasarlara, ne kadar dağıttığınız. Bir hasarın onaylı toplamının üstünde dağıtım sunucu tarafından reddedilir."
       },
       {
         "label": "Gönder",
@@ -1126,8 +1126,8 @@
         "body": "Faturanın dosyası. Dosya taranır; ödeyen kurum görseli zorunlu tutuyorsa gönderim onu ister."
       },
       {
-        "label": "Claim dağıtımı",
-        "body": "Faturanızı hangi claim'lere, ne kadar dağıttığınız. Bir claim'in onaylı toplamının üstünde dağıtım sunucu tarafından reddedilir."
+        "label": "Hasarlara dağıtım",
+        "body": "Faturanızı hangi hasarlara, ne kadar dağıttığınız. Bir hasarın onaylı toplamının üstünde dağıtım sunucu tarafından reddedilir."
       },
       {
         "label": "Fark",
@@ -1145,7 +1145,7 @@
       },
       {
         "label": "Dağıtımı kaydet",
-        "body": "Claim dağıtımının tamamını birden kaydeder. Kaydettikten sonra dağıtım toplamı ve fark yenilenir."
+        "body": "Hasarlara dağıtımın tamamını birden kaydeder. Kaydettikten sonra dağıtım toplamı ve fark yenilenir."
       },
       {
         "label": "Gönder",
@@ -1157,7 +1157,7 @@
       },
       {
         "label": "İptal et",
-        "body": "Taslak ya da iade edilmiş faturayı geri çeker. Dağıtılan claim'ler yeniden faturalanabilir hâle gelir."
+        "body": "Taslak ya da iade edilmiş faturayı geri çeker. Dağıtılan hasarlar yeniden faturalanabilir hâle gelir."
       }
     ],
     "statuses": [

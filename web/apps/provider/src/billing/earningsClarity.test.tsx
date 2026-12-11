@@ -59,7 +59,7 @@ describe('selected claim and period earnings', () => {
     const source = api.world.claims.find((row) => row.id === claimId)!;
     const readiness = await services.ops.claims.readiness(tenantId, claimId);
     expect(within(card).getByText(source.reference)).toBeInTheDocument();
-    expect(within(card).getByRole('link', { name: 'Dosya ayrıntılarını aç' })).toHaveAttribute(
+    expect(within(card).getByRole('link', { name: 'Hasar dosyasını aç' })).toHaveAttribute(
       'href',
       `/claims/${claimId}`,
     );
@@ -77,7 +77,7 @@ describe('selected claim and period earnings', () => {
       formatMoney(readiness.approvedTotal, readiness.currencyCode),
     );
     expect(
-      within(card).getByRole('button', { name: 'Bu claim için fatura hazırla' }),
+      within(card).getByRole('button', { name: 'Bu hasar için fatura hazırla' }),
     ).toBeInTheDocument();
     await user.click(within(card).getByTestId('selected-claim-clear'));
     await waitFor(() => expect(screen.queryByTestId('selected-claim-context')).toBeNull());
@@ -103,12 +103,12 @@ describe('selected claim and period earnings', () => {
     await act(async () => history.push(`/billing?claimId=${nextClaimId}`));
     await waitFor(() => expect(within(card).getByText(next.reference)).toBeInTheDocument());
     expect(within(card).queryByText(first.reference)).toBeNull();
-    expect(within(card).getByRole('link', { name: 'Dosya ayrıntılarını aç' })).toHaveAttribute(
+    expect(within(card).getByRole('link', { name: 'Hasar dosyasını aç' })).toHaveAttribute(
       'href',
       `/claims/${nextClaimId}`,
     );
     expect(
-      within(card).getByRole('button', { name: 'Bu claim için fatura hazırla' }),
+      within(card).getByRole('button', { name: 'Bu hasar için fatura hazırla' }),
     ).toBeInTheDocument();
   });
 });

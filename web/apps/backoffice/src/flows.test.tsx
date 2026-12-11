@@ -72,10 +72,10 @@ describe('login and guards', () => {
       level: 1,
     });
     expect(history.location.pathname).toBe('/');
-    // The code lives in its own span so a narrow header can drop it; the badge still says both.
-    expect(screen.getByTitle('Aktif kurum: Demo Sigorta A.Ş. (DEMO_B)')).toHaveTextContent(
-      'Demo Sigorta A.Ş. · DEMO_B',
-    );
+    // The badge reads the institution name; the code stays in its title, not in the text.
+    const badge = screen.getByTitle('Aktif kurum: Demo Sigorta A.Ş. (DEMO_B)');
+    expect(badge).toHaveTextContent('Demo Sigorta A.Ş.');
+    expect(badge).not.toHaveTextContent('DEMO_B');
   });
 });
 

@@ -132,9 +132,13 @@ describe('member detail', () => {
 
     await user.click(screen.getByRole('tab', { name: 'Haklar' }));
     const entitlements = await screen.findByTestId('entitlement-table');
-    // Balances are decimal text, so a session count reads "12" and money keeps its code.
+    // Balances read as the member app reads them: money grouped with two decimals and its
+    // code in every bucket, any other unit followed by its word.
     expect(within(entitlements).getAllByRole('row').length).toBeGreaterThan(1);
-    expect(entitlements.textContent).toMatch(/TRY/);
+    const text = entitlements.textContent ?? '';
+    expect(text).toMatch(/\d,\d{2} TRY/);
+    expect(text).not.toMatch(/\d{4,}(?:\.\d+)? TRY/);
+    expect(text).toMatch(/\d seans/);
   });
 
   it('runs an eligibility check and explains the answer', async () => {
@@ -165,5 +169,45 @@ describe('member detail', () => {
     await screen.findByRole('tab', { name: 'Kimlik' });
     expect(Object.keys(localStorage)).toHaveLength(0);
     expect(Object.keys(sessionStorage)).toHaveLength(0);
+  });
+});
+
+describe('the Sağlık tab total of a claim past its decision', () => {
+  it('says the claim is decided and where its amount is, instead of "Karar bekliyor"', async () => {
+    const tenantId = api.world.tenants[0]!.id;
+    const claim = api.world.claims.find((c) => c.tenantId === tenantId && c.status === 'APPROVED');
+    expect(claim, 'fixture: no approved claim').toBeDefined();
+    // Invoiced is past the decision: the readiness read no longer answers it.
+    claim!.status = 'INVOICED';
+    mount(`/people/${claim!.personId}`);
+    const user = await login('sponsor.hr');
+    await user.click(await screen.findByRole('tab', { name: 'Sağlık' }));
+    const table = await screen.findByTestId('person-claims');
+    const row = await waitFor(() => {
+      const found = within(table)
+        .getAllByRole('row')
+        .find((r) => r.textContent?.includes(claim!.reference));
+      expect(found).toBeDefined();
+      return found!;
+    });
+    expect(within(row).getByText('Karara bağlandı; tutar dosyada')).toBeInTheDocument();
+    expect(within(row).queryByText('Karar bekliyor')).toBeNull();
+  });
+});
+
+describe('the reimbursements tab', () => {
+  it('is absent for a role that cannot list reimbursements', async () => {
+    const { person } = principal();
+    mount(`/people/${person.id}`);
+    await login('admin.a');
+    await screen.findByRole('tab', { name: 'Kimlik' });
+    expect(screen.queryByRole('tab', { name: 'Geri ödemeler' })).toBeNull();
+  });
+
+  it('is offered to the financial reviewer, whose grant the list is read under', async () => {
+    const { person } = principal();
+    mount(`/people/${person.id}`);
+    await login('financial.reviewer');
+    expect(await screen.findByRole('tab', { name: 'Geri ödemeler' })).toBeInTheDocument();
   });
 });

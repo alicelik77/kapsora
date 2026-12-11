@@ -47,6 +47,9 @@ const CUT_REASONS = [
   'DOCUMENT_MISSING',
 ];
 
+/** The statuses whose stored batch totals have been written by the batch decision. */
+const DECIDED_BATCH = new Set<string>(['DECIDED', 'SETTLING', 'CLOSED']);
+
 /**
  * One icmal in front of the payer: every invoice with the decision it has and the form for
  * the one it does not, the server's totals line beneath, and the close that the server
@@ -201,6 +204,12 @@ function BatchReviewContent({
   const reviewable =
     canReview && (record.status === 'SUBMITTED' || record.status === 'UNDER_REVIEW');
   const pending = record.invoices.filter((i) => !i.decision).length;
+  // The batch's own approved, cut, returned and rejected totals are written when the batch is
+  // decided. Before that they are not a running result: the per-decision table beside them is,
+  // so the stored figures read as "not decided yet" instead of a zero that looks like a verdict.
+  const decided = DECIDED_BATCH.has(record.status);
+  const storedTotals = (amount: string) =>
+    decided ? formatMoney(amount, record.currencyCode) : '—';
   const opened = open ? record.invoices.find((i) => i.invoiceId === open) : undefined;
   const lookup = invoiceSearch.trim().toLocaleLowerCase(i18n.language);
   const visibleInvoices = record.invoices.filter(
@@ -405,7 +414,7 @@ function BatchReviewContent({
               <TBody>
                 {visibleInvoices.map((inv) => (
                   <TR key={inv.id} data-testid="review-row">
-                    <TD className="font-mono text-xs">
+                    <TD className="font-mono text-xs whitespace-nowrap">
                       {inv.invoiceNumber}
                       <span className="text-fg-muted block font-sans">
                         {formatDate(inv.invoiceDate)}
@@ -497,31 +506,38 @@ function BatchReviewContent({
           </div>
         ) : summary.data && !summary.isFetching ? (
           <div className="mt-3 grid gap-4 md:grid-cols-2" data-testid="batch-totals">
-            <dl className="max-w-sm grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
-              <dt className="text-fg-muted">{t('billing.totals.submitted')}</dt>
-              <dd className="text-right font-mono tabular-nums" data-testid="total-submitted">
-                {formatMoney(summary.data.batch.submittedTotal, record.currencyCode)}
-              </dd>
-              <dt className="font-medium">{t('billing.totals.approved')}</dt>
-              <dd
-                className="text-right font-mono font-semibold tabular-nums"
-                data-testid="total-approved"
-              >
-                {formatMoney(summary.data.batch.approvedTotal, record.currencyCode)}
-              </dd>
-              <dt className="text-fg-muted">{t('billing.totals.cut')}</dt>
-              <dd className="text-right font-mono tabular-nums" data-testid="total-cut">
-                {formatMoney(summary.data.batch.cutTotal, record.currencyCode)}
-              </dd>
-              <dt className="text-fg-muted">{t('billing.totals.returned')}</dt>
-              <dd className="text-right font-mono tabular-nums" data-testid="total-returned">
-                {formatMoney(summary.data.batch.returnedTotal, record.currencyCode)}
-              </dd>
-              <dt className="text-fg-muted">{t('billing.totals.rejected')}</dt>
-              <dd className="text-right font-mono tabular-nums" data-testid="total-rejected">
-                {formatMoney(summary.data.batch.rejectedTotal, record.currencyCode)}
-              </dd>
-            </dl>
+            <div className="self-start">
+              <dl className="max-w-sm grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1 text-sm">
+                <dt className="text-fg-muted">{t('billing.totals.submitted')}</dt>
+                <dd className="text-right font-mono tabular-nums" data-testid="total-submitted">
+                  {formatMoney(summary.data.batch.submittedTotal, record.currencyCode)}
+                </dd>
+                <dt className="font-medium">{t('billing.totals.approved')}</dt>
+                <dd
+                  className="text-right font-mono font-semibold tabular-nums"
+                  data-testid="total-approved"
+                >
+                  {storedTotals(summary.data.batch.approvedTotal)}
+                </dd>
+                <dt className="text-fg-muted">{t('billing.totals.cut')}</dt>
+                <dd className="text-right font-mono tabular-nums" data-testid="total-cut">
+                  {storedTotals(summary.data.batch.cutTotal)}
+                </dd>
+                <dt className="text-fg-muted">{t('billing.totals.returned')}</dt>
+                <dd className="text-right font-mono tabular-nums" data-testid="total-returned">
+                  {storedTotals(summary.data.batch.returnedTotal)}
+                </dd>
+                <dt className="text-fg-muted">{t('billing.totals.rejected')}</dt>
+                <dd className="text-right font-mono tabular-nums" data-testid="total-rejected">
+                  {storedTotals(summary.data.batch.rejectedTotal)}
+                </dd>
+              </dl>
+              {decided ? null : (
+                <p className="text-fg-muted mt-2 max-w-sm text-xs" data-testid="totals-undecided">
+                  {t('billing.office.totalsUndecided')}
+                </p>
+              )}
+            </div>
             {!wide ? (
               <ul className="grid gap-2" data-testid="decision-breakdown">
                 {[

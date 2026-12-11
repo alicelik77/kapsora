@@ -156,7 +156,7 @@ it('keeps another claim dialog open when an earlier rejection settles', async ()
   expect(
     within(screen.getByRole('dialog')).getByRole('textbox', { name: /Gerekçe kodu/ }),
   ).toHaveValue('B_ONLY');
-  expect(screen.queryByText('Claim reddedildi.')).toBeNull();
+  expect(screen.queryByText('Hasar dosyası reddedildi.')).toBeNull();
 });
 
 it('does not announce a late line save after navigating to another claim', async () => {
@@ -206,12 +206,12 @@ it('approves after deciding the current claim and shows feedback', async () => {
   await user.click(within(dialog).getByRole('button', { name: 'Onayla' }));
   await waitFor(() => expect(approve).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(claim.status).toBe('APPROVED'));
-  expect(await screen.findByText('Claim onaylandı.')).toBeInTheDocument();
+  expect(await screen.findByText('Hasar dosyası onaylandı.')).toBeInTheDocument();
 });
 
 it.each([
-  ['Reddet', 'Claim reddedildi.', 'REJECTED'],
-  ['İade et', 'Claim iade edildi; düzeltme sürümü açıldı.', 'RETURNED'],
+  ['Reddet', 'Hasar dosyası reddedildi.', 'REJECTED'],
+  ['İade et', 'Hasar dosyası iade edildi; düzeltme sürümü açıldı.', 'RETURNED'],
 ] as const)('shows current-claim feedback for %s', async (action, feedback, status) => {
   const claim = financialClaim();
   const { user } = await mount(claim.id, true);
@@ -222,4 +222,30 @@ it.each([
   await waitFor(() => expect(claim.status).toBe(status));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(await screen.findByText(feedback)).toBeInTheDocument();
+});
+
+it('titles a decided claim’s exceptions as what the system found, and names the reasons', async () => {
+  const claim = api.world.claims.find((row) => row.status === 'APPROVED')!;
+  const version = api.world.claimVersions.find((row) => row.claimId === claim.id)!;
+  version.exceptions = [
+    { lineNo: 2, code: 'RULE_FINANCIAL_REVIEW', stage: 'FINANCIAL', detail: 'HIGH_AMOUNT' },
+  ];
+  await mount(claim.id);
+  await onClaim(claim.reference);
+  const exceptions = await screen.findByTestId('claim-exceptions');
+  expect(within(exceptions).getByText('Gönderimde sistemin değerlendirmesi')).toBeInTheDocument();
+  expect(within(exceptions).queryByText('Neden inceleniyor')).toBeNull();
+  const lines = await screen.findByTestId('claim-lines');
+  await waitFor(() => expect(lines.textContent).toContain('Otomatik onay'));
+  expect(lines.textContent).toContain('Provizyon kapsamında');
+  expect(lines.textContent).not.toContain('AUTO_APPROVED');
+  expect(lines.textContent).not.toContain('WITHIN_AUTHORIZATION');
+});
+
+it('keeps the review title on a claim still under review', async () => {
+  const claim = financialClaim();
+  await mount(claim.id);
+  await onClaim(claim.reference);
+  const exceptions = await screen.findByTestId('claim-exceptions');
+  expect(within(exceptions).getByText('Neden inceleniyor')).toBeInTheDocument();
 });

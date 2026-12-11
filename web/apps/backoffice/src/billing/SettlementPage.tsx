@@ -26,6 +26,8 @@ import {
   useCreatePaymentRecord,
   useSettlement,
 } from './queries';
+import { settlementOverdue } from './overdue';
+import { DueDate } from './SettlementDue';
 import { settlementTone } from './status';
 
 /**
@@ -135,9 +137,16 @@ export function SettlementPage() {
         title={record.reference}
         description={record.providerName}
         actions={
-          <Badge tone={settlementTone(record.status)} data-testid="settlement-status">
-            {t(`billing.settlementStatus.${record.status}`)}
-          </Badge>
+          <span className="flex flex-wrap items-center gap-2">
+            <Badge tone={settlementTone(record.status)} data-testid="settlement-status">
+              {t(`billing.settlementStatus.${record.status}`)}
+            </Badge>
+            {settlementOverdue(record) ? (
+              <Badge tone="danger" data-testid="settlement-overdue">
+                {t('billing.office.overdue')}
+              </Badge>
+            ) : null}
+          </span>
         }
       />
       <p className="text-fg-muted text-sm">
@@ -184,7 +193,9 @@ export function SettlementPage() {
             {formatMoney(record.paidAmount, record.currencyCode)}
           </dd>
           <dt className="text-fg-muted">{t('billing.office.due')}</dt>
-          <dd className="text-right">{formatDate(record.dueDate)}</dd>
+          <dd className="text-right">
+            <DueDate settlement={record} />
+          </dd>
         </dl>
         <p className="text-fg-muted mt-2 text-xs">{t('billing.totals.arithmetic')}</p>
       </Card>

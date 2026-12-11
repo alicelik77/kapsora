@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDate, formatDateTime, formatMoney, formatNumber } from './format';
+import { formatDate, formatDateTime, formatMoney, formatNumber, formatQuantity } from './format';
 import { fieldErrorMessage, initI18n, problemMessage } from './index';
 
 describe('formatting', () => {
@@ -84,6 +84,17 @@ describe('formatting', () => {
     expect(formatMoney('1.', 'TRY')).toBe('1,00 TRY');
     for (const input of [' ', 'abc', '0x10', '1e100', '1e-100', '9'.repeat(129), '1e999', '1,25'])
       expect(formatMoney(input, 'TRY')).toBe('');
+  });
+
+  it('groups quantities exactly as sent, from strings or whole numbers', () => {
+    expect(formatQuantity(38800)).toBe('38.800');
+    expect(formatQuantity('38800.000000')).toBe('38.800');
+    expect(formatQuantity('2.50')).toBe('2,5');
+    expect(formatQuantity('-1200', {}, 2)).toBe('-1.200,00');
+    expect(formatQuantity(10)).toBe('10');
+    expect(formatQuantity(1200, { locale: 'en-US' })).toBe('1,200');
+    expect(formatQuantity(null)).toBe('');
+    expect(formatQuantity('n/a')).toBe('n/a');
   });
 
   it('formats numbers with locale separators', () => {
