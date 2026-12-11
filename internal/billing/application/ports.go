@@ -260,6 +260,8 @@ type NewInvoiceRow struct {
 	DocumentID          *uuid.UUID
 	Notes               *string
 	ActorID             *uuid.UUID
+	// CreatedAt is the service clock's moment of the create; nil leaves it to the database.
+	CreatedAt *time.Time
 }
 
 // UpdateInvoiceRow is the header of a draft as it is rewritten. Every column the command owns

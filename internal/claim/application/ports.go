@@ -210,6 +210,7 @@ type LineRecord struct {
 	LineNo              int
 	ServiceDefinitionID uuid.UUID
 	ServiceCode         *string
+	ServiceName         *string // the catalogue's name of the service, read with the line
 	UnitType            string
 	Quantity            string
 	UnitAmount          *string
@@ -290,6 +291,8 @@ type NewClaimRow struct {
 	ServiceDateTo          time.Time
 	Channel                string
 	ActorID                *uuid.UUID
+	// CreatedAt is the service clock's moment of the create; nil leaves it to the database.
+	CreatedAt *time.Time
 }
 
 // DraftRow is the header patch of a claim whose current version is still a draft.

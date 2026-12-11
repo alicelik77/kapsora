@@ -63,7 +63,7 @@ func (SettlementRepository) CreateSettlement(ctx context.Context, tx pgx.Tx, ten
 		CurrencyCode:           in.CurrencyCode, ApprovedAmount: in.ApprovedAmount,
 		WithheldAmount: in.WithheldAmount, PayableAmount: in.PayableAmount,
 		DueDate: dateParam(in.DueDate), SettlementMethod: in.SettlementMethod,
-		Status: in.Status, ActorID: optUUID(in.ActorID),
+		Status: in.Status, ActorID: optUUID(in.ActorID), CreatedAt: in.CreatedAt,
 	})
 	switch {
 	case isUniqueViolation(err, constraintSettlementReference):
@@ -348,6 +348,7 @@ func (SettlementRepository) CreatePaymentRecord(ctx context.Context, tx pgx.Tx,
 		ExternalReference:      in.ExternalReference, Amount: in.Amount,
 		CurrencyCode: in.CurrencyCode, PaidAt: in.PaidAt, Source: in.Source,
 		RecordedBy: optUUID(in.RecordedBy), Notes: in.Notes, ActorID: optUUID(in.ActorID),
+		CreatedAt: in.CreatedAt,
 	})
 	if isUniqueViolation(err, constraintPaymentReference) {
 		return application.PaymentRecordRecord{}, application.ErrPaymentReferenceTaken
@@ -413,7 +414,7 @@ func (SettlementRepository) CreateReimbursement(ctx context.Context, tx pgx.Tx,
 		ProviderOrganizationID: in.ProviderOrganizationID,
 		RequestedAmount:        in.RequestedAmount, CurrencyCode: in.CurrencyCode,
 		BankAccountRefEnc: in.BankAccountRefEnc, BankAccountMasked: in.BankAccountMasked,
-		ActorID: optUUID(in.ActorID),
+		ActorID: optUUID(in.ActorID), CreatedAt: in.CreatedAt,
 	})
 	switch {
 	case isUniqueViolation(err, constraintReimbursementReference):

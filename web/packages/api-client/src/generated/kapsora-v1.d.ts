@@ -9675,6 +9675,12 @@ export interface components {
             /** Format: date-time */
             createdAt?: string;
             currencyCode: string;
+            /**
+             * @description `submittedAmount` minus `approvedAmount`, an exact decimal computed by the server:
+             *     zero on an APPROVE, the cut on a CUT, the whole submitted amount on a RETURN or a
+             *     REJECT. Present only on an invoice the payer has answered.
+             */
+            cutAmount?: string;
             /** Format: date-time */
             decidedAt?: string | null;
             /** Format: uuid */
@@ -10226,6 +10232,12 @@ export interface components {
             at?: string;
         };
         Claim: {
+            /**
+             * @description The sum of `approvedAmount` over the latest decision of every line, an exact decimal.
+             *     Present only when every line of the current version is decided and the lines share one
+             *     currency; absent otherwise.
+             */
+            approvedTotal?: string;
             /** Format: uuid */
             authorizationId?: string | null;
             /** Format: uuid */
@@ -10235,6 +10247,8 @@ export interface components {
             closedAt?: string | null;
             /** Format: date-time */
             createdAt: string;
+            /** @description The currency of the three totals. Present exactly when `approvedTotal` is. */
+            currencyCode?: string;
             currentVersionNo: number;
             domainCode: string;
             /** Format: uuid */
@@ -10251,6 +10265,16 @@ export interface components {
             id: string;
             /** @description The lines of the current version, with the decision each carries. */
             lines: components["schemas"]["ClaimLine"][];
+            /**
+             * @description The sum of `memberAmount` over the latest decision of every line, an exact decimal.
+             *     Present exactly when `approvedTotal` is.
+             */
+            memberTotal?: string;
+            /**
+             * @description The sum of `payerAmount` over the latest decision of every line, an exact decimal.
+             *     Present exactly when `approvedTotal` is.
+             */
+            payerTotal?: string;
             /** Format: uuid */
             personId: string;
             /** Format: uuid */
@@ -10525,6 +10549,12 @@ export interface components {
             serviceCode?: string | null;
             /** Format: uuid */
             serviceDefinitionId: string;
+            /**
+             * @description The catalogue name of the service, resolved on the way out from the claim's own
+             *     tenant, so that a reader who may not browse the catalogue still sees what was billed.
+             *     Absent when the definition cannot be read.
+             */
+            serviceName?: string;
             surgery?: components["schemas"]["ClaimSurgery"];
             unitAmount?: string | null;
             unitType: string;
@@ -16506,6 +16536,11 @@ export interface components {
             paymentReference?: string | null;
             /** Format: uuid */
             personId: string;
+            /**
+             * @description The display name of `providerOrganizationId`, read with the record for the same reason.
+             *     Absent on the answer of a command that read the header alone.
+             */
+            providerName?: string;
             /** Format: uuid */
             providerOrganizationId: string;
             /** Format: uuid */
@@ -16518,6 +16553,12 @@ export interface components {
             serviceDate: string;
             /** Format: uuid */
             serviceDefinitionId: string;
+            /**
+             * @description The catalogue name of `serviceDefinitionId`, read with the record so that the person
+             *     deciding the refund need not be allowed to browse the catalogue. Absent on the answer
+             *     of a command that read the header alone.
+             */
+            serviceName?: string;
             /**
              * Format: uuid
              * @description WP-I4-01's REIMBURSEMENT request, which carries the service and the date.
@@ -17371,8 +17412,16 @@ export interface components {
             lineNo: number;
             requestedAmount?: string | null;
             requestedQuantity: components["schemas"]["DecimalAmount"];
+            /**
+             * @description The catalogue code of `serviceDefinitionId`, read with the line from the request's
+             *     own tenant, so that a reviewer who may not browse the catalogue still sees which service
+             *     was asked for. Absent when the definition cannot be read.
+             */
+            serviceCode?: string;
             /** Format: uuid */
             serviceDefinitionId: string;
+            /** @description The catalogue name of `serviceDefinitionId`, read the same way as `serviceCode`. */
+            serviceName?: string;
             status: components["schemas"]["ServiceRequestItemStatus"];
             unitType: components["schemas"]["ServiceUnitType"];
         };

@@ -207,11 +207,15 @@ const createDocumentObject = `-- name: CreateDocumentObject :one
 
 INSERT INTO document.object (
     id, tenant_id, object_key, classification, original_filename, content_type,
-    owner_tenant_organization_id, owner_person_id, uploaded_by, created_by, updated_by)
+    owner_tenant_organization_id, owner_person_id, uploaded_by, created_by, updated_by,
+    created_at, updated_at, uploaded_at)
 VALUES ($1, $2, $3,
         $4, $5, $6,
         $7, $8, $9,
-        $9, $9)
+        $9, $9,
+        COALESCE($10::timestamptz, clock_timestamp()),
+        COALESCE($10::timestamptz, clock_timestamp()),
+        COALESCE($10::timestamptz, clock_timestamp()))
 RETURNING id, object_key, bucket, classification, original_filename, content_type,
           byte_size, sha256, scan_status, owner_tenant_organization_id, owner_person_id,
           duplicate_of_object_id, uploaded_by, uploaded_at, purged_at, created_at, row_version
@@ -227,6 +231,7 @@ type CreateDocumentObjectParams struct {
 	OwnerTenantOrganizationID uuid.NullUUID
 	OwnerPersonID             uuid.NullUUID
 	ActorID                   uuid.NullUUID
+	CreatedAt                 *time.Time
 }
 
 type CreateDocumentObjectRow struct {
@@ -273,7 +278,8 @@ type CreateDocumentObjectRow struct {
 // PromoteDocumentObject is the only statement that writes bucket = 'secure', and its
 // predicate carries the CLEAN verdict that earns it.
 // The id and the key are given rather than generated: the key contains the id, so they are
-// one decision made in one place.
+// one decision made in one place. created_at and uploaded_at are the service clock's moment
+// when one is passed, the same clock the object key's date comes from.
 func (q *Queries) CreateDocumentObject(ctx context.Context, arg CreateDocumentObjectParams) (CreateDocumentObjectRow, error) {
 	row := q.db.QueryRow(ctx, createDocumentObject,
 		arg.ID,
@@ -285,6 +291,7 @@ func (q *Queries) CreateDocumentObject(ctx context.Context, arg CreateDocumentOb
 		arg.OwnerTenantOrganizationID,
 		arg.OwnerPersonID,
 		arg.ActorID,
+		arg.CreatedAt,
 	)
 	var i CreateDocumentObjectRow
 	err := row.Scan(

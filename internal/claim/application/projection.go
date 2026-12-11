@@ -1,6 +1,7 @@
 package application
 
 import (
+	benefitdomain "github.com/celikbros/kapsora/internal/benefit/domain"
 	"github.com/celikbros/kapsora/internal/claim/domain"
 )
 
@@ -89,6 +90,44 @@ type ClaimView struct {
 	// from the frozen snapshot of the current version. It is the answer to "why is this
 	// claim in front of me", which is the first thing either reviewer's screen has to say.
 	Exceptions []ClaimException
+}
+
+// DecidedTotals is what was decided on a claim, summed over the head decision of every line of
+// its current version: approved, the payer's share and the member's share, exact decimals in
+// one currency.
+type DecidedTotals struct {
+	Approved     string
+	Payer        string
+	Member       string
+	CurrencyCode string
+}
+
+// Totals sums the latest decision of every line. It answers false while any line is still
+// undecided, when the claim has no line, when the lines are in more than one currency, or when
+// a stored figure cannot be read as an exact decimal: a total over part of a claim would read
+// as the whole of it.
+func (v ClaimView) Totals() (DecidedTotals, bool) {
+	if len(v.Lines) == 0 {
+		return DecidedTotals{}, false
+	}
+	approved, payer, member := zero(), zero(), zero()
+	currency := v.Lines[0].Line.CurrencyCode
+	for _, line := range v.Lines {
+		if line.Decision == nil || line.Line.CurrencyCode != currency {
+			return DecidedTotals{}, false
+		}
+		a, errA := benefitdomain.ParseQuantity(line.Decision.ApprovedAmount)
+		p, errP := benefitdomain.ParseQuantity(line.Decision.PayerAmount)
+		m, errM := benefitdomain.ParseQuantity(line.Decision.MemberAmount)
+		if errA != nil || errP != nil || errM != nil {
+			return DecidedTotals{}, false
+		}
+		approved, payer, member = approved.Add(a), payer.Add(p), member.Add(m)
+	}
+	return DecidedTotals{
+		Approved: approved.String(), Payer: payer.String(), Member: member.String(),
+		CurrencyCode: currency,
+	}, true
 }
 
 // ClaimPage is one page of claims, each already projected.

@@ -149,7 +149,7 @@ func (s *Service) CreateUpload(ctx context.Context, rc identity.RequestContext,
 			ID: objectID, ObjectKey: key, Classification: in.Classification,
 			OriginalFilename: domain.NormalizeFilename(in.OriginalFilename),
 			ContentType:      in.ContentType, OwnerOrganizationID: owner, OwnerPersonID: scope.PersonID,
-			ActorID: actorPtr(rc.Principal.ActorID),
+			ActorID: actorPtr(rc.Principal.ActorID), CreatedAt: timePtr(s.now().UTC()),
 		})
 		if err != nil {
 			return err

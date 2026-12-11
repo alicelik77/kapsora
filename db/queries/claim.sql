@@ -76,17 +76,22 @@ SELECT a.id
  FOR SHARE OF r;
 
 -- name: CreateClaim :one
+-- created_at is the service clock's moment when one is passed, so a claim is never raised
+-- after the version that submitted it.
 INSERT INTO claim.claim (
     tenant_id, reference, person_id, program_id, enrollment_id, provider_organization_id,
     domain_code, source_type, source_id, case_id, fulfilment_id, authorization_id,
-    service_date_from, service_date_to, channel, created_by, updated_by)
+    service_date_from, service_date_to, channel, created_by, updated_by,
+    created_at, updated_at)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('reference'), sqlc.arg('person_id'),
         sqlc.arg('program_id'), sqlc.arg('enrollment_id'),
         sqlc.arg('provider_organization_id'), sqlc.arg('domain_code'),
         sqlc.narg('source_type'), sqlc.narg('source_id'),
         sqlc.narg('case_id'), sqlc.narg('fulfilment_id'), sqlc.narg('authorization_id'),
         sqlc.arg('service_date_from'), sqlc.arg('service_date_to'), sqlc.arg('channel'),
-        sqlc.narg('actor_id'), sqlc.narg('actor_id'))
+        sqlc.narg('actor_id'), sqlc.narg('actor_id'),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()))
 RETURNING id, reference, person_id, program_id, enrollment_id, provider_organization_id,
           domain_code, source_type, source_id, case_id, fulfilment_id, authorization_id,
           current_version_no, status,
@@ -414,6 +419,7 @@ RETURNING id, version_id, line_no, service_definition_id, unit_type,
 -- Every money and quantity column leaves as `::text`, which is the exact decimal the numeric
 -- holds. A float on the way out would be a float in every figure computed from it.
 SELECT l.id, l.version_id, l.line_no, l.service_definition_id, d.code AS service_code,
+       d.name AS service_name,
        l.unit_type, trim_scale(l.quantity)::text AS quantity,
        COALESCE(trim_scale(l.unit_amount)::text, '')::text AS unit_amount,
        trim_scale(l.line_amount)::text AS line_amount, l.currency_code, l.diagnosis_id,

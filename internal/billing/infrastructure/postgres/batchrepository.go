@@ -72,7 +72,7 @@ func (BatchRepository) CreateBatch(ctx context.Context, tx pgx.Tx, tenantID uuid
 		PayerOrganizationID:    optUUID(in.PayerOrganizationID),
 		DomainCode:             in.DomainCode, CurrencyCode: in.CurrencyCode,
 		PeriodFrom: dateParam(in.PeriodFrom), PeriodTo: dateParam(in.PeriodTo),
-		ActorID: optUUID(in.ActorID),
+		ActorID: optUUID(in.ActorID), CreatedAt: in.CreatedAt,
 	})
 	if isUniqueViolation(err, constraintBatchReference) {
 		return application.BatchRecord{}, application.ErrBatchReferenceTaken

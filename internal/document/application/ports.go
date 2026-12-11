@@ -207,6 +207,8 @@ type NewObjectRow struct {
 	OwnerOrganizationID *uuid.UUID
 	OwnerPersonID       *uuid.UUID
 	ActorID             *uuid.UUID
+	// CreatedAt is the service clock's moment of the create; nil leaves it to the database.
+	CreatedAt *time.Time
 }
 
 // ObjectQuery is the repository-level document filter.

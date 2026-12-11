@@ -400,7 +400,7 @@ func (s *Service) createWithReference(ctx context.Context, tx pgx.Tx, rc identit
 			AuthorizationID: in.AuthorizationID,
 			ServiceDateFrom: domain.DateOnly(in.ServiceDateFrom),
 			ServiceDateTo:   domain.DateOnly(in.ServiceDateTo), Channel: channel,
-			ActorID: actorPtr(rc.Principal.ActorID),
+			ActorID: actorPtr(rc.Principal.ActorID), CreatedAt: timeRef(s.now()),
 		})
 		switch {
 		case err == nil:

@@ -417,6 +417,9 @@ func batchInvoiceBody(member application.BatchInvoiceRecord) kapsorav1.BatchInvo
 		code := member.ReasonCode
 		out.ReasonCode = &code
 	}
+	if cut, ok := member.CutAmount(); ok {
+		out.CutAmount = &cut
+	}
 	out.DecidedByDisplayName = member.DecidedByDisplayName
 	return out
 }

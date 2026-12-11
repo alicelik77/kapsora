@@ -108,14 +108,17 @@ const createClaim = `-- name: CreateClaim :one
 INSERT INTO claim.claim (
     tenant_id, reference, person_id, program_id, enrollment_id, provider_organization_id,
     domain_code, source_type, source_id, case_id, fulfilment_id, authorization_id,
-    service_date_from, service_date_to, channel, created_by, updated_by)
+    service_date_from, service_date_to, channel, created_by, updated_by,
+    created_at, updated_at)
 VALUES ($1, $2, $3,
         $4, $5,
         $6, $7,
         $8, $9,
         $10, $11, $12,
         $13, $14, $15,
-        $16, $16)
+        $16, $16,
+        COALESCE($17::timestamptz, clock_timestamp()),
+        COALESCE($17::timestamptz, clock_timestamp()))
 RETURNING id, reference, person_id, program_id, enrollment_id, provider_organization_id,
           domain_code, source_type, source_id, case_id, fulfilment_id, authorization_id,
           current_version_no, status,
@@ -140,6 +143,7 @@ type CreateClaimParams struct {
 	ServiceDateTo          pgtype.Date
 	Channel                string
 	ActorID                uuid.NullUUID
+	CreatedAt              *time.Time
 }
 
 type CreateClaimRow struct {
@@ -169,6 +173,8 @@ type CreateClaimRow struct {
 	RowVersion             int64
 }
 
+// created_at is the service clock's moment when one is passed, so a claim is never raised
+// after the version that submitted it.
 func (q *Queries) CreateClaim(ctx context.Context, arg CreateClaimParams) (CreateClaimRow, error) {
 	row := q.db.QueryRow(ctx, createClaim,
 		arg.TenantID,
@@ -187,6 +193,7 @@ func (q *Queries) CreateClaim(ctx context.Context, arg CreateClaimParams) (Creat
 		arg.ServiceDateTo,
 		arg.Channel,
 		arg.ActorID,
+		arg.CreatedAt,
 	)
 	var i CreateClaimRow
 	err := row.Scan(
@@ -1345,6 +1352,7 @@ func (q *Queries) ListClaimAdjustments(ctx context.Context, arg ListClaimAdjustm
 
 const listClaimLines = `-- name: ListClaimLines :many
 SELECT l.id, l.version_id, l.line_no, l.service_definition_id, d.code AS service_code,
+       d.name AS service_name,
        l.unit_type, trim_scale(l.quantity)::text AS quantity,
        COALESCE(trim_scale(l.unit_amount)::text, '')::text AS unit_amount,
        trim_scale(l.line_amount)::text AS line_amount, l.currency_code, l.diagnosis_id,
@@ -1368,6 +1376,7 @@ type ListClaimLinesRow struct {
 	LineNo              int32
 	ServiceDefinitionID uuid.UUID
 	ServiceCode         *string
+	ServiceName         *string
 	UnitType            string
 	Quantity            string
 	UnitAmount          string
@@ -1398,6 +1407,7 @@ func (q *Queries) ListClaimLines(ctx context.Context, arg ListClaimLinesParams) 
 			&i.LineNo,
 			&i.ServiceDefinitionID,
 			&i.ServiceCode,
+			&i.ServiceName,
 			&i.UnitType,
 			&i.Quantity,
 			&i.UnitAmount,

@@ -24,14 +24,19 @@
 
 -- name: CreateDocumentObject :one
 -- The id and the key are given rather than generated: the key contains the id, so they are
--- one decision made in one place.
+-- one decision made in one place. created_at and uploaded_at are the service clock's moment
+-- when one is passed, the same clock the object key's date comes from.
 INSERT INTO document.object (
     id, tenant_id, object_key, classification, original_filename, content_type,
-    owner_tenant_organization_id, owner_person_id, uploaded_by, created_by, updated_by)
+    owner_tenant_organization_id, owner_person_id, uploaded_by, created_by, updated_by,
+    created_at, updated_at, uploaded_at)
 VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('object_key'),
         sqlc.arg('classification'), sqlc.arg('original_filename'), sqlc.arg('content_type'),
         sqlc.narg('owner_tenant_organization_id'), sqlc.narg('owner_person_id'), sqlc.narg('actor_id'),
-        sqlc.narg('actor_id'), sqlc.narg('actor_id'))
+        sqlc.narg('actor_id'), sqlc.narg('actor_id'),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()))
 RETURNING id, object_key, bucket, classification, original_filename, content_type,
           byte_size, sha256, scan_status, owner_tenant_organization_id, owner_person_id,
           duplicate_of_object_id, uploaded_by, uploaded_at, purged_at, created_at, row_version;

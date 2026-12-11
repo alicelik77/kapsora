@@ -85,7 +85,7 @@ func (Repository) CreateClaim(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID
 		CaseID: optUUID(in.CaseID), FulfilmentID: optUUID(in.FulfilmentID),
 		AuthorizationID: optUUID(in.AuthorizationID),
 		ServiceDateFrom: dateParam(in.ServiceDateFrom), ServiceDateTo: dateParam(in.ServiceDateTo),
-		Channel: in.Channel, ActorID: optUUID(in.ActorID),
+		Channel: in.Channel, ActorID: optUUID(in.ActorID), CreatedAt: in.CreatedAt,
 	})
 	if isUniqueViolation(err, constraintReference) {
 		return application.ClaimRecord{}, application.ErrReferenceCollision
@@ -372,7 +372,8 @@ func (Repository) ListLines(ctx context.Context, tx pgx.Tx, tenantID, versionID 
 		out = append(out, application.LineRecord{
 			ID: row.ID, VersionID: row.VersionID, LineNo: int(row.LineNo),
 			ServiceDefinitionID: row.ServiceDefinitionID, ServiceCode: row.ServiceCode,
-			UnitType: row.UnitType, Quantity: row.Quantity,
+			ServiceName: row.ServiceName,
+			UnitType:    row.UnitType, Quantity: row.Quantity,
 			UnitAmount: emptyToNil(row.UnitAmount), LineAmount: row.LineAmount,
 			CurrencyCode: row.CurrencyCode, DiagnosisID: uuidPtr(row.DiagnosisID),
 			MedicalReportID: uuidPtr(row.MedicalReportID),

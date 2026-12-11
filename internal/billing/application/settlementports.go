@@ -272,6 +272,11 @@ type ReimbursementRecord struct {
 	PaidAt             *time.Time
 	CreatedAt          time.Time
 	RowVersion         int64
+	// ServiceName and ProviderName are the display names read with the row (empty after a
+	// create or a lock, which read the header alone), so a refund can be decided by somebody
+	// who may not browse the catalogue or the organization directory.
+	ServiceName  string
+	ProviderName string
 }
 
 // ReimbursementPage is one page of reimbursements.
@@ -295,6 +300,8 @@ type NewSettlementRow struct {
 	SettlementMethod       string
 	Status                 string
 	ActorID                *uuid.UUID
+	// CreatedAt is the service clock's moment of the create; nil leaves it to the database.
+	CreatedAt *time.Time
 }
 
 // ApproveSettlementRow is who approved and who checked.
@@ -319,6 +326,9 @@ type NewPaymentRecordRow struct {
 	RecordedBy             *uuid.UUID
 	Notes                  *string
 	ActorID                *uuid.UUID
+	// CreatedAt is the service clock's moment the payment was entered; nil leaves it to the
+	// database.
+	CreatedAt *time.Time
 }
 
 // NewReimbursementRow is the header as it is written. `BankAccountRefEnc` is the platform
@@ -338,6 +348,8 @@ type NewReimbursementRow struct {
 	BankAccountRefEnc      []byte
 	BankAccountMasked      string
 	ActorID                *uuid.UUID
+	// CreatedAt is the service clock's moment of the create; nil leaves it to the database.
+	CreatedAt *time.Time
 }
 
 // DecideReimbursementRow is the decision as it is written: the status the figure implies, the

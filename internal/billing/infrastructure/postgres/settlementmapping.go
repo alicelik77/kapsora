@@ -133,6 +133,8 @@ type reimbursementFields struct {
 	CreatedAt              time.Time
 	RowVersion             int64
 	DuplicateOfReference   *string
+	ServiceName            *string
+	ProviderName           *string
 }
 
 func createdReimbursementRow(r sqlcgen.CreateReimbursementRow) reimbursementFields {
@@ -200,6 +202,12 @@ func reimbursementOf(r reimbursementFields) application.ReimbursementRecord {
 	}
 	if r.DuplicateOfReference != nil {
 		out.DuplicateReference = *r.DuplicateOfReference
+	}
+	if r.ServiceName != nil {
+		out.ServiceName = *r.ServiceName
+	}
+	if r.ProviderName != nil {
+		out.ProviderName = *r.ProviderName
 	}
 	return out
 }

@@ -145,6 +145,7 @@ func (s *Service) createBatchWithReference(ctx context.Context, tx pgx.Tx,
 			PayerOrganizationID: in.PayerOrganizationID, DomainCode: validated.DomainCode,
 			CurrencyCode: validated.CurrencyCode, PeriodFrom: validated.Period.From,
 			PeriodTo: validated.Period.To, ActorID: actorPtr(rc.Principal.ActorID),
+			CreatedAt: timeRef(s.now()),
 		})
 		if err == nil {
 			return record, nil

@@ -31247,6 +31247,18 @@ components:
         serviceDefinitionId:
           type: string
           format: uuid
+        serviceCode:
+          type: string
+          description: 'The catalogue code of `serviceDefinitionId`, read with the line from the request''s
+
+            own tenant, so that a reviewer who may not browse the catalogue still sees which service
+
+            was asked for. Absent when the definition cannot be read.
+
+            '
+        serviceName:
+          type: string
+          description: The catalogue name of `serviceDefinitionId`, read the same way as `serviceCode`.
         requestedQuantity:
           $ref: '#/components/schemas/DecimalAmount'
         unitType:
@@ -39372,6 +39384,15 @@ components:
           - string
           - 'null'
           description: The catalogue code of the service, resolved on the way out.
+        serviceName:
+          type: string
+          description: 'The catalogue name of the service, resolved on the way out from the claim''s own
+
+            tenant, so that a reader who may not browse the catalogue still sees what was billed.
+
+            Absent when the definition cannot be read.
+
+            '
         unitType:
           type: string
           pattern: ^[A-Z][A-Z0-9_]{1,31}$
@@ -39646,6 +39667,33 @@ components:
             objected to.
 
             '
+        approvedTotal:
+          type: string
+          description: 'The sum of `approvedAmount` over the latest decision of every line, an exact decimal.
+
+            Present only when every line of the current version is decided and the lines share one
+
+            currency; absent otherwise.
+
+            '
+        payerTotal:
+          type: string
+          description: 'The sum of `payerAmount` over the latest decision of every line, an exact decimal.
+
+            Present exactly when `approvedTotal` is.
+
+            '
+        memberTotal:
+          type: string
+          description: 'The sum of `memberAmount` over the latest decision of every line, an exact decimal.
+
+            Present exactly when `approvedTotal` is.
+
+            '
+        currencyCode:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: The currency of the three totals. Present exactly when `approvedTotal` is.
         createdAt:
           type: string
           format: date-time
@@ -43258,6 +43306,15 @@ components:
             convention.
 
             '
+        cutAmount:
+          type: string
+          description: '`submittedAmount` minus `approvedAmount`, an exact decimal computed by the server:
+
+            zero on an APPROVE, the cut on a CUT, the whole submitted amount on a RETURN or a
+
+            REJECT. Present only on an invoice the payer has answered.
+
+            '
         reasonCode:
           type:
           - string
@@ -44072,6 +44129,22 @@ components:
         providerOrganizationId:
           type: string
           format: uuid
+        serviceName:
+          type: string
+          description: 'The catalogue name of `serviceDefinitionId`, read with the record so that the person
+
+            deciding the refund need not be allowed to browse the catalogue. Absent on the answer
+
+            of a command that read the header alone.
+
+            '
+        providerName:
+          type: string
+          description: 'The display name of `providerOrganizationId`, read with the record for the same reason.
+
+            Absent on the answer of a command that read the header alone.
+
+            '
         requestedAmount:
           $ref: '#/components/schemas/DecimalAmount'
         approvedAmount:

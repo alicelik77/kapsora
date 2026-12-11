@@ -41,11 +41,13 @@ const createBatch = `-- name: CreateBatch :one
 
 INSERT INTO billing.batch (
     tenant_id, reference, provider_organization_id, payer_organization_id, domain_code,
-    currency_code, period_from, period_to, created_by, updated_by)
+    currency_code, period_from, period_to, created_by, updated_by, created_at, updated_at)
 VALUES ($1, $2, $3,
         $4, $5, $6,
         $7, $8, $9,
-        $9)
+        $9,
+        COALESCE($10::timestamptz, clock_timestamp()),
+        COALESCE($10::timestamptz, clock_timestamp()))
 RETURNING id, reference, provider_organization_id, payer_organization_id, domain_code,
           currency_code, period_from, period_to, status, submitted_at, submitted_by,
           decided_at, decided_by, invoice_count,
@@ -67,6 +69,7 @@ type CreateBatchParams struct {
 	PeriodFrom             pgtype.Date
 	PeriodTo               pgtype.Date
 	ActorID                uuid.NullUUID
+	CreatedAt              *time.Time
 }
 
 type CreateBatchRow struct {
@@ -104,6 +107,7 @@ type CreateBatchRow struct {
 // The statements never repeat a rule the schema already holds. The freeze is a trigger, the
 // one-live-batch-per-invoice rule is a partial unique index, and the totals reconcile through
 // a CHECK: what is below is only the shape of each command.
+// created_at is the service clock's moment when one is passed (see CreateInvoice).
 func (q *Queries) CreateBatch(ctx context.Context, arg CreateBatchParams) (CreateBatchRow, error) {
 	row := q.db.QueryRow(ctx, createBatch,
 		arg.TenantID,
@@ -115,6 +119,7 @@ func (q *Queries) CreateBatch(ctx context.Context, arg CreateBatchParams) (Creat
 		arg.PeriodFrom,
 		arg.PeriodTo,
 		arg.ActorID,
+		arg.CreatedAt,
 	)
 	var i CreateBatchRow
 	err := row.Scan(
@@ -205,7 +210,7 @@ INSERT INTO billing.invoice (
     tenant_id, provider_organization_id, payer_organization_id, source, invoice_number,
     invoice_date, fiscal_year, provider_tax_id_hash, currency_code, line_extension_amount,
     tax_amount, payable_amount, vat_rate, domain_code, supersedes_invoice_id, document_id,
-    notes, created_by, updated_by)
+    notes, created_by, updated_by, created_at, updated_at)
 VALUES ($1, $2,
         $3, $4, $5,
         $6, $7, $8,
@@ -213,7 +218,9 @@ VALUES ($1, $2,
         $11::text::numeric, $12::text::numeric,
         $13::text::numeric, $14,
         $15, $16, $17,
-        $18, $18)
+        $18, $18,
+        COALESCE($19::timestamptz, clock_timestamp()),
+        COALESCE($19::timestamptz, clock_timestamp()))
 RETURNING id, provider_organization_id, payer_organization_id, source, edocument_id,
           invoice_number, invoice_date, fiscal_year, currency_code,
           trim_scale(line_extension_amount)::text AS line_extension_amount,
@@ -243,6 +250,7 @@ type CreateInvoiceParams struct {
 	DocumentID             uuid.NullUUID
 	Notes                  *string
 	ActorID                uuid.NullUUID
+	CreatedAt              *time.Time
 }
 
 type CreateInvoiceRow struct {
@@ -284,6 +292,8 @@ type CreateInvoiceRow struct {
 // claim module's own command, because a status transition is a business rule and not a join.
 // The header, as entered. `provider_tax_id_hash` is copied from the directory by the caller;
 // it is the VKN's blind index and the plaintext never reaches this statement.
+// created_at is the service clock's moment when one is passed, so the invoice is entered when
+// the command says it was rather than when the database happened to run it.
 func (q *Queries) CreateInvoice(ctx context.Context, arg CreateInvoiceParams) (CreateInvoiceRow, error) {
 	row := q.db.QueryRow(ctx, createInvoice,
 		arg.TenantID,
@@ -304,6 +314,7 @@ func (q *Queries) CreateInvoice(ctx context.Context, arg CreateInvoiceParams) (C
 		arg.DocumentID,
 		arg.Notes,
 		arg.ActorID,
+		arg.CreatedAt,
 	)
 	var i CreateInvoiceRow
 	err := row.Scan(

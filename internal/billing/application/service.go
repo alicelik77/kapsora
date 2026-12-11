@@ -336,6 +336,12 @@ func actorPtr(id uuid.UUID) *uuid.UUID {
 	return &id
 }
 
+// timeRef is the service clock's moment as a create row carries it, in UTC.
+func timeRef(t time.Time) *time.Time {
+	t = t.UTC()
+	return &t
+}
+
 // fieldError builds a one-field validation error.
 func fieldError(field, code, message string) error {
 	ve := &domain.ValidationError{}

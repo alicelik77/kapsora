@@ -661,6 +661,14 @@ func reimbursementBody(rec application.ReimbursementRecord) kapsorav1.Reimbursem
 		reference := rec.DuplicateReference
 		out.DuplicateOfReference = &reference
 	}
+	if rec.ServiceName != "" {
+		name := rec.ServiceName
+		out.ServiceName = &name
+	}
+	if rec.ProviderName != "" {
+		name := rec.ProviderName
+		out.ProviderName = &name
+	}
 	if rec.DecisionReasonCode != "" {
 		code := rec.DecisionReasonCode
 		out.DecisionReasonCode = &code

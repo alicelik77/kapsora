@@ -10082,9 +10082,14 @@ type BatchInvoice struct {
 	// ApprovedAmount Exact decimal. Equal to `submittedAmount` on an APPROVE, strictly between zero and
 	// it on a CUT, and zero on a RETURN or a REJECT. It is a database CHECK, not a
 	// convention.
-	ApprovedAmount       *string             `json:"approvedAmount,omitempty"`
-	CreatedAt            *time.Time          `json:"createdAt,omitempty"`
-	CurrencyCode         string              `json:"currencyCode"`
+	ApprovedAmount *string    `json:"approvedAmount,omitempty"`
+	CreatedAt      *time.Time `json:"createdAt,omitempty"`
+	CurrencyCode   string     `json:"currencyCode"`
+
+	// CutAmount `submittedAmount` minus `approvedAmount`, an exact decimal computed by the server:
+	// zero on an APPROVE, the cut on a CUT, the whole submitted amount on a RETURN or a
+	// REJECT. Present only on an invoice the payer has answered.
+	CutAmount            *string             `json:"cutAmount,omitempty"`
 	DecidedAt            *time.Time          `json:"decidedAt,omitempty"`
 	DecidedBy            *openapi_types.UUID `json:"decidedBy,omitempty"`
 	DecidedByDisplayName *string             `json:"decidedByDisplayName,omitempty"`
@@ -10713,16 +10718,23 @@ type CheckOutBookingRequest struct {
 
 // Claim defines model for Claim.
 type Claim struct {
+	// ApprovedTotal The sum of `approvedAmount` over the latest decision of every line, an exact decimal.
+	// Present only when every line of the current version is decided and the lines share one
+	// currency; absent otherwise.
+	ApprovedTotal   *string             `json:"approvedTotal,omitempty"`
 	AuthorizationId *openapi_types.UUID `json:"authorizationId,omitempty"`
 	CaseId          *openapi_types.UUID `json:"caseId,omitempty"`
 
 	// Channel Where the request came from; a phone call is not the same as a portal.
-	Channel          ServiceRequestChannel `json:"channel"`
-	ClosedAt         *time.Time            `json:"closedAt,omitempty"`
-	CreatedAt        time.Time             `json:"createdAt"`
-	CurrentVersionNo int                   `json:"currentVersionNo"`
-	DomainCode       string                `json:"domainCode"`
-	EnrollmentId     openapi_types.UUID    `json:"enrollmentId"`
+	Channel   ServiceRequestChannel `json:"channel"`
+	ClosedAt  *time.Time            `json:"closedAt,omitempty"`
+	CreatedAt time.Time             `json:"createdAt"`
+
+	// CurrencyCode The currency of the three totals. Present exactly when `approvedTotal` is.
+	CurrencyCode     *string            `json:"currencyCode,omitempty"`
+	CurrentVersionNo int                `json:"currentVersionNo"`
+	DomainCode       string             `json:"domainCode"`
+	EnrollmentId     openapi_types.UUID `json:"enrollmentId"`
 
 	// Exceptions What the submit pipeline found that a person has to look at, read back from the
 	// frozen snapshot of the current version. Empty on a draft and on a claim nothing
@@ -10732,9 +10744,17 @@ type Claim struct {
 	Id           openapi_types.UUID  `json:"id"`
 
 	// Lines The lines of the current version, with the decision each carries.
-	Lines     []ClaimLine        `json:"lines"`
-	PersonId  openapi_types.UUID `json:"personId"`
-	ProgramId openapi_types.UUID `json:"programId"`
+	Lines []ClaimLine `json:"lines"`
+
+	// MemberTotal The sum of `memberAmount` over the latest decision of every line, an exact decimal.
+	// Present exactly when `approvedTotal` is.
+	MemberTotal *string `json:"memberTotal,omitempty"`
+
+	// PayerTotal The sum of `payerAmount` over the latest decision of every line, an exact decimal.
+	// Present exactly when `approvedTotal` is.
+	PayerTotal *string            `json:"payerTotal,omitempty"`
+	PersonId   openapi_types.UUID `json:"personId"`
+	ProgramId  openapi_types.UUID `json:"programId"`
 
 	// Projection Which half of the record was served. It reports what the caller holds, which the
 	// caller already knows, so it reveals nothing about the patient — and it is what lets
@@ -11019,6 +11039,11 @@ type ClaimLine struct {
 	// ServiceCode The catalogue code of the service, resolved on the way out.
 	ServiceCode         *string            `json:"serviceCode,omitempty"`
 	ServiceDefinitionId openapi_types.UUID `json:"serviceDefinitionId"`
+
+	// ServiceName The catalogue name of the service, resolved on the way out from the claim's own
+	// tenant, so that a reader who may not browse the catalogue still sees what was billed.
+	// Absent when the definition cannot be read.
+	ServiceName *string `json:"serviceName,omitempty"`
 
 	// Surgery Clinical projection only. Criterion codes are validated against the selected versioned catalogue and consumed by published pricing rules.
 	Surgery    *ClaimSurgery `json:"surgery,omitempty"`
@@ -17377,22 +17402,26 @@ type Reimbursement struct {
 
 	// ClaimId WP-I7-01's REIMBURSEMENT claim, created at the approval and never before: a claim
 	// raised at submission would be a claim the payer never agreed to.
-	ClaimId                *openapi_types.UUID `json:"claimId,omitempty"`
-	CreatedAt              time.Time           `json:"createdAt"`
-	CurrencyCode           string              `json:"currencyCode"`
-	DecidedAt              *time.Time          `json:"decidedAt,omitempty"`
-	DecidedBy              *openapi_types.UUID `json:"decidedBy,omitempty"`
-	DecisionReasonCode     *string             `json:"decisionReasonCode,omitempty"`
-	DuplicateOfId          *openapi_types.UUID `json:"duplicateOfId,omitempty"`
-	DuplicateOfReference   *string             `json:"duplicateOfReference,omitempty"`
-	EnrollmentId           openapi_types.UUID  `json:"enrollmentId"`
-	Id                     openapi_types.UUID  `json:"id"`
-	PaidAt                 *time.Time          `json:"paidAt,omitempty"`
-	PaymentReference       *string             `json:"paymentReference,omitempty"`
-	PersonId               openapi_types.UUID  `json:"personId"`
-	ProviderOrganizationId openapi_types.UUID  `json:"providerOrganizationId"`
-	ReceiptDocumentId      openapi_types.UUID  `json:"receiptDocumentId"`
-	Reference              string              `json:"reference"`
+	ClaimId              *openapi_types.UUID `json:"claimId,omitempty"`
+	CreatedAt            time.Time           `json:"createdAt"`
+	CurrencyCode         string              `json:"currencyCode"`
+	DecidedAt            *time.Time          `json:"decidedAt,omitempty"`
+	DecidedBy            *openapi_types.UUID `json:"decidedBy,omitempty"`
+	DecisionReasonCode   *string             `json:"decisionReasonCode,omitempty"`
+	DuplicateOfId        *openapi_types.UUID `json:"duplicateOfId,omitempty"`
+	DuplicateOfReference *string             `json:"duplicateOfReference,omitempty"`
+	EnrollmentId         openapi_types.UUID  `json:"enrollmentId"`
+	Id                   openapi_types.UUID  `json:"id"`
+	PaidAt               *time.Time          `json:"paidAt,omitempty"`
+	PaymentReference     *string             `json:"paymentReference,omitempty"`
+	PersonId             openapi_types.UUID  `json:"personId"`
+
+	// ProviderName The display name of `providerOrganizationId`, read with the record for the same reason.
+	// Absent on the answer of a command that read the header alone.
+	ProviderName           *string            `json:"providerName,omitempty"`
+	ProviderOrganizationId openapi_types.UUID `json:"providerOrganizationId"`
+	ReceiptDocumentId      openapi_types.UUID `json:"receiptDocumentId"`
+	Reference              string             `json:"reference"`
 
 	// RequestedAmount An exact numeric(20,6) money or quantity value as a decimal string. It is a string
 	// and not a JSON number on purpose: a tariff row is what somebody is invoiced, and a
@@ -17401,6 +17430,11 @@ type Reimbursement struct {
 	RowVersion          int64              `json:"rowVersion"`
 	ServiceDate         openapi_types.Date `json:"serviceDate"`
 	ServiceDefinitionId openapi_types.UUID `json:"serviceDefinitionId"`
+
+	// ServiceName The catalogue name of `serviceDefinitionId`, read with the record so that the person
+	// deciding the refund need not be allowed to browse the catalogue. Absent on the answer
+	// of a command that read the header alone.
+	ServiceName *string `json:"serviceName,omitempty"`
 
 	// ServiceRequestId WP-I4-01's REIMBURSEMENT request, which carries the service and the date.
 	ServiceRequestId openapi_types.UUID  `json:"serviceRequestId"`
@@ -18364,8 +18398,16 @@ type ServiceRequestItem struct {
 	// RequestedQuantity An exact numeric(20,6) money or quantity value as a decimal string. It is a string
 	// and not a JSON number on purpose: a tariff row is what somebody is invoiced, and a
 	// float would round it silently somewhere between the browser and the ledger.
-	RequestedQuantity   DecimalAmount      `json:"requestedQuantity"`
+	RequestedQuantity DecimalAmount `json:"requestedQuantity"`
+
+	// ServiceCode The catalogue code of `serviceDefinitionId`, read with the line from the request's
+	// own tenant, so that a reviewer who may not browse the catalogue still sees which service
+	// was asked for. Absent when the definition cannot be read.
+	ServiceCode         *string            `json:"serviceCode,omitempty"`
 	ServiceDefinitionId openapi_types.UUID `json:"serviceDefinitionId"`
+
+	// ServiceName The catalogue name of `serviceDefinitionId`, read the same way as `serviceCode`.
+	ServiceName *string `json:"serviceName,omitempty"`
 
 	// Status The line-level outcome a reviewer recorded, REQUESTED until one is.
 	Status ServiceRequestItemStatus `json:"status"`

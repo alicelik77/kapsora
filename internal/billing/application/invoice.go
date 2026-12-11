@@ -186,6 +186,7 @@ func (s *Service) CreateInvoice(ctx context.Context, rc identity.RequestContext,
 			DomainCode:             header.DomainCode,
 			SupersedesInvoiceID:    in.SupersedesInvoiceID,
 			DocumentID:             in.DocumentID,
+			CreatedAt:              timeRef(s.now()),
 			Notes:                  header.Notes,
 			ActorID:                actorPtr(rc.Principal.ActorID),
 		})

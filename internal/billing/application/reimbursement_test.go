@@ -631,6 +631,48 @@ func TestAMemberReadsOnlyTheirOwnReimbursements(t *testing.T) {
 	}
 }
 
+// TestAReimbursementNamesItsServiceAndProvider: the review screen says what the member paid
+// for and where, read from the reimbursement's own tenant's catalogue and directory, on the
+// single read and on the list, for the member and for the reviewer alike.
+func TestAReimbursementNamesItsServiceAndProvider(t *testing.T) {
+	f := newFixture(t)
+	record := f.submittedReimbursement(t, "120")
+
+	person := f.person
+	check := func(label string, got application.ReimbursementRecord) {
+		t.Helper()
+		if got.ServiceName != "Muayene" || got.ProviderName != "Provider" {
+			t.Fatalf("%s: service %q provider %q, want Muayene and Provider",
+				label, got.ServiceName, got.ProviderName)
+		}
+	}
+	mine, err := f.invoices.GetReimbursement(context.Background(), f.memberRC(), &person, record.ID)
+	if err != nil {
+		t.Fatalf("member read: %v", err)
+	}
+	check("member read", mine)
+	reviewed, err := f.invoices.GetReimbursement(context.Background(), f.financeRC(f.actor), nil, record.ID)
+	if err != nil {
+		t.Fatalf("reviewer read: %v", err)
+	}
+	check("reviewer read", reviewed)
+	page, err := f.invoices.ListReimbursements(context.Background(), f.financeRC(f.actor),
+		application.ReimbursementFilter{Limit: 50})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("reviewer list: %d rows, %v", len(page.Items), err)
+	}
+	check("reviewer list", page.Items[0])
+
+	// Another tenant naming a service and an organization the same way changes nothing here.
+	other := f.h.CreateTenant("REIMB_NAMES_OTHER")
+	f.h.CreateTenantOrganization(other, "Başka sağlayıcı", "PROVIDER")
+	again, err := f.invoices.GetReimbursement(context.Background(), f.financeRC(f.actor), nil, record.ID)
+	if err != nil {
+		t.Fatalf("reviewer read again: %v", err)
+	}
+	check("read after another tenant", again)
+}
+
 // TestRecordingTheReimbursementPaymentMarksItPaid is the last step of section 2.4, and the one
 // message in this product that carries anything about a bank account.
 func TestRecordingTheReimbursementPaymentMarksItPaid(t *testing.T) {

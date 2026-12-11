@@ -121,7 +121,7 @@ func (s *Service) StoreRendered(ctx context.Context, tenantID uuid.UUID, in Rend
 			ID: objectID, ObjectKey: key, Classification: in.Classification,
 			OriginalFilename: domain.NormalizeFilename(in.Filename),
 			ContentType:      in.ContentType, OwnerOrganizationID: in.OwnerOrganizationID,
-			OwnerPersonID: in.OwnerPersonID,
+			OwnerPersonID: in.OwnerPersonID, CreatedAt: timePtr(s.now().UTC()),
 		})
 		if err != nil {
 			return err

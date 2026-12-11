@@ -277,6 +277,7 @@ func itemViews(items []application.ItemRecord) []kapsorav1.ServiceRequestItem {
 			Status:           kapsorav1.ServiceRequestItemStatus(item.Status),
 			ApprovedQuantity: item.ApprovedQuantity, ApprovedAmount: item.ApprovedAmount,
 			DecisionReasonCode: item.DecisionReasonCode,
+			ServiceCode:        item.ServiceCode, ServiceName: item.ServiceName,
 		})
 	}
 	return out

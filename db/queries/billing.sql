@@ -13,11 +13,13 @@
 -- name: CreateInvoice :one
 -- The header, as entered. `provider_tax_id_hash` is copied from the directory by the caller;
 -- it is the VKN's blind index and the plaintext never reaches this statement.
+-- created_at is the service clock's moment when one is passed, so the invoice is entered when
+-- the command says it was rather than when the database happened to run it.
 INSERT INTO billing.invoice (
     tenant_id, provider_organization_id, payer_organization_id, source, invoice_number,
     invoice_date, fiscal_year, provider_tax_id_hash, currency_code, line_extension_amount,
     tax_amount, payable_amount, vat_rate, domain_code, supersedes_invoice_id, document_id,
-    notes, created_by, updated_by)
+    notes, created_by, updated_by, created_at, updated_at)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('provider_organization_id'),
         sqlc.narg('payer_organization_id'), sqlc.arg('source'), sqlc.arg('invoice_number'),
         sqlc.arg('invoice_date'), sqlc.arg('fiscal_year'), sqlc.arg('provider_tax_id_hash'),
@@ -25,7 +27,9 @@ VALUES (sqlc.arg('tenant_id'), sqlc.arg('provider_organization_id'),
         sqlc.arg('tax_amount')::text::numeric, sqlc.arg('payable_amount')::text::numeric,
         sqlc.narg('vat_rate')::text::numeric, sqlc.arg('domain_code'),
         sqlc.narg('supersedes_invoice_id'), sqlc.narg('document_id'), sqlc.narg('notes'),
-        sqlc.narg('actor_id'), sqlc.narg('actor_id'))
+        sqlc.narg('actor_id'), sqlc.narg('actor_id'),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()))
 RETURNING id, provider_organization_id, payer_organization_id, source, edocument_id,
           invoice_number, invoice_date, fiscal_year, currency_code,
           trim_scale(line_extension_amount)::text AS line_extension_amount,
@@ -360,13 +364,16 @@ DO NOTHING;
 -- a CHECK: what is below is only the shape of each command.
 
 -- name: CreateBatch :one
+-- created_at is the service clock's moment when one is passed (see CreateInvoice).
 INSERT INTO billing.batch (
     tenant_id, reference, provider_organization_id, payer_organization_id, domain_code,
-    currency_code, period_from, period_to, created_by, updated_by)
+    currency_code, period_from, period_to, created_by, updated_by, created_at, updated_at)
 VALUES (sqlc.arg('tenant_id'), sqlc.arg('reference'), sqlc.arg('provider_organization_id'),
         sqlc.narg('payer_organization_id'), sqlc.arg('domain_code'), sqlc.arg('currency_code'),
         sqlc.arg('period_from'), sqlc.arg('period_to'), sqlc.narg('actor_id'),
-        sqlc.narg('actor_id'))
+        sqlc.narg('actor_id'),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()),
+        COALESCE(sqlc.narg('created_at')::timestamptz, clock_timestamp()))
 RETURNING id, reference, provider_organization_id, payer_organization_id, domain_code,
           currency_code, period_from, period_to, status, submitted_at, submitted_by,
           decided_at, decided_by, invoice_count,

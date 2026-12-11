@@ -170,6 +170,8 @@ type NewRequestRow struct {
 	Channel                string
 	SupersedesRequestID    *uuid.UUID
 	ActorID                *uuid.UUID
+	// CreatedAt is the service clock's moment of the create; nil leaves it to the database.
+	CreatedAt *time.Time
 }
 
 // DraftHeaderRow is the merge-patch result written back to a draft request.
@@ -268,6 +270,8 @@ type NewVersionRow struct {
 	ReturnReasonCode *string
 	ReturnReasonText *string
 	ActorID          *uuid.UUID
+	// CreatedAt is the service clock's moment of the create; nil leaves it to the database.
+	CreatedAt *time.Time
 }
 
 // FreezeRow is the submit-time write that turns a draft version into the record of what
@@ -293,6 +297,10 @@ type ItemRecord struct {
 	ApprovedQuantity    *string
 	ApprovedAmount      *string
 	DecisionReasonCode  *string
+	// ServiceCode and ServiceName are the catalogue's code and name of the line's service,
+	// read with it from the same tenant's catalogue; nil when the definition is gone.
+	ServiceCode *string
+	ServiceName *string
 }
 
 // NewItemRow is one line of a set replacement.

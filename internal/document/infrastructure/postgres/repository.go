@@ -60,6 +60,7 @@ func (Repository) CreateObject(ctx context.Context, tx pgx.Tx, tenantID uuid.UUI
 		OwnerTenantOrganizationID: optUUID(in.OwnerOrganizationID),
 		OwnerPersonID:             optUUID(in.OwnerPersonID),
 		ActorID:                   optUUID(in.ActorID),
+		CreatedAt:                 in.CreatedAt,
 	})
 	if err != nil {
 		return application.ObjectRecord{}, fmt.Errorf("document: create object: %w", err)

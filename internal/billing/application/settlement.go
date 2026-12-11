@@ -248,6 +248,8 @@ func (s *Service) createSettlementWithReference(ctx context.Context, tx pgx.Tx,
 		return SettlementRecord{}, err
 	}
 	in.VersionNo = version
+	createdAt := s.now().UTC()
+	in.CreatedAt = &createdAt
 	var lastErr error
 	for attempt := 0; attempt < batchReferenceAttempts; attempt++ {
 		reference, err := domain.NewSettlementReference(s.now())

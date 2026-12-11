@@ -428,6 +428,7 @@ func (s *Service) createSourceClaim(ctx context.Context, tx pgx.Tx, rc identity.
 			return ClaimRecord{}, err
 		}
 		row.Reference = reference
+		row.CreatedAt = timeRef(s.now())
 		record, err := s.repo.CreateClaim(ctx, tx, rc.TenantID, row)
 		switch {
 		case err == nil:

@@ -274,6 +274,9 @@ func actorPtr(id uuid.UUID) *uuid.UUID {
 	return &id
 }
 
+// timePtr is the service clock's moment as the optional create stamp the repository takes.
+func timePtr(t time.Time) *time.Time { return &t }
+
 func nullUUID(id uuid.UUID) uuid.NullUUID {
 	return uuid.NullUUID{UUID: id, Valid: id != uuid.Nil}
 }

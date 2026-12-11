@@ -66,7 +66,7 @@ func (Repository) CreateRequest(ctx context.Context, tx pgx.Tx, tenantID uuid.UU
 		ServiceDate:                  dateOf(in.ServiceDate),
 		RequestedStartAt:             in.RequestedStartAt, RequestedEndAt: in.RequestedEndAt,
 		Channel: in.Channel, SupersedesRequestID: optUUID(in.SupersedesRequestID),
-		ActorID: optUUID(in.ActorID),
+		ActorID: optUUID(in.ActorID), CreatedAt: in.CreatedAt,
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -266,7 +266,7 @@ func (Repository) CreateVersion(ctx context.Context, tx pgx.Tx, tenantID uuid.UU
 		TenantID: tenantID, ServiceRequestID: in.ServiceRequestID, VersionNo: versionNo(in.VersionNo),
 		ReturnedAt: in.ReturnedAt, ReturnedBy: optUUID(in.ReturnedBy),
 		ReturnReasonCode: in.ReturnReasonCode, ReturnReasonText: in.ReturnReasonText,
-		ActorID: optUUID(in.ActorID),
+		ActorID: optUUID(in.ActorID), CreatedAt: in.CreatedAt,
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -373,6 +373,7 @@ func (Repository) ListItems(ctx context.Context, tx pgx.Tx, tenantID, versionID 
 			ApprovedQuantity:   trimDecimalPtr(row.ApprovedQuantity),
 			ApprovedAmount:     trimDecimalPtr(row.ApprovedAmount),
 			DecisionReasonCode: row.DecisionReasonCode,
+			ServiceCode:        row.ServiceCode, ServiceName: row.ServiceName,
 		})
 	}
 	return out, nil

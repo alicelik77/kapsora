@@ -265,6 +265,12 @@ func actorPtr(id uuid.UUID) *uuid.UUID {
 	return &id
 }
 
+// timeRef is the service clock's moment as a create row carries it, in UTC.
+func timeRef(t time.Time) *time.Time {
+	t = t.UTC()
+	return &t
+}
+
 func nullUUID(id uuid.UUID) uuid.NullUUID {
 	return uuid.NullUUID{UUID: id, Valid: id != uuid.Nil}
 }

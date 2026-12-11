@@ -167,8 +167,10 @@ func (s *Service) CreateInTx(ctx context.Context, tx pgx.Tx, rc identity.Request
 	if err != nil {
 		return RequestView{}, err
 	}
+	versionCreatedAt := s.now().UTC()
 	version, err := s.repo.CreateVersion(ctx, tx, rc.TenantID, NewVersionRow{
 		ServiceRequestID: record.ID, VersionNo: 1, ActorID: actorPtr(rc.Principal.ActorID),
+		CreatedAt: &versionCreatedAt,
 	})
 	if err != nil {
 		return RequestView{}, err
@@ -196,6 +198,8 @@ func (s *Service) createWithReference(ctx context.Context, tx pgx.Tx, rc identit
 		Channel: in.Channel, SupersedesRequestID: in.SupersedesRequestID,
 		ActorID: actorPtr(rc.Principal.ActorID),
 	}
+	createdAt := s.now().UTC()
+	row.CreatedAt = &createdAt
 	for attempt := 0; attempt < referenceAttempts; attempt++ {
 		reference, err := newReference(s.now())
 		if err != nil {

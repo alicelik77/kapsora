@@ -59,7 +59,7 @@ func (Repository) CreateInvoice(ctx context.Context, tx pgx.Tx, tenantID uuid.UU
 		PayableAmount: in.PayableAmount, VatRate: in.VatRate, DomainCode: in.DomainCode,
 		SupersedesInvoiceID: optUUID(in.SupersedesInvoiceID),
 		DocumentID:          optUUID(in.DocumentID), Notes: in.Notes,
-		ActorID: optUUID(in.ActorID),
+		ActorID: optUUID(in.ActorID), CreatedAt: in.CreatedAt,
 	})
 	if isUniqueViolation(err, constraintNumber) {
 		return application.InvoiceRecord{}, application.ErrNumberTaken

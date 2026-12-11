@@ -70,7 +70,7 @@ func (s *Service) Return(ctx context.Context, rc identity.RequestContext, id uui
 			ServiceRequestID: id, VersionNo: nextNo,
 			ReturnedAt: &now, ReturnedBy: actor,
 			ReturnReasonCode: &in.ReasonCode, ReturnReasonText: trimmedPtr(in.ReasonText),
-			ActorID: actor,
+			ActorID: actor, CreatedAt: &now,
 		})
 		if err != nil {
 			return err

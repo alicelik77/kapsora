@@ -99,12 +99,15 @@ const createPaymentRecord = `-- name: CreatePaymentRecord :one
 
 INSERT INTO billing.payment_record (
     tenant_id, settlement_id, provider_organization_id, external_reference, amount,
-    currency_code, paid_at, source, recorded_by, notes, created_by, updated_by)
+    currency_code, paid_at, source, recorded_by, notes, created_by, updated_by,
+    created_at, updated_at)
 VALUES ($1, $2,
         $3, $4,
         $5::text::numeric, $6, $7,
         $8, $9, $10,
-        $11, $11)
+        $11, $11,
+        COALESCE($12::timestamptz, clock_timestamp()),
+        COALESCE($12::timestamptz, clock_timestamp()))
 RETURNING id, settlement_id, provider_organization_id, external_reference,
           trim_scale(amount)::text AS amount, currency_code, paid_at, source, status,
           recorded_by, notes, created_at, row_version
@@ -122,6 +125,7 @@ type CreatePaymentRecordParams struct {
 	RecordedBy             uuid.NullUUID
 	Notes                  *string
 	ActorID                uuid.NullUUID
+	CreatedAt              *time.Time
 }
 
 type CreatePaymentRecordRow struct {
@@ -143,6 +147,8 @@ type CreatePaymentRecordRow struct {
 // ---------------------------------------------------------------------------
 // billing.payment_record
 // ---------------------------------------------------------------------------
+// created_at is the service clock's moment when one is passed: the moment the payment was
+// entered, which is never before the day the bank says it paid.
 func (q *Queries) CreatePaymentRecord(ctx context.Context, arg CreatePaymentRecordParams) (CreatePaymentRecordRow, error) {
 	row := q.db.QueryRow(ctx, createPaymentRecord,
 		arg.TenantID,
@@ -156,6 +162,7 @@ func (q *Queries) CreatePaymentRecord(ctx context.Context, arg CreatePaymentReco
 		arg.RecordedBy,
 		arg.Notes,
 		arg.ActorID,
+		arg.CreatedAt,
 	)
 	var i CreatePaymentRecordRow
 	err := row.Scan(
@@ -182,14 +189,16 @@ INSERT INTO billing.reimbursement (
     tenant_id, reference, person_id, enrollment_id, service_request_id, receipt_document_id,
     receipt_sha256, service_definition_id, service_date, provider_organization_id,
     requested_amount, currency_code, bank_account_ref_enc, bank_account_masked,
-    created_by, updated_by)
+    created_by, updated_by, created_at, updated_at)
 VALUES ($1, $2, $3,
         $4, $5,
         $6, $7,
         $8, $9,
         $10, $11::text::numeric,
         $12, $13,
-        $14, $15, $15)
+        $14, $15, $15,
+        COALESCE($16::timestamptz, clock_timestamp()),
+        COALESCE($16::timestamptz, clock_timestamp()))
 RETURNING id, reference, person_id, enrollment_id, service_request_id, claim_id,
           receipt_document_id, service_definition_id, service_date, provider_organization_id,
           trim_scale(requested_amount)::text AS requested_amount,
@@ -215,6 +224,7 @@ type CreateReimbursementParams struct {
 	BankAccountRefEnc      []byte
 	BankAccountMasked      string
 	ActorID                uuid.NullUUID
+	CreatedAt              *time.Time
 }
 
 type CreateReimbursementRow struct {
@@ -266,6 +276,7 @@ func (q *Queries) CreateReimbursement(ctx context.Context, arg CreateReimburseme
 		arg.BankAccountRefEnc,
 		arg.BankAccountMasked,
 		arg.ActorID,
+		arg.CreatedAt,
 	)
 	var i CreateReimbursementRow
 	err := row.Scan(
@@ -303,7 +314,7 @@ const createSettlement = `-- name: CreateSettlement :one
 INSERT INTO billing.settlement (
     tenant_id, reference, batch_id, version_no, provider_organization_id,
     payer_organization_id, currency_code, approved_amount, withheld_amount, payable_amount,
-    due_date, settlement_method, status, created_by, updated_by)
+    due_date, settlement_method, status, created_by, updated_by, created_at, updated_at)
 VALUES ($1, $2, $3,
         $4, $5,
         $6, $7,
@@ -311,7 +322,9 @@ VALUES ($1, $2, $3,
         $9::text::numeric,
         $10::text::numeric,
         $11, $12, $13,
-        $14, $14)
+        $14, $14,
+        COALESCE($15::timestamptz, clock_timestamp()),
+        COALESCE($15::timestamptz, clock_timestamp()))
 RETURNING id, reference, batch_id, version_no, provider_organization_id, payer_organization_id,
           currency_code,
           trim_scale(approved_amount)::text AS approved_amount,
@@ -337,6 +350,7 @@ type CreateSettlementParams struct {
 	SettlementMethod       string
 	Status                 string
 	ActorID                uuid.NullUUID
+	CreatedAt              *time.Time
 }
 
 type CreateSettlementRow struct {
@@ -386,6 +400,9 @@ type CreateSettlementRow struct {
 // The header, opened by the outbox handler of `batch.decided`. `payable_amount` is passed in
 // rather than computed here so that the service and the CHECK are two independent statements
 // of the same arithmetic; a service that got it wrong fails at the constraint.
+// created_at is the service clock's moment when one is passed: the screens read it as the
+// moment the settlement followed from the decision, so it is the command's time, not the
+// database's.
 func (q *Queries) CreateSettlement(ctx context.Context, arg CreateSettlementParams) (CreateSettlementRow, error) {
 	row := q.db.QueryRow(ctx, createSettlement,
 		arg.TenantID,
@@ -402,6 +419,7 @@ func (q *Queries) CreateSettlement(ctx context.Context, arg CreateSettlementPara
 		arg.SettlementMethod,
 		arg.Status,
 		arg.ActorID,
+		arg.CreatedAt,
 	)
 	var i CreateSettlementRow
 	err := row.Scan(
@@ -836,10 +854,17 @@ SELECT r.id, r.reference, r.person_id, r.enrollment_id, r.service_request_id, r.
        r.currency_code, r.bank_account_masked, r.status, r.duplicate_of_id,
        r.decision_reason_code, r.decided_by, r.decided_at, r.submitted_at,
        r.payment_reference, r.paid_at, r.created_at, r.row_version,
-       d.reference AS duplicate_of_reference
+       d.reference AS duplicate_of_reference,
+       sd.name AS service_name,
+       po.display_name AS provider_name
   FROM billing.reimbursement r
   LEFT JOIN billing.reimbursement d
     ON d.tenant_id = r.tenant_id AND d.id = r.duplicate_of_id
+  LEFT JOIN catalog.service_definition sd
+    ON sd.tenant_id = r.tenant_id AND sd.id = r.service_definition_id
+  LEFT JOIN directory.tenant_organization pt
+    ON pt.tenant_id = r.tenant_id AND pt.id = r.provider_organization_id
+  LEFT JOIN directory.organization po ON po.id = pt.organization_id
  WHERE r.tenant_id = $1
    AND r.id = $2
    AND ($3::uuid IS NULL OR r.person_id = $3::uuid)
@@ -877,10 +902,15 @@ type GetReimbursementRow struct {
 	CreatedAt              time.Time
 	RowVersion             int64
 	DuplicateOfReference   *string
+	ServiceName            *string
+	ProviderName           *string
 }
 
 // One reimbursement. person_id may narrow the read; application authority
 // verifies the stored person/provider before returning the row.
+// The service's and the provider's names are read with the row, the way a settlement carries
+// its provider's: the person deciding a refund may read the refund without being allowed to
+// browse the catalogue or the organization directory.
 func (q *Queries) GetReimbursement(ctx context.Context, arg GetReimbursementParams) (GetReimbursementRow, error) {
 	row := q.db.QueryRow(ctx, getReimbursement, arg.TenantID, arg.ID, arg.PersonID)
 	var i GetReimbursementRow
@@ -910,6 +940,8 @@ func (q *Queries) GetReimbursement(ctx context.Context, arg GetReimbursementPara
 		&i.CreatedAt,
 		&i.RowVersion,
 		&i.DuplicateOfReference,
+		&i.ServiceName,
+		&i.ProviderName,
 	)
 	return i, err
 }
@@ -1294,10 +1326,17 @@ SELECT r.id, r.reference, r.person_id, r.enrollment_id, r.service_request_id, r.
        r.currency_code, r.bank_account_masked, r.status, r.duplicate_of_id,
        r.decision_reason_code, r.decided_by, r.decided_at, r.submitted_at,
        r.payment_reference, r.paid_at, r.created_at, r.row_version,
-       d.reference AS duplicate_of_reference
+       d.reference AS duplicate_of_reference,
+       sd.name AS service_name,
+       po.display_name AS provider_name
   FROM billing.reimbursement r
   LEFT JOIN billing.reimbursement d
     ON d.tenant_id = r.tenant_id AND d.id = r.duplicate_of_id
+  LEFT JOIN catalog.service_definition sd
+    ON sd.tenant_id = r.tenant_id AND sd.id = r.service_definition_id
+  LEFT JOIN directory.tenant_organization pt
+    ON pt.tenant_id = r.tenant_id AND pt.id = r.provider_organization_id
+  LEFT JOIN directory.organization po ON po.id = pt.organization_id
  WHERE r.tenant_id = $1
    AND ((cardinality($2::uuid[]) = 0
          OR r.provider_organization_id = ANY($2::uuid[]))
@@ -1353,6 +1392,8 @@ type ListReimbursementsRow struct {
 	CreatedAt              time.Time
 	RowVersion             int64
 	DuplicateOfReference   *string
+	ServiceName            *string
+	ProviderName           *string
 }
 
 // Permission-linked member and provider boundaries are applied before keyset pagination.
@@ -1403,6 +1444,8 @@ func (q *Queries) ListReimbursements(ctx context.Context, arg ListReimbursements
 			&i.CreatedAt,
 			&i.RowVersion,
 			&i.DuplicateOfReference,
+			&i.ServiceName,
+			&i.ProviderName,
 		); err != nil {
 			return nil, err
 		}

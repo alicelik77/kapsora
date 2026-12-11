@@ -115,7 +115,7 @@ func (s *Service) CreatePaymentRecord(ctx context.Context, rc identity.RequestCo
 				ExternalReference:      in.ExternalReference, Amount: amount.String(),
 				CurrencyCode: record.CurrencyCode, PaidAt: in.PaidAt.UTC(), Source: source,
 				RecordedBy: actorPtr(rc.Principal.ActorID), Notes: in.Notes,
-				ActorID: actorPtr(rc.Principal.ActorID),
+				ActorID: actorPtr(rc.Principal.ActorID), CreatedAt: timeRef(s.now()),
 			})
 		if err != nil {
 			return err

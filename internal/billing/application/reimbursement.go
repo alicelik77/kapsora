@@ -348,6 +348,8 @@ func (s *Service) checkDuplicate(ctx context.Context, tx pgx.Tx, rc identity.Req
 func (s *Service) createReimbursementWithReference(ctx context.Context, tx pgx.Tx,
 	rc identity.RequestContext, in NewReimbursementRow,
 ) (ReimbursementRecord, error) {
+	createdAt := s.now().UTC()
+	in.CreatedAt = &createdAt
 	var lastErr error
 	for attempt := 0; attempt < batchReferenceAttempts; attempt++ {
 		reference, err := domain.NewReimbursementReference(s.now())

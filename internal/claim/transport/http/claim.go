@@ -498,6 +498,11 @@ func claimView(view application.ClaimView) kapsorav1.Claim {
 		}
 		out.SourceType = &source
 	}
+	// The decided totals, only once every line carries a decision.
+	if totals, ok := view.Totals(); ok {
+		out.ApprovedTotal, out.PayerTotal = &totals.Approved, &totals.Payer
+		out.MemberTotal, out.CurrencyCode = &totals.Member, &totals.CurrencyCode
+	}
 	return out
 }
 
@@ -507,7 +512,8 @@ func lineViews(rows []application.LineView) []kapsorav1.ClaimLine {
 		line := kapsorav1.ClaimLine{
 			Id: row.Line.ID, LineNo: row.Line.LineNo,
 			ServiceDefinitionId: row.Line.ServiceDefinitionID, ServiceCode: row.Line.ServiceCode,
-			UnitType: row.Line.UnitType, Quantity: row.Line.Quantity,
+			ServiceName: row.Line.ServiceName,
+			UnitType:    row.Line.UnitType, Quantity: row.Line.Quantity,
 			UnitAmount: row.Line.UnitAmount, LineAmount: row.Line.LineAmount,
 			CurrencyCode: row.Line.CurrencyCode, DiagnosisId: row.Line.DiagnosisID,
 			MedicalReportId: row.Line.MedicalReportID, PractitionerId: row.Line.PractitionerID,
